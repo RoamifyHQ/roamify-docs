@@ -9,7 +9,8 @@ export default function proxy(request: NextRequest) {
     markdownMediaTypes: ['text/markdown', 'text/x-markdown'],
   });
 
-  // HTML responses get `Vary: Accept` from next.config.mjs.
+  // HTML: Next 16 replaces the Vary header of app pages with its own list, so `Vary: Accept` set
+  // here would be dropped. The Markdown response does carry it (lib/markdown-route.ts).
   if (!markdown) return NextResponse.next();
 
   const route = request.nextUrl.pathname.replace(/^\/+|\/+$/g, '');

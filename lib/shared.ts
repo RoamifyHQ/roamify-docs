@@ -46,3 +46,18 @@ export function getPageImageUrl(page: { slugs: string[]; locale?: string }) {
 
   return { segments, url: getImageUrl(segments, page.locale) };
 }
+
+/** The folder of the generated API reference, under content/docs. */
+export const apiReferenceFolder = 'api-reference';
+
+/**
+ * Hosts the API reference and its "Send" playground can call. Development comes first, so samples
+ * and live tests default to the development API rather than real orders and money.
+ */
+export const apiEnvironments = {
+  development: { name: 'Development', apiUrl: 'https://api-dev.getroamify.com' },
+  production: { name: 'Production (Live)', apiUrl: 'https://api.getroamify.com' },
+} as const;
+
+/** Placeholder for the access token in code samples. Never a real token. */
+export const apiTokenPlaceholder = '$ROAMIFY_API_KEY';

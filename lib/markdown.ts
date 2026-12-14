@@ -6,7 +6,8 @@ import { siteUrl } from './shared';
 
 const absoluteUrl = (path: string) => {
   const [p, hash] = path.split('#');
-  const clean = p === '/' ? '/' : p.replace(/\/?$/, '/');
+  // Pages get a trailing slash; files such as /openapi.json keep their own path.
+  const clean = p === '/' || /\.[a-z0-9]+$/i.test(p) ? p : p.replace(/\/?$/, '/');
   return `${siteUrl}${clean}${hash ? `#${hash}` : ''}`;
 };
 

@@ -60,6 +60,7 @@ export const sections = [
     { title: 'Webhooks', dir: 'webhooks' },
     { title: 'Affiliate', dir: 'affiliate' },
     { title: 'Exchange rates', dir: 'exchange-rates' },
+    { title: 'API reference', dir: 'api-reference' },
     { title: 'Reference', dir: null, pages: ['errors', 'faq', 'changelog'] },
 ]
 

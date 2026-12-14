@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { Folder, Node } from 'fumadocs-core/page-tree';
 import { site } from '../site.config.mjs';
 import { describe, extractFaq, mdxToMarkdown } from './markdown';
+import { renderOperationMarkdown } from './openapi-markdown';
 import { canonicalUrl, markdownPath, markdownUrl, routeOf, siteUrl } from './shared';
 import { source, type DocsPage } from './source';
 
@@ -24,6 +25,28 @@ const hasGitHistory = (() => {
     return false;
   }
 })();
+
+/** Last change to public/openapi.json, the "last updated" date of every API reference page. */
+const specLastmod = (() => {
+  if (!hasGitHistory) return null;
+  try {
+    const out = execFileSync('git', ['log', '-1', '--format=%cs', '--', 'public/openapi.json'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
+})();
+
+/** The first sentence of a description, on one line, for API reference pages. */
+function shortDescription(description: unknown): string {
+  if (typeof description !== 'string') return '';
+  const line = description.split(/\n\s*\n/)[0]?.replace(/\s+/g, ' ').trim() ?? '';
+  const sentence = /^.*?[.!?](?=\s|$)/.exec(line)?.[0] ?? line;
+  return sentence.length > 200 ? `${sentence.slice(0, 197)}...` : sentence;
+}
 
 export interface Breadcrumb {
   name: string;
@@ -80,9 +103,16 @@ async function build(): Promise<AiPage[]> {
     ordered().map(async ({ page, parents }) => {
       const route = routeOf(page.slugs);
       const title = page.data.title;
-      const content = mdxToMarkdown(await page.data.getText('raw'));
-      const description = page.data.description || describe(content, title, site.name);
-      const lastmod = isoDate((page.data as { lastModified?: unknown }).lastModified);
+      const content =
+        page.type === 'openapi'
+          ? renderOperationMarkdown(page.data)
+          : mdxToMarkdown(await page.data.getText('raw'));
+      const description =
+        page.type === 'openapi'
+          ? shortDescription(page.data.description) || describe(content, title, site.name)
+          : page.data.description || describe(content, title, site.name);
+      const lastmod =
+        page.type === 'openapi' ? specLastmod : isoDate((page.data as { lastModified?: unknown }).lastModified);
       const url = canonicalUrl(page.slugs);
 
       const breadcrumbs: Breadcrumb[] = [{ name: 'Home', url: `${siteUrl}/` }];

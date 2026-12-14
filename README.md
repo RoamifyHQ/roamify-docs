@@ -93,11 +93,14 @@ The site is built with [Fumadocs](https://fumadocs.dev) on Next.js, following th
 | Path | What it holds |
 | --- | --- |
 | `content/docs/` | Every docs page as `.mdx`, with `meta.json` files for sidebar order |
+| `content/docs/api-reference/` | Folder titles and the overview of the API reference; its endpoint pages are generated from `public/openapi.json` |
 | `app/` | Next.js routes: the docs pages, search, OG images and the AI files |
 | `components/` | MDX components (tabs, image zoom, Mermaid), search dialog, footer, WebMCP tools |
 | `lib/` | Content source, shared config, markdown conversion and AI file builders |
 | `site.config.mjs` | Site-level facts used by metadata, JSON-LD and the AI files |
 | `public/` | Images, `openapi.json` and other static files |
+
+The API reference (`/api-reference/`) is generated from `public/openapi.json` with fumadocs-openapi: one page per endpoint and webhook event, each with a playground that sends live requests with the reader's own token through `app/api/proxy/route.ts`. Edit the spec to change it.
 
 Adding a page: create the `.mdx` file under `content/docs` with `title` (and optionally `description` and `sidebarTitle`) frontmatter, then add its name to the folder's `meta.json`.
 

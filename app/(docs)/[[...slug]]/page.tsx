@@ -10,6 +10,7 @@ import {
   ViewOptionsPopover,
 } from 'fumadocs-ui/layouts/docs/page';
 import { createRelativeLink } from 'fumadocs-ui/mdx';
+import { OpenAPIPage } from '@/components/api-page';
 import { getMDXComponents } from '@/components/mdx';
 import { getAiPage } from '@/lib/ai';
 import { appName, gitConfig, getPageImageUrl } from '@/lib/shared';
@@ -31,9 +32,34 @@ export default async function Page(props: Props) {
   const page = source.getPage(params.slug);
   if (!page) notFound();
   const ai = await getAiPage(page.slugs);
+  const markdownUrl = `/${ai?.mdPath ?? 'index.md'}`;
+  const jsonLd = ai && (
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData(ai) }} />
+  );
+
+  if (page.type === 'openapi') {
+    // Generated from public/openapi.json. No right rail: the reference needs the full width for its
+    // request and response column, so the page actions sit under the title.
+    return (
+      <DocsPage full>
+        {jsonLd}
+        <DocsTitle>{page.data.title}</DocsTitle>
+        {ai?.description ? <DocsDescription className="mb-0">{ai.description}</DocsDescription> : null}
+        <div className="flex flex-row flex-wrap items-center gap-2 border-b pb-6">
+          <MarkdownCopyButton markdownUrl={markdownUrl} />
+          <ViewOptionsPopover
+            markdownUrl={markdownUrl}
+            githubUrl={`https://github.com/${gitConfig.user}/${gitConfig.repo}/blob/${gitConfig.branch}/public/openapi.json`}
+          />
+        </div>
+        <DocsBody>
+          <OpenAPIPage {...page.data.getOpenAPIPageProps()} />
+        </DocsBody>
+      </DocsPage>
+    );
+  }
 
   const MDX = page.data.body;
-  const markdownUrl = `/${ai?.mdPath ?? 'index.md'}`;
   const githubUrl = `https://github.com/${gitConfig.user}/${gitConfig.repo}/blob/${gitConfig.branch}/content/docs/${page.path}`;
 
   return (
@@ -49,9 +75,7 @@ export default async function Page(props: Props) {
         ),
       }}
     >
-      {ai && (
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData(ai) }} />
-      )}
+      {jsonLd}
       {/* The id keeps links to the old `# Title` heading working, like #authentication. */}
       <DocsTitle id={headingId(page.data.title)}>{page.data.title}</DocsTitle>
       {page.data.description ? <DocsDescription className="mb-0">{page.data.description}</DocsDescription> : null}
@@ -72,7 +96,8 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   const page = source.getPage(params.slug);
   if (!page) notFound();
   const ai = await getAiPage(page.slugs);
-  const description = page.data.description ?? ai?.description;
+  // API reference descriptions can run to paragraphs: use the short one from lib/ai.ts there.
+  const description = page.type === 'openapi' ? ai?.description : (page.data.description ?? ai?.description);
 
   return {
     title: page.data.title,

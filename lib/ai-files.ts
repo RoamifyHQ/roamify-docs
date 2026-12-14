@@ -15,7 +15,7 @@ async function sectioned() {
   const byRoute = new Map(pages.map((p) => [p.route, p]));
   const sectionPages = (s: Section) =>
     s.dir
-      ? pages.filter((p) => p.route.startsWith(`${s.dir}/`))
+      ? pages.filter((p) => p.route === s.dir || p.route.startsWith(`${s.dir}/`))
       : (s.pages ?? []).map((r) => byRoute.get(r === 'index' ? '' : r)).filter((p): p is AiPage => !!p);
   const list = (sections as Section[]).map((s) => ({ title: s.title, pages: sectionPages(s) }));
   const covered = new Set(list.flatMap((s) => s.pages.map((p) => p.route)));

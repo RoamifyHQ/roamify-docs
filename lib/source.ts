@@ -5,6 +5,9 @@ import { metaSchema, pageSchema } from 'fumadocs-core/source/schema';
 import { applyMdxPreset } from 'fumadocs-mdx/config';
 import { defineDocs } from 'fumadocs-mdx/macro';
 import { z } from 'zod';
+import { openapi } from './openapi';
+import { apiReferencePageName } from './openapi-names';
+import { apiReferenceFolder } from './shared';
 
 const docs = defineDocs({
   dir: 'content/docs',
@@ -56,10 +59,20 @@ function sidebarTitlePlugin(): LoaderPlugin {
 
 // See https://fumadocs.dev/docs/headless/source-api for more info
 export const source = loader(
-  { docs: docs.toFumadocsSource() },
+  {
+    docs: docs.toFumadocsSource(),
+    // The interactive API reference, generated from public/openapi.json: one page per operation in
+    // a folder per tag, such as /api-reference/esim-catalog/get-esim-packages/, and one per webhook
+    // event under /api-reference/webhooks/.
+    openapi: await openapi.staticSource({
+      baseDir: apiReferenceFolder,
+      per: 'operation',
+      name: apiReferencePageName,
+    }),
+  },
   {
     baseUrl: '/',
-    plugins: [lucideIconsPlugin(), sidebarTitlePlugin()],
+    plugins: [lucideIconsPlugin(), openapi.loaderPlugin(), sidebarTitlePlugin()],
   },
 );
 
