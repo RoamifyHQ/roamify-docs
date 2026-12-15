@@ -12,6 +12,13 @@ const englishSource = {
   ...source,
   getPageByUrl: (url: string) => source.getPageByUrl(url, defaultLanguage),
 } as typeof source;
+// Search answers from the English index whatever locale a client asks for, so translated pages
+// never reach MCP clients.
+const englishSearch = {
+  ...searchServer,
+  search: (query: string, options?: Parameters<typeof searchServer.search>[1]) =>
+    searchServer.search(query, { ...options, locale: defaultLanguage }),
+} as typeof searchServer;
 
 // A docs MCP server at /api/mcp/: `search`, `list_pages` and `get_page`, read-only, over the same
 // search index and Markdown as the site. Nothing here can call the Roamify API.
@@ -26,7 +33,7 @@ const handler = createMcpHandler(() => {
   );
 
   registerSourceTools(mcp, englishSource, englishLlms);
-  registerSearchTool(mcp, searchServer);
+  registerSearchTool(mcp, englishSearch);
 
   return mcp;
 });
