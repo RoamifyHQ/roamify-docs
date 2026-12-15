@@ -1,0 +1,119 @@
+---
+title: "فرایند شارژ مجدد"
+sidebarTitle: "فرایند شارژ مجدد"
+description: "به eSIM که مشتری از قبل دارد داده اضافه کنید: بررسی کنید از شارژ مجدد پشتیبانی می‌کند، یک بسته سازگار انتخاب کنید، سفارش شارژ مجدد را ثبت و آن را تأیید کنید."
+---
+
+<Callout type="idea">
+این درخواست‌ها را به‌صورت زنده و با توکن دسترسی خودتان در مرجع API امتحان کنید:
+
+- [دریافت بسته‌های شارژ مجدد سازگار با eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [ایجاد سفارش شارژ مجدد](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+وقتی مشتری از قبل یک eSIM از Roamify دارد و به داده یا روزهای بیشتری نیاز دارد، این فرایند را دنبال کنید. شارژ مجدد یک بسته به eSIM موجود اضافه می‌کند و ICCID آن تغییر نمی‌کند.
+
+## چه زمانی از این فرایند استفاده کنید [#when-to-use-this-flow]
+وقتی همه شرایط زیر برقرار است از آن استفاده کنید:
+
+- پروفایل eSIM ساخته شده است. اگر نه، ابتدا [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) را فراخوانی کنید.
+- eSIM از شارژ مجدد پشتیبانی می‌کند: `withTopUp` برابر `true` است. این را می‌توانید پیش از فروش روی بسته و پس از آن روی eSIM ببینید.
+- `iccid` مربوط به eSIM را می‌دانید. این مقدار در پاسخ `/apply` و [`GET /api/esim`](/esims/esims) وجود دارد.
+
+اگر eSIM از شارژ مجدد پشتیبانی نمی‌کند، به‌جای آن یک eSIM جدید به مشتری بفروشید.
+
+## فرایند در یک نگاه [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"آیا withTopUp برابر true است؟"}
+    B -- خیر --> X["پیشنهاد یک eSIM جدید"]
+    B -- بله --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"بسته‌ای وجود دارد؟"}
+    D -- خیر --> X
+    D -- بله --> E["POST /api/esim/order/topup"]
+    E --> F{"آیا status برابر COMPLETED است؟"}
+    F -- هنوز نه --> G["صبر کنید، سپس GET /api/esim/order"]
+    G --> F
+    F -- بله --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## گام‌به‌گام [#step-by-step-flow]
+
+### 1. بررسی پشتیبانی eSIM از شارژ مجدد [#step-1-verify-esim-eligibility]
+`GET /api/esim?iccid=...` را فراخوانی کنید و بررسی کنید که در پاسخ، `withTopUp` برابر `true` باشد. اگر `false` است، همین‌جا متوقف شوید: سفارش شارژ مجدد برای این eSIM ناموفق می‌شود.
+
+### 2. یافتن بسته‌های شارژ مجدد سازگار [#step-2-find-compatible-top-up-packages]
+`GET /api/esim/topup/packages?iccid=...` را فراخوانی کنید. این endpoint فقط بسته‌هایی را که می‌توان به این eSIM اضافه کرد، به‌صورت آرایه در `data`، برمی‌گرداند. آرایه خالی یعنی هیچ شارژ مجددی برای آن در دسترس نیست.
+
+| پارامتر query | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `iccid` | string | بله | ICCID مربوط به eSIM. |
+| `days` | number | خیر | فقط بسته‌هایی که دقیقاً به این تعداد روز اعتبار دارند. |
+| `gbs` | number | خیر | فقط بسته‌هایی که دقیقاً این مقدار داده، بر حسب GB، دارند. |
+| `isUnlimited` | boolean | خیر | برای دریافت فقط بسته‌های داده نامحدود، `true` بفرستید. |
+| `packageId` | string | خیر | فقط بسته‌ای با این شناسه. |
+
+گزینه‌ها را به مشتری نشان دهید و `packageId` انتخابی او را نگه دارید. فیلدهای پاسخ در [دریافت بسته‌های شارژ مجدد سازگار با eSIM](/esims/esims#get-esim-compatible-top-ups) توضیح داده شده‌اند.
+
+### 3. ثبت سفارش شارژ مجدد [#step-3-create-top-up-order]
+`POST /api/esim/order/topup` را با این موارد فراخوانی کنید:
+
+| فیلد بدنه | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `iccid` | string | بله | ICCID مربوط به eSIM که می‌خواهید شارژ کنید. |
+| `packageId` | string | بله | `packageId` که در گام 2 انتخاب کردید. |
+| `referenceId` | string | خیر | شناسه یکتای خودتان برای این سفارش. اکیداً توصیه می‌شود. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+هزینه سفارش از [موجودی حساب](/esims/balance) شما پرداخت می‌شود. برای پاسخ کامل، [ایجاد سفارش شارژ مجدد](/esims/orders#create-top-up-order) را ببینید.
+
+### 4. تأیید وضعیت سفارش [#step-4-confirm-order-status]
+`status` را در پاسخ سفارش بررسی کنید. اگر `COMPLETED` است، به گام 5 بروید. در غیر این صورت صبر کنید و `GET /api/esim/order?orderId=...` (یا `?referenceId=...`) را تا رسیدن به این وضعیت فراخوانی کنید و بین فراخوانی‌ها فاصله را افزایش دهید. [وضعیت‌های سفارش](/esims/orders#order-statuses) در صفحه سفارش‌ها فهرست شده‌اند.
+
+### 5. تأیید سهمیه جدید [#step-5-confirm-updated-usage]
+`GET /api/esim/usage?iccid=...` را فراخوانی کنید تا داده eSIM را پس از شارژ مجدد بررسی کنید و به مشتری اطلاع دهید که آماده است. برای بسته‌هایی که `withUsageCheck` آن‌ها `false` است این گام را رد کنید، چون اطلاعات مصرف برای آن‌ها در دسترس نیست.
+
+## مدیریت خطا [#error-handling]
+| HTTP | چه زمانی | اقدام |
+| --- | --- | --- |
+| `400` | یک فیلد الزامی مانند `iccid` یا `packageId` وجود ندارد. | درخواست را اصلاح کنید. |
+| `401`، `403`، `404` | توکن دسترسی وجود ندارد، غیرفعال است، اجازه این فراخوانی را ندارد یا شناخته نمی‌شود. | [احراز هویت](/authentication#response-and-error-handling) را ببینید. |
+| `404` | هیچ eSIM با این ICCID در حساب شما وجود ندارد (پیام: "eSIM not found..."). | ICCID را بررسی کنید. |
+| `409` | `referenceId` قبلاً استفاده شده است، یا موجودی شما نمی‌تواند هزینه سفارش را پوشش دهد. | اگر `referenceId` استفاده شده، سفارش از قبل وجود دارد: به‌جای سفارش دوباره آن را جست‌وجو کنید. اگر موجودی کم است، وجه اضافه کنید. |
+| `500` | eSIM از شارژ مجدد پشتیبانی نمی‌کند (پیام: "eSIM topup is unavailable for this eSIM..."). | دوباره تلاش نکنید. یک eSIM جدید پیشنهاد دهید. |
+| `500` | هر خطای داخلی دیگر. | پیش از تلاش مجدد سفارش، آن را با `referenceId` جست‌وجو کنید تا شارژ مجدد را دو بار نخرید. سپس با backoff دوباره تلاش کنید. |
+
+[خطاهای API](/errors) و [تلاش مجدد و idempotency](/guides/retries-and-idempotency) را ببینید.
+
+## endpointهای مرتبط [#related-endpoints]
+- [مدیریت eSIMها](/esims/esims): جست‌وجوی یک eSIM، بررسی مصرف و فهرست شارژهای مجدد سازگار.
+- [سفارش‌ها](/esims/orders): ثبت و جست‌وجوی سفارش‌های شارژ مجدد.
+- [نمای کلی eSIM API](/esims/overview): فرایند کامل یکپارچه‌سازی.

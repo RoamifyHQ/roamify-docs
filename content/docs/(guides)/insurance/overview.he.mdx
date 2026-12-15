@@ -1,0 +1,276 @@
+---
+title: "סקירה כללית של Insurance API"
+sidebarTitle: "סקירה כללית"
+description: "איך Insurance API של Roamify עובד: עיון במוצרי ביטוח, שריון פוליסות באמצעות הזמנה, ולאחר מכן הנפקת כל פוליסה עבור נוסע בשמו."
+---
+
+ה-Insurance API מאפשר לכם למכור ביטוח נסיעות לצד eSIM. קראו את הדף הזה תחילה: הוא מסביר במה ביטוח שונה מ-eSIM ומלווה אתכם בשילוב מלא, ממציאת חבילה ועד שליחת הפוליסה ללקוח שלכם.
+
+<Callout type="warn">
+**זכאות: לאזרחי ערב הסעודית ולתושביה בלבד.** מותר למכור חבילות ביטוח רק לנוסעים שהם אזרחים או תושבים של ערב הסעודית. הבדיקות של Roamify על הבקשה מקלות יותר מאלה של המבטח, כך שנוסע שאינו זכאי עשוי לעבור את האימות ב-`POST /api/insurance/apply` ובכל זאת להידחות בעת הנפקת הפוליסה.
+</Callout>
+
+## מה Insurance API מכסה [#roamify-insurance-overview]
+
+<Cards>
+<Card title="מדינות" href="/insurance/countries">הצגת המדינות שקטלוג הביטוח מכסה.</Card>
+<Card title="חבילות" href="/insurance/packages">עיון במוצרי ביטוח ובפרטי הנוסע שכל אחד מהם דורש.</Card>
+<Card title="הזמנות" href="/insurance/orders">שריון פוליסות ומעקב אחר הזמנות הביטוח שלכם.</Card>
+<Card title="פוליסות" href="/insurance/policies">הנפקת פוליסה משוריינת עבור נוסע ובדיקת הסטטוס שלה.</Card>
+</Cards>
+
+## במה ביטוח שונה מ-eSIM [#how-insurance-differs-from-esims]
+אם כבר שילבתם את eSIM API, שלושה דברים עובדים אחרת:
+
+1. **הזמנה והנפקה הן שלבים נפרדים.** `POST /api/insurance/order` משריינת פוליסה אחת לכל יחידה של `quantity` ומחזירה `policyId` לכל אחת. הפוליסה מונפקת רק כשאתם קוראים ל-`POST /api/insurance/apply` עם פרטי הנוסע.
+2. **אתם אוספים את פרטי הנוסע לפני ההנפקה.** לכל חבילה יש אובייקט `requirements` שמפרט את שדות הנוסע שעליכם לאסוף. ראו [פוליסות](/insurance/policies).
+3. **שני הקטלוגים אינם מתערבבים.** כל `packageId` של ביטוח מתחיל ב-`insurance-`. אי אפשר להזמין חבילות ביטוח דרך `POST /api/esim/order`, או חבילות eSIM דרך `POST /api/insurance/order`.
+
+## התהליך במבט אחד [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as האפליקציה שלכם
+    participant R as Roamify
+    participant T as הנוסע
+    App->>R: GET /api/insurance/packages
+    R-->>App: חבילות, כל אחת עם הדרישות שלה
+    App->>T: איסוף פרטי הנוסע הנדרשים
+    App->>R: POST /api/insurance/order
+    R-->>App: הזמנה עם policyId אחד לכל פוליסה
+    App->>R: POST /api/insurance/apply
+    R-->>App: פוליסה מונפקת עם policyLink
+    App->>T: שליחת ה-policyLink
+```
+
+## שלבי השילוב [#recommended-steps-to-use-insurance-api]
+כל שלב מקשר לדף התיעוד שלו, שבו נמצאות הסכמות המלאות של הבקשה והתגובה.
+
+### 1. קבלת אסימון גישה [#step-1-authentication]
+כל בקשה, מלבד רשימת המדינות, דורשת את אסימון הגישה שלכם. קבלו אותו מ-[Partner Portal](https://partner.getroamify.com/sign-in), שם הוא נקרא API Key. אם אין לכם חשבון, [הירשמו](https://partner.getroamify.com/sign-up) או פנו אל [support@getroamify.com](mailto:support@getroamify.com).
+
+שלחו את האסימון כ-Bearer token בכותרת `Authorization`. ראו [אימות](/authentication).
+
+### 2. הצגת המדינות הנתמכות [#step-2-get-supported-countries]
+קראו ל-`GET /api/insurance/countries` כדי לראות אילו מדינות קטלוג הביטוח מכסה. נקודת קצה זו אינה דורשת אסימון גישה.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+לתיעוד המלא, ראו [מדינות](/insurance/countries).
+
+### 3. מציאת חבילה [#step-3-get-insurance-packages]
+קראו ל-`GET /api/insurance/packages` כדי להציג חבילות ביטוח. כדי לסנן לפי מדינה, השתמשו בערך משלב 2: ה-`name` של המדינה בתור `country`, או ה-`code` שלה בתור `countryCode`. אפשר גם לסנן לפי `geography`, `day` ו-`packageId`.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+קראו את אובייקט ה-`requirements` בחבילה שאתם מתכננים למכור. הוא מציין אילו פרטי נוסע יש לאסוף לפני שתוכלו להנפיק את הפוליסה בשלב 5.
+</Callout>
+
+לתיעוד המלא, ראו [חבילות](/insurance/packages).
+
+### 4. שריון פוליסות באמצעות הזמנה [#step-4-submit-an-insurance-order]
+קראו ל-`POST /api/insurance/order` כדי לשריין פוליסות. ההזמנה מחויבת מיתרת השותף שלכם.
+
+| שדה בגוף הבקשה | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `items` | `array` | כן | החבילות להזמנה, פריט אחד לפחות. |
+| `items[].packageId` | `string` | כן | מזהה חבילת הביטוח. חייב להתחיל ב-`insurance-`. |
+| `items[].quantity` | `integer` | כן | כמה פוליסות לשריין עבור החבילה הזו, `1` לפחות. הזמנה יכולה להכיל עד 5 פוליסות בסך הכול. |
+| `referenceId` | `string` | לא | מזהה הפניה משלכם להזמנה. אסור שיהיה זהה לאחת מההזמנות הקודמות שלכם. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+התגובה מכילה פריט אחד לכל פוליסה משוריינת, כל אחד עם `policyId` משלו. `quantity` של `2` מחזיר שני פריטים עם שני ערכי `policyId` שונים. לתיעוד המלא, ראו [הזמנות](/insurance/orders).
+
+### 5. הנפקת כל פוליסה [#step-5-apply-insurance]
+לפוליסה משוריינת עדיין אין נוסע. כדי להנפיק אותה, קראו ל-`POST /api/insurance/apply` עם `policyId` משלב 4 ועם פרטי הנוסע.
+
+| שדה בגוף הבקשה | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `policyId` | `string` | כן | המזהה של הפוליסה המשוריינת. |
+| `startDate` | `string` | כן | תאריך תחילת הכיסוי, `DD/MM/YYYY`. |
+| `endDate` | `string` | כן | תאריך סיום הכיסוי, `DD/MM/YYYY`. |
+| `mobile` | `string` | כן | מספר הטלפון הנייד של הנוסע: 8 עד 15 ספרות בפורמט בינלאומי, ללא `+` בהתחלה. |
+| `email` | `string` | כן | כתובת הדוא"ל של הנוסע. |
+| `insurer` | `object` | כן | הנוסע המבוטח הראשי. `firstName`, `lastName` ו-`nationality` נדרשים תמיד. `dateOfBirth`, `idNumber` ו-`passportNumber` נדרשים כשה-`requirements` של החבילה מבקשים אותם. |
+
+<Callout type="warn">
+הכיסוי אינו יכול להתחיל היום. `startDate` חייב להיות לפחות יום אחד בעתיד, `endDate` חייב להיות אחרי `startDate`, והחלון חייב להיכנס במספר הימים שהחבילה מכסה.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+בהצלחה, התגובה היא הפוליסה שהונפקה. אובייקט ה-`policy` שלה מכיל את מספר הפוליסה של המבטח, `policyNo`, ו-`policyLink` שאפשר לשלוח ללקוח שלכם. ראו [פוליסות](/insurance/policies) לתיעוד המלא, כולל [אילו שדות נוסע נדרשים](/insurance/policies#which-traveller-fields-are-required).
+
+### 6. בדיקת הפוליסה [#step-6-get-policy]
+קראו ל-`GET /api/insurance/policy` עם ה-`policyId` כדי לקרוא את המצב הנוכחי של פוליסה.
+
+<Callout type="info">
+אם `POST /api/insurance/apply` מחזירה `409` שאומר שהפוליסה נמצאת כרגע בהנפקה, אל תקראו ל-apply שוב. תשאלו את `GET /api/insurance/policy?policyId=...` שוב ושוב עד ש-`status` הוא `ISSUED`.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+ראו [פוליסות](/insurance/policies) לתיעוד המלא ולרשימת [סטטוסי הפוליסה](/insurance/policies#policy-statuses).
+
+## קבלת עזרה [#the-end]
+בזה השילוב הושלם. אם יש לכם שאלות, פנו אל [support@getroamify.com](mailto:support@getroamify.com).

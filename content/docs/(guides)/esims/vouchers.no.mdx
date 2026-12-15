@@ -1,0 +1,520 @@
+---
+title: "eSIM API: kuponger"
+sidebarTitle: "Kuponger"
+description: "Lag partier med innløsbare kupongkoder som hver gir ett eSIM til den som løser dem inn. Tilgjengelig for utvalgte partnere, aktivert per tilgangstoken."
+---
+
+Bruk kuponger når du vil gi bort eSIM-er uten å vite hvem som skal bruke dem. Du lager et parti med koder, deler dem ut slik du vil, og hver kode blir til ett eSIM for den som løser den inn.
+
+<Callout type="idea">
+Prøv disse forespørslene live i API-referansen med ditt eget tilgangstoken:
+
+- [Opprett kuponger](/api-reference/vouchers/create-vouchers/)
+- [Hent kuponger](/api-reference/vouchers/list-vouchers/)
+- [Hent kupong](/api-reference/vouchers/get-voucher/)
+- [Hent kupong etter kode](/api-reference/vouchers/get-voucher-by-code/)
+- [Tilbakekall kupong](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Bare for utvalgte partnere.** Kupongendepunktene er ikke en del av standard partner-API. Roamify aktiverer dem per tilgangstoken (Partner Portal kaller det en API Key), sammen med en tillatelsesliste over nøyaktig hvilke pakker tokenet kan lage kuponger for. Hvis funksjonen ikke er aktivert på tokenet ditt, returnerer alle endepunktene på denne siden `403`. Kontakt [support@getroamify.com](mailto:support@getroamify.com) for å få den aktivert.
+</Callout>
+
+## Slik fungerer kuponger [#how-vouchers-work]
+En kupong er en innløsbar kode verdt ett eSIM. I motsetning til en [bestilling](/esims/orders) er en kupong ikke knyttet til en reisende når du oppretter den. Du lager et parti, deler ut kodene (gavekort, kampanjer, innsjekking på hotell, goodwill fra support), og den som løser inn en kode, får eSIM-et.
+
+Roamify oppretter eSIM-et bak hver kupong når du lager den, så et parti er begrenset til 10 kuponger. Hver kupong har en `code` og en `redeemUrl` på formen `https://www.getroamify.com/voucher/{code}`. Gi kunden koden hvis de skal skrive den inn, eller URL-en hvis du sender en lenke.
+
+```mermaid
+sequenceDiagram
+    participant App as Appen din
+    participant R as Roamify
+    participant C as Kunde
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Kuponger med code og redeemUrl
+    App->>C: Send koden eller redeemUrl
+    C->>R: Løser inn på Roamifys nettside
+    Note over R: Kupongens status blir REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Kupong med gjeldende status
+```
+
+## Tilgangskrav [#access-requirements]
+To kontroller kjøres på kupongforespørsler, begge knyttet til tilgangstokenet ditt:
+
+| Kontroll | Gjelder for | Feil når den ikke består |
+| --- | --- | --- |
+| Kupongfunksjonen er aktivert på tokenet ditt | Alle kupongendepunkter | `403` Voucher creation is not enabled for this API key |
+| `packageId` står på tokenets tillatelsesliste | Bare [Opprett kuponger](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+Tillatelseslisten gir tilgang; den filtrerer ikke. Et token uten pakker på listen kan ikke lage noe. Du avtaler de tillatte pakkene med Roamify når funksjonen slås på. API-et returnerer ikke listen, så ta vare på en kopi selv.
+
+## Opprett kuponger [#create-vouchers]
+Lager et parti med kuponger for én pakke.
+
+`POST /api/esim/vouchers`. Krever tilgangstokenet ditt.
+
+| Felt i body | Type | Påkrevd | Beskrivelse |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Ja | eSIM-pakken det skal lages kuponger for. Må stå på tokenets tillatelsesliste. |
+| `quantity` | `integer` | Nei | Hvor mange kuponger som skal lages, fra `1` til `10`. Standard er `1`. |
+| `referenceId` | `string` | Nei | Din egen identifikator for partiet. Kan ikke være tom og kan ikke samsvare med et tidligere parti. |
+| `notes` | `string` | Nei | En fritekstmerknad som lagres på hver kupong i partiet. Kan være en tom streng. |
+
+<Callout type="warn">
+**Send alltid en `referenceId`.** Oppretting av kuponger er ikke idempotent i seg selv: en forespørsel uten `referenceId` som prøves på nytt, lager et nytt parti. Med en `referenceId` returnerer en gjentakelse av et parti som allerede er gjennomført, `409`, og du kan hente kupongene det opprettet, med [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Eksempel på forespørsel [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Eksempel på svar [#sample-response]
+En vellykket forespørsel returnerer `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Felt i svaret [#response-fields]
+
+| Felt | Type | Beskrivelse |
+| --- | --- | --- |
+| `referenceId` | `string` | `referenceId` du sendte, eller en tom streng hvis du ikke sendte noen. |
+| `requestedQuantity` | `integer` | Hvor mange kuponger du ba om. |
+| `quantity` | `integer` | Hvor mange kuponger som faktisk ble opprettet. |
+| `vouchers` | `array` | Kupongene som ble opprettet. Se [kupongobjektet](#the-voucher-object). |
+
+<Callout type="warn">
+Et parti strekker seg over flere eSIM-bestillinger, så `quantity` kan være lavere enn `requestedQuantity` hvis partiet stoppet underveis. Sammenlign de to i hvert svar. Ikke prøv den samme forespørselen på nytt for å dekke differansen: kupongene som ble opprettet, er allerede dine, og du kan hente dem med `referenceId`. Lag de manglende som et nytt parti med en ny `referenceId`.
+</Callout>
+
+### Feil [#errors]
+
+| HTTP-status | Melding |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Hent kuponger [#get-vouchers]
+Lister kupongene dine, med de nyeste først, med valgfrie filtre.
+
+`GET /api/esim/vouchers`. Krever tilgangstokenet ditt.
+
+| Spørreparameter | Type | Påkrevd | Beskrivelse |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Nei | Returner bare kupongene som er laget under denne `referenceId`. |
+| `status` | `string` | Nei | Returner bare kuponger med denne statusen: `ACTIVE`, `REDEEMED` eller `CANCELLED`, med store bokstaver. Se [kupongstatuser](#voucher-statuses). |
+| `packageId` | `string` | Nei | Returner bare kupongene for denne pakken. |
+| `limit` | `integer` | Nei | Det høyeste antallet kuponger som returneres, minst `1`. |
+
+Resultatene sorteres etter `createdAt`, med de nyeste først. `limit` brukes etter sorteringen, så den returnerer de nyeste kupongene. Uten `limit` får du alle samsvarende kuponger.
+
+<Callout type="info">
+Dette endepunktet er ikke paginert. Hvis du lager store mengder, filtrerer du etter `referenceId` for å lese ett parti om gangen.
+</Callout>
+
+### Eksempel på forespørsel [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Eksempel på svar [#sample-response-1]
+`data.referenceId` gjentar `referenceId` du filtrerte på, eller er en tom streng hvis du ikke filtrerte på en.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Feil [#errors-1]
+
+| HTTP-status | Melding |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Hent kupong [#get-voucher]
+Returnerer én kupong etter ID-en.
+
+`GET /api/esim/voucher/{voucherId}`. Krever tilgangstokenet ditt.
+
+| Stiparameter | Type | Påkrevd | Beskrivelse |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Ja | Kupongens `id`. |
+
+### Eksempel på forespørsel [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Eksempel på svar [#sample-response-2]
+Denne kupongen er innløst, så `redeemedAt` er satt.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Feil [#errors-2]
+En kupong som tilhører en annen partner, returnerer `404`, ikke `403`.
+
+| HTTP-status | Melding |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Hent kupong etter kode [#get-voucher-by-code]
+Returnerer én kupong etter koden du delte ut. Bruk den når en kunde kontakter deg med bare en kode.
+
+`GET /api/esim/voucher/code/{code}`. Krever tilgangstokenet ditt.
+
+| Stiparameter | Type | Påkrevd | Beskrivelse |
+| --- | --- | --- | --- |
+| `code` | `string` | Ja | Kupongkoden. |
+
+Roamify normaliserer koden før den sammenlignes: mellomrom i starten og slutten fjernes, koden gjøres om til store bokstaver, og alle tegn som ikke er bokstaver eller sifre, fjernes. Derfor finner `r7k2-m9qx-4b1d` og `R7K2M9QX4B1D` den samme kupongen. Etter normaliseringen må koden bestå av nøyaktig **12 bokstaver og sifre**; alt annet returnerer `404`.
+
+### Eksempel på forespørsel [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Eksempel på svar [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Feil [#errors-3]
+
+| HTTP-status | Melding |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Tilbakekall kupong [#revoke-voucher]
+Kansellerer en kupong og eSIM-et bak den. Bruk det for en kode som ble sendt ved en feil, har lekket eller ikke lenger er ønsket.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Krever tilgangstokenet ditt. Ingen forespørselsbody.
+
+| Stiparameter | Type | Påkrevd | Beskrivelse |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Ja | `id` for kupongen som skal tilbakekalles. |
+
+<Callout type="warn">
+Tilbakekalling er permanent: den kansellerer både koden og eSIM-et bak den. Du kan bare tilbakekalle kuponger med status `ACTIVE`. En kupong som en kunde allerede har løst inn, kan ikke tas tilbake og returnerer `409`.
+</Callout>
+
+### Eksempel på forespørsel [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Eksempel på svar [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Feil [#errors-4]
+
+| HTTP-status | Melding |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Kupongobjektet [#the-voucher-object]
+Opprett kuponger, hent kuponger, hent kupong og hent kupong etter kode returnerer alle kuponger i denne formen.
+
+| Felt | Type | Beskrivelse |
+| --- | --- | --- |
+| `id` | `string` | Kupong-ID-en. Bruk den med [hent kupong](#get-voucher) og [tilbakekall kupong](#revoke-voucher). |
+| `code` | `string` | Koden på 12 tegn som du gir kunden. |
+| `redeemUrl` | `string` | Innløsningslenken, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Kupongstatusen. Se [kupongstatuser](#voucher-statuses). |
+| `referenceId` | `string` | Partiets `referenceId`, eller en tom streng. |
+| `packageId` | `string` | eSIM-pakken kupongen er verdt. |
+| `package` | `string` | Visningsnavnet til pakken, for eksempel `1 GB - 365 Days`. |
+| `destination` | `string` | Landet eller regionen pakken dekker. |
+| `price` | `number` | Prisen på pakken. |
+| `currency` | `string` | Valutaen for `price`. Alltid `USD`. |
+| `esimId` | `string` | ID-en til eSIM-et bak kupongen. |
+| `orderId` | `string` | ID-en til bestillingen eSIM-et ble opprettet under. |
+| `notes` | `string` | Merknaden du lagret på partiet, eller en tom streng. |
+| `redeemedAt` | `number \| null` | Unix-tidsstempel for innløsningen, eller `null` hvis den ikke er innløst ennå. |
+| `createdAt` | `number` | Unix-tidsstempel for når kupongen ble opprettet. |
+| `updatedAt` | `number` | Unix-tidsstempel for den siste endringen av kupongen. |
+
+## Kupongstatuser [#voucher-statuses]
+
+| Status | Betydning |
+| --- | --- |
+| `ACTIVE` | Laget og ikke innløst ennå. Koden kan løses inn, og du kan tilbakekalle kupongen. |
+| `REDEEMED` | En kunde har løst inn kupongen. `redeemedAt` er satt, og du kan ikke lenger tilbakekalle den. |
+| `CANCELLED` | Du tilbakekalte kupongen. Koden og eSIM-et bak den virker ikke lenger. |

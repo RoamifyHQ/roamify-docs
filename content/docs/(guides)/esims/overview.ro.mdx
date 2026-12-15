@@ -1,0 +1,283 @@
+---
+title: "Prezentare generală a eSIM API"
+sidebarTitle: "Prezentare generală"
+description: "Ce acoperă Roamify eSIM API și integrarea tipică: găsiți un pachet, comandați, generați eSIM-ul, urmăriți consumul și reîncărcați."
+---
+
+eSIM API vă permite să vindeți eSIM-uri de călătorie din propriul produs. Explorați catalogul, cumpărați eSIM-uri din soldul preplătit, îi dați fiecare eSIM clientului și îl reîncărcați când acesta are nevoie de mai multe date. Această pagină prezintă endpointurile și parcurge o integrare tipică. Pentru o versiune mai scurtă, axată pe sarcini, consultați [Cum vindeți eSIM-uri în aplicația dvs.](/guides/sell-esims-in-your-app).
+
+## Ce acoperă eSIM API [#roamify-esim-overview]
+<Cards>
+<Card title="Țări" href="/esims/countries">Listați destinațiile și valorile după care puteți filtra pachetele.</Card>
+<Card title="Pachete" href="/esims/packages">Explorați catalogul și alegeți un pachet de vândut.</Card>
+<Card title="Comenzi" href="/esims/orders">Cumpărați eSIM-uri și reîncărcări și căutați comenzile.</Card>
+<Card title="eSIM-uri" href="/esims/esims">Generați profiluri eSIM, căutați eSIM-uri și verificați consumul.</Card>
+<Card title="Fluxul de reîncărcare" href="/esims/topup-flow">Adăugați date la un eSIM pe care clientul îl are deja.</Card>
+<Card title="eSIMs Link" href="/esims/esims-link">Oferiți-i clientului o pagină găzduită pentru instalarea eSIM-ului.</Card>
+<Card title="Evenimente eSIM" href="/esims/events">Vedeți istoricul ciclului de viață al unui eSIM.</Card>
+<Card title="Rambursări" href="/esims/refunds">Solicitați rambursări pentru eSIM-urile cumpărate.</Card>
+<Card title="Vouchere" href="/esims/vouchers">Generați coduri eSIM valorificabile. Doar pentru anumiți parteneri.</Card>
+<Card title="Dispozitive compatibile" href="/esims/compatible-devices">Verificați ce dispozitive acceptă eSIM.</Card>
+<Card title="Sold" href="/esims/balance">Verificați fondurile din care se plătesc comenzile.</Card>
+</Cards>
+
+## Fluxul de integrare [#recommended-steps-to-use-esim-api]
+Fiecare cerere ajunge într-unul dintre cele două medii. Dezvoltați și testați pe mediul de dezvoltare, apoi schimbați hostul pentru producție:
+
+| Mediu | URL de bază |
+| --- | --- |
+| Dezvoltare | `https://api-dev.getroamify.com` |
+| Producție | `https://api.getroamify.com` |
+
+### Cum se leagă apelurile între ele [#step-0-flow-diagram]
+```mermaid
+sequenceDiagram
+    participant App as Aplicația dvs.
+    participant API as Roamify API
+    participant C as Client
+    App->>API: GET /api/esim/packages
+    API-->>App: Pachete, fiecare cu un packageId
+    App->>API: POST /api/esim/order
+    API-->>App: Comandă cu câte un esimId pentru fiecare eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Profil eSIM cu ICCID și cod QR
+    App->>C: Cod QR sau link de instalare
+    Note over C: Instalează eSIM-ul și călătorește
+    App->>API: GET /api/esim/usage?iccid=...
+    API-->>App: Date consumate și rămase
+    App->>API: GET /api/esim/topup/packages?iccid=...
+    API-->>App: Pachete de reîncărcare compatibile
+    App->>API: POST /api/esim/order/topup
+    API-->>App: Comandă de reîncărcare
+```
+
+Pașii de mai jos urmează aceeași ordine. Fiecare trimite către pagina de referință cu toate câmpurile și erorile.
+
+### 1. Obțineți un token de acces [#step-1-authentication]
+Copiați tokenul de acces din [Roamify Partner Portal](https://partner.getroamify.com/sign-in), unde se numește API Key. Dacă nu aveți cont, [înregistrați-vă](https://partner.getroamify.com/sign-up) sau contactați [support@getroamify.com](mailto:support@getroamify.com).
+
+Trimiteți tokenul ca Bearer token în headerul `Authorization` al fiecărei cereri. Exemplele de pe această pagină îl citesc din variabila de mediu `ROAMIFY_API_KEY`. Consultați [Autentificare](/authentication).
+
+### 2. Găsiți un pachet [#step-2-get-esim-packages]
+Apelați `GET /api/esim/packages` pentru a explora catalogul și păstrați `packageId` al pachetului ales de client.
+
+- Rezultatele sunt paginate. Transmiteți `page` și `pageSize` și continuați să cereți pagini cât timp `pagination.hasNextPage` este `true`.
+- Pentru a filtra după destinație, apelați mai întâi [`GET /api/esim/countries`](/esims/countries). Transmiteți valoarea `name` ca `country` sau valoarea `code` ca `countryCode`.
+- Puteți filtra și după `geography`, `days`, `gbs` și `isUnlimited`.
+
+#### Exemplu de cerere [#usage---how-to-get-esim-packages]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/packages?countryCode=US&page=1&pageSize=50' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/packages', {
+    params: { countryCode: 'US', page: 1, pageSize: 50 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Referință completă: [Pachete](/esims/packages).
+
+### 3. Verificați soldul [#step-8-get-balance]
+Comenzile se plătesc din soldul preplătit al contului, iar o comandă eșuează cu `409` dacă soldul nu o poate acoperi. Apelați `GET /api/balance` înaintea comenzilor mari sau abonați-vă la [webhookul pentru soldul partenerului](/webhooks/types/partner-balance).
+
+#### Exemplu de cerere [#usage---how-to-check-your-balance]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/balance' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/balance', {
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Referință completă: [Sold](/esims/balance).
+
+### 4. Plasați comanda [#step-3-submit-an-esim-order]
+Apelați `POST /api/esim/order` cu un array `items` de `packageId` și `quantity`. Adăugați un `referenceId` propriu: trebuie să fie unic și vă permite să regăsiți comanda după un timeout, în loc să cumpărați de două ori. Răspunsul conține un `esimId` pentru fiecare eSIM.
+
+Pentru a comanda și a genera eSIM-urile într-un singur apel, folosiți în schimb [comanda instantanee](/esims/orders#create-instant-esim-order) și omiteți pasul 5.
+
+#### Exemplu de cerere [#usage---how-to-create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Referință completă: [Comenzi](/esims/orders).
+
+### 5. Generați profilul eSIM [#step-4-generate-esim]
+Apelați `POST /api/esim/apply` pentru a transforma un eSIM comandat într-un profil pe care clientul îl poate instala. Trimiteți exact unul dintre:
+
+- `esimId`, din răspunsul comenzii, pentru a genera un singur eSIM.
+- `referenceId`, din comanda dvs., pentru a genera toate eSIM-urile din acea comandă.
+
+Răspunsul conține `iccid` al eSIM-ului, codul QR și codul de activare LPA. Oferiți-le clientului sau creați un [eSIMs Link](/esims/esims-link) pentru el.
+
+<Callout type="warn">
+Dacă `requirements.travelDate` al pachetului este `true`, trebuie să trimiteți și `startDate`, prima zi de călătorie, în formatul `YYYY-MM-DD` (de exemplu, `2026-07-01`). Consultați [Generarea profilului eSIM](/esims/esims#generate-esim-profile).
+</Callout>
+
+#### Exemplu de cerere [#usage---how-to-generate-an-esim-profile]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/apply',
+    { esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Referință completă: [eSIM-uri](/esims/esims#generate-esim-profile).
+
+### 6. Urmăriți consumul [#step-5-get-esim-usage]
+Apelați `GET /api/esim/usage` cu `iccid` al eSIM-ului pentru a vedea câte date a consumat clientul. Consumul nu este disponibil pentru pachetele la care `withUsageCheck` este `false`. Pentru a primi notificări în loc să interogați periodic, abonați-vă la [webhookul pentru consumul eSIM](/webhooks/types/esim-usage).
+
+#### Exemplu de cerere [#usage---how-to-check-esim-usage]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/usage', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Referință completă: [eSIM-uri](/esims/esims#get-esim-usage).
+
+### 7. Găsiți reîncărcările compatibile [#step-6-get-compatible-top-up-packages-for-an-esim]
+Când clientul are nevoie de mai multe date, apelați `GET /api/esim/topup/packages` cu `iccid` al eSIM-ului. Returnează doar pachetele care pot fi adăugate la acel eSIM. Doar eSIM-urile cu `withTopUp` setat la `true` pot fi reîncărcate.
+
+| Parametru de query | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID-ul eSIM-ului. |
+| `days` | number | Nu | Doar pachetele valabile exact acest număr de zile. |
+| `gbs` | number | Nu | Doar pachetele cu exact această cantitate de date, în GB. |
+| `isUnlimited` | boolean | Nu | Trimiteți `true` pentru a returna doar pachetele cu date nelimitate. |
+| `packageId` | string | Nu | Doar pachetul cu acest ID. |
+
+#### Exemplu de cerere [#usage---fetch-compatible-top-ups]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/topup/packages', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+[Fluxul de reîncărcare](/esims/topup-flow) acoperă de la cap la coadă punctele de decizie și erorile.
+
+### 8. Reîncărcați eSIM-ul [#step-7-top-up-an-esim]
+Apelați `POST /api/esim/order/topup` cu `iccid` și `packageId` al unei reîncărcări compatibile. Adăugați un `referenceId` unic, ca pentru orice comandă.
+
+#### Exemplu de cerere [#usage---how-to-create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Referință completă: [Comenzi](/esims/orders#create-top-up-order).
+
+## Pașii următori [#the-end]
+- Înlocuiți interogarea periodică cu [webhookuri](/webhooks/overview) pentru schimbările de status, consum și sold ale eSIM-urilor.
+- Citiți [Reîncercări și idempotență](/guides/retries-and-idempotency) înainte de lansare.
+- Căutați orice mesaj de eroare în [Erori API](/errors).
+
+Întrebări? Contactați [support@getroamify.com](mailto:support@getroamify.com).

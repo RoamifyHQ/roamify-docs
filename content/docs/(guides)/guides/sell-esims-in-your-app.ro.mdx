@@ -1,0 +1,87 @@
+---
+title: "Cum vindeți eSIM-uri în aplicația dvs."
+sidebarTitle: "Vânzarea de eSIM-uri în aplicație"
+description: "Ghid pas cu pas pentru vânzarea de eSIM-uri de călătorie în aplicația dvs. cu Roamify API: găsiți un pachet, comandați, generați profilul, partajați-l și urmăriți consumul."
+---
+
+Acest ghid vă arată cel mai scurt drum de la un token de acces la un eSIM pe care clientul îl poate instala. Folosește aceleași endpointuri ca paginile de referință, așa că urmați linkurile pentru fiecare câmp și răspuns.
+
+```mermaid
+sequenceDiagram
+    participant App as Aplicația dvs.
+    participant API as Roamify API
+    participant C as Client
+    App->>API: GET /api/esim/packages
+    API-->>App: Pachete
+    App->>API: POST /api/esim/order
+    API-->>App: Comandă cu câte un esimId pentru fiecare eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Profil eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: Link de instalare și cod de acces
+    App->>C: Trimite linkul de instalare
+    API--)App: Webhookuri pentru status și consum
+```
+
+## Înainte de a începe [#before-you-start]
+
+1. Înregistrați-vă în [Roamify Partner Portal](https://partner.getroamify.com/sign-up) și copiați tokenul de acces din **API Keys** (Partner Portal îl numește API Key).
+2. Dezvoltați pe mediul de dezvoltare, `https://api-dev.getroamify.com`. Treceți la `https://api.getroamify.com` când lansați.
+3. Trimiteți `Authorization: Bearer <token>` la fiecare cerere. Consultați [Autentificare](/authentication).
+
+## 1. Găsiți pachetul [#1-find-the-package]
+
+Apelați [`GET /api/esim/countries`](/esims/countries) pentru a lista destinațiile pe care le puteți vinde. Apoi interogați [`GET /api/esim/packages`](/esims/packages), transmițând un `name` returnat ca `country` sau un `code` returnat ca `countryCode`.
+
+Pachetele sunt paginate: transmiteți `page` și `pageSize` și parcurgeți paginile când aveți nevoie de catalogul complet. Puteți filtra și după `geography`, `days`, `gbs` și `isUnlimited`. Păstrați `packageId` al pachetului ales de client.
+
+Pentru a afișa prețurile în moneda clientului, folosiți [API-ul pentru cursuri de schimb](/exchange-rates/overview).
+
+## 2. Plasați comanda [#2-place-the-order]
+
+Puteți comanda în două moduri. Ambele primesc un array `items` de forma `{ packageId, quantity }` și un `referenceId` opțional, definit de dvs.
+
+| | Comandă, apoi aplicare | Comandă instantanee |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, apoi `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Apeluri | Două | Unul: răspunsul conține deja eSIM-urile |
+| Folosiți-o când | Doriți să generați eSIM-ul mai târziu sau pachetul necesită o dată de călătorie | Doriți eSIM-ul imediat |
+| Observații | Returnează `esimId` al fiecărui eSIM, pe care îl transmiteți la `/apply` | Setați un timeout pe client de cel puțin 60 de secunde, deoarece timpul de procesare variază în funcție de ce comandați |
+
+Comenzile se plătesc din soldul de partener. Verificați-l cu [`GET /api/balance`](/esims/balance) sau abonați-vă la [webhookurile pentru soldul partenerului](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Trimiteți un `referenceId` cu fiecare comandă. Trebuie să fie unic în toate comenzile dvs. (o repetare returnează `409`), iar comanda o puteți căuta cu `GET /api/esim/order?referenceId=...`. Dacă o cerere expiră, căutați comanda înainte de a o trimite din nou. Consultați [Reîncercări și idempotență](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Generați profilul eSIM [#3-generate-the-esim-profile]
+
+Omiteți acest pas dacă ați folosit comanda instantanee.
+
+Altfel, apelați [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) cu `esimId` din articolele comenzii sau cu `referenceId` al comenzii, pentru a genera toate eSIM-urile ei deodată. Răspunsul conține profilul eSIM.
+
+Dacă pachetul necesită o dată de călătorie (`requirements.travelDate` este `true`), trimiteți și `startDate` în formatul `YYYY-MM-DD`. Comanda instantanee nu acceptă `startDate`, așa că pentru aceste pachete folosiți varianta comandă, apoi aplicare. Dacă totuși comandați instantaneu un astfel de pachet, comanda este creată: răspunsul `400` conține un obiect `recovery` cu `orderId` și `referenceId`, iar finalizarea se face cu `POST /api/esim/apply`.
+
+## 4. Oferiți-i clientului eSIM-ul [#4-give-the-customer-the-esim]
+
+Creați un link de instalare cu [`POST /api/esim/link`](/esims/esims-link) și trimiteți-l clientului. Răspunsul include linkul, un cod de acces și un URL de partajare WhatsApp gata pregătit.
+
+Pentru a verifica dacă telefonul clientului acceptă eSIM, folosiți [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Urmăriți consumul și reîncărcați [#5-track-usage-and-top-up]
+
+Citiți datele rămase cu `GET /api/esim/usage?iccid=...` și defalcarea zilnică cu `GET /api/esim/usage/details?iccid=...`. Consultați [eSIM-uri](/esims/esims).
+
+Când clientul are nevoie de mai multe date, urmați [fluxul de reîncărcare](/esims/topup-flow). Reîncărcarea funcționează doar pentru eSIM-urile care o acceptă (`withTopUp` este `true`).
+
+## 6. Ascultați evenimentele [#6-listen-for-events]
+
+În loc să interogați periodic, configurați un URL de webhook și lăsați Roamify să vă anunțe. Roamify trimite evenimente semnate pentru [statusul eSIM](/webhooks/types/esim-status), [consumul eSIM](/webhooks/types/esim-usage), [soldul partenerului](/webhooks/types/partner-balance), [comenzile de afiliere](/webhooks/types/affiliate-orders) și [rambursări](/webhooks/types/refund). Consultați [Webhookuri](/webhooks/overview).
+
+Verificați fiecare cerere cu headerul `X-Roamify-Signature` (HMAC-SHA256) și răspundeți cu `200 OK` în cel mult 3 secunde. Consultați [Verificarea webhookurilor](/webhooks/verification).
+
+## Dacă ceva nu funcționează [#if-something-goes-wrong]
+
+- Căutați statusul și mesajul în [Erori API](/errors).
+- Dacă clientul nu poate folosi eSIM-ul, trimiteți o [cerere de rambursare](/esims/refunds). Echipa de asistență Roamify o analizează, iar rambursarea are loc doar după aprobare.
+- Pentru orice altceva, scrieți la [support@getroamify.com](mailto:support@getroamify.com) sau consultați [Întrebări frecvente](/faq).

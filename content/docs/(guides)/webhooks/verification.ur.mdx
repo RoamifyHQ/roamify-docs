@@ -1,0 +1,102 @@
+---
+title: "ویب ہُک کی تصدیق"
+sidebarTitle: "تصدیق"
+description: "ہر Roamify ویب ہُک پر X-Roamify-Signature ہیڈر چیک کریں اور HTTPS اور 3 سیکنڈ میں رسپانس کی شرائط پوری کریں۔"
+---
+
+جو بھی آپ کا ویب ہُک URL جانتا ہو وہ اسے درخواست بھیج سکتا ہے۔ ہر درخواست پر `X-Roamify-Signature` ہیڈر کی تصدیق کریں تاکہ آپ صرف ان ایونٹس پر عمل کریں جو واقعی Roamify سے آئے ہوں اور راستے میں تبدیل نہ ہوئے ہوں۔ یہ صفحہ بتاتا ہے کہ آپ کے اینڈپوائنٹ کو کیا کرنا لازمی ہے اور دستخط کیسے چیک کریں۔
+
+## اینڈپوائنٹ کی شرائط [#pre-requisites]
+
+1. **HTTPS۔** آپ کا ویب ہُک اینڈپوائنٹ HTTPS پر قابلِ رسائی ہونا چاہیے، تاکہ ڈیٹا منتقلی کے دوران انکرپٹ رہے۔
+2. **درست SSL سرٹیفکیٹ۔** سرٹیفکیٹ درست اور قابلِ اعتماد ہونا چاہیے۔
+3. **تیز رسپانس۔** ویب ہُک کی وصولی تسلیم کرنے کے لیے 3 سیکنڈ کے اندر `200 OK` کے ساتھ جواب دیں۔ اگر آپ کا اینڈپوائنٹ اس وقت میں جواب نہ دے تو Roamify بڑھتے ہوئے وقفوں سے ویب ہُک کو زیادہ سے زیادہ 3 بار دوبارہ بھیجتا ہے۔
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as آپ کا اینڈپوائنٹ
+    R->>E: POST ایونٹ
+    alt 3 سیکنڈ کے اندر 200 OK
+        E-->>R: 200 OK
+        Note over R: پہنچ گیا، دوبارہ کوشش نہیں
+    else وقت پر کوئی جواب نہیں
+        loop زیادہ سے زیادہ 3 بار دوبارہ کوشش، بڑھتے ہوئے وقفوں سے
+            R->>E: وہی ایونٹ دوبارہ POST
+        end
+    end
+```
+
+دوبارہ کوششوں کی وجہ سے ایک ہی ایونٹ آپ تک ایک سے زیادہ بار پہنچ سکتا ہے۔ اپنی پروسیسنگ کو idempotent بنائیں۔
+
+## تصدیق کا طریقہ [#verification-process]
+
+`X-Roamify-Signature` خام درخواست باڈی کا hex میں انکوڈ کیا ہوا HMAC-SHA256 ہے، جو آپ کی ویب ہُک سیکرٹ کی سے بنایا جاتا ہے۔ جیسے ہی کوئی درخواست آپ کے اینڈپوائنٹ تک پہنچے:
+
+1. کسی بھی JSON پارسنگ سے پہلے خام درخواست باڈی کو bytes کی صورت میں پڑھیں۔
+2. `X-Roamify-Signature` ہیڈر پڑھیں۔
+3. اپنی ویب ہُک سیکرٹ کی سے خام باڈی کا HMAC-SHA256، hex اسٹرنگ کی صورت میں، شمار کریں۔
+4. اسے constant-time موازنے کے ذریعے ہیڈر سے ملائیں۔
+5. اگر یہ میل نہ کھائیں تو درخواست مسترد کریں، مثلاً `401` کے ساتھ۔ اگر میل کھائیں تو `200 OK` واپس کریں اور ایونٹ پروسیس کریں۔
+
+<Callout type="warn">
+دستخط بالکل انہی bytes پر شمار کریں جو آپ کو موصول ہوئے۔ JSON کو پارس کر کے دوبارہ serialise کرنے سے اسپیسنگ یا keys کی ترتیب بدل سکتی ہے، اور دستخط میل نہیں کھائے گا۔
+</Callout>
+
+### تصدیق کا نمونہ کوڈ [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+ایک مکمل ہینڈلر کے لیے جو ایونٹ کی تصدیق کرتا ہے، وصولی تسلیم کرتا ہے اور اسے قطار میں ڈالتا ہے، [مثالی ہینڈلر](/webhooks/overview#sample-webhook-flow) دیکھیں۔

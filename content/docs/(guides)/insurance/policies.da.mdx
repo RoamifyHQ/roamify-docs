@@ -1,0 +1,455 @@
+---
+title: "Forsikringspolicer"
+sidebarTitle: "Policer"
+description: "Udsted en reserveret forsikringspolice til en navngiven rejsende, og læs derefter én police, eller vis dine policer og deres statusser."
+---
+
+Brug disse endpoints, når du har [afgivet en forsikringsordre](/insurance/orders#create-insurance-order). Ordren giver dig ét `policyId` pr. reserveret police. Anvend hvert af dem med den rejsendes oplysninger for at udstede policen, og læs derefter policen for at få policedokumentet til din kunde.
+
+<Callout type="idea">
+Prøv disse anmodninger live i API-referencen med dit eget adgangstoken:
+
+- [Anvend forsikring](/api-reference/insurance/apply-insurance/)
+- [Hent forsikringspolice](/api-reference/insurance/get-insurance-policy/)
+- [Hent forsikringspolicer](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Berettigelse: kun statsborgere i og personer med bopæl i Saudi-Arabien.** Du må kun sælge forsikringspakker til rejsende, der er statsborgere i eller har bopæl i Saudi-Arabien. Roamifys validering er bevidst mindre streng end den enkelte udbyders regler, så en rejsende, der ikke er berettiget, kan bestå valideringen her og alligevel blive afvist af udbyderen, når policen udstedes.
+</Callout>
+
+## Anvend forsikring [#apply-insurance]
+
+Udsted en reserveret police til en navngiven rejsende. Det er dette trin, der opretter selve forsikringspolicen.
+
+`POST /api/insurance/apply`
+
+**Godkendelse:** adgangstoken i headeren `Authorization: Bearer`. Se [Godkendelse](/authentication).
+
+### Parametre [#parameters]
+
+Send en JSON-body. Alle datoer bruger formatet `DD/MM/YYYY`.
+
+| Navn | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `policyId` | string | Ja | Den reserverede polices ID fra `items` i [`POST /api/insurance/order`](/insurance/orders#create-insurance-order). |
+| `startDate` | string | Ja | Den første dag med dækning. |
+| `endDate` | string | Ja | Den sidste dag med dækning. |
+| `mobile` | string | Ja | Den rejsendes mobilnummer. |
+| `email` | string | Ja | Den rejsendes e-mailadresse. |
+| `insurer` | object | Ja | Den forsikrede rejsende. |
+| `insurer.firstName` | string | Ja | Den rejsendes fornavn. |
+| `insurer.lastName` | string | Ja | Den rejsendes efternavn. |
+| `insurer.nationality` | string | Ja | Den rejsendes nationalitet. |
+| `insurer.dateOfBirth` | string | Hvis pakken kræver det | Den rejsendes fødselsdato. |
+| `insurer.idNumber` | string | Hvis pakken kræver det | Den rejsendes identifikationsnummer. |
+| `insurer.passportNumber` | string | Hvis pakken kræver det | Den rejsendes pasnummer. |
+
+### Hvilke felter om den rejsende der er påkrævet [#which-traveller-fields-are-required]
+
+Den pakke, du har bestilt, afgør via sine `requirements`-flag, om `dateOfBirth`, `idNumber`, `passportNumber` og `mobile` er obligatoriske. Flagene kopieres over på policen, når du afgiver ordren. Læs dem fra [`GET /api/insurance/packages`](/insurance/packages#requirements), før du bygger din betalingsformular, eller fra [`GET /api/insurance/policy`](#get-insurance-policy) for en police, du allerede har.
+
+| `requirements`-flag | Felt, det styrer | Når `true` |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | Skal sendes |
+| `idNumber` | `insurer.idNumber` | Skal sendes |
+| `passportNumber` | `insurer.passportNumber` | Skal sendes |
+| `phoneNumber` | `mobile` | Skal sendes |
+
+Et felt, som pakken ikke beder om, ignoreres. Et felt, som den beder om, skal være til stede og korrekt udformet.
+
+<Callout type="warn">
+`mobile` og `email` er påkrævet i **hvert** apply-kald, uanset hvad `requirements`-flagene siger. Udbyderen skal kunne kontakte den rejsende for at udstede policen.
+</Callout>
+
+### Valideringsregler [#validation-rules]
+
+| Felt | Regel |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, mindst 1 dag ude i fremtiden. Dækningen kan ikke starte i dag. Datoer sammenlignes i UTC. |
+| `endDate` | `DD/MM/YYYY`, strengt efter `startDate` og inden for den bestilte pakkes `day`-tildeling. |
+| `mobile` | 8 til 15 cifre i internationalt format uden foranstillet `+`. For eksempel `966512345678`. |
+| `email` | En gyldig e-mailadresse. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, i fortiden og højst 120 år tilbage. |
+| `insurer.idNumber` | 5 til 20 bogstaver eller cifre. |
+| `insurer.passportNumber` | 5 til 20 bogstaver eller cifre. |
+
+API'et stopper ved det første problem, det finder, så en anmodning med flere fejl rapporterer dem én ad gangen.
+
+<Callout type="info">
+Disse regler er bevidst bredere end det, nogen enkelt udbyder accepterer. Den nuværende udbyder for Saudi-Arabien accepterer for eksempel kun et saudisk ID på 10 cifre og et mobilnummer med præfikset `966` og tjekker det selv ved udstedelsen. At bestå Roamifys validering garanterer ikke, at udbyderen udsteder policen.
+</Callout>
+
+### Eksempel på anmodning [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Eksempel på svar [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+Svar om policer returnerer aldrig den rejsendes personoplysninger. Det ID-nummer, pasnummer, den fødselsdato, nationalitet, det mobilnummer og den e-mail, du sender, gengives ikke. Du får kun `insurerName` og det udstedte policedokument.
+</Callout>
+
+### Felter i svaret [#response-fields]
+
+Alle tre endpoints på denne side returnerer policer i denne form.
+
+| Felt | Type | Beskrivelse |
+| --- | --- | --- |
+| `policyId` | string | Police-ID'et. |
+| `orderId` | string | ID'et for den ordre, der reserverede policen. |
+| `packageId` | string | Forsikringspakkens ID. |
+| `package` | string | Pakkens visningsnavn. |
+| `countryName` | string | Det land, policen gælder for. |
+| `type` | string | Tjenestetypen. Altid `insurance`. |
+| `status` | string | Policens status. Se [Policestatusser](#policy-statuses). |
+| `startDate` | string | Startdato for dækningen, `DD/MM/YYYY`. Tom, indtil du anvender. |
+| `endDate` | string | Slutdato for dækningen, `DD/MM/YYYY`. Tom, indtil du anvender. |
+| `insurerName` | string | Den forsikrede rejsendes fulde navn. Tom, indtil du anvender. |
+| `requirements` | object | De felter om den rejsende, som denne polices pakke kræver. Se [Hvilke felter om den rejsende der er påkrævet](#which-traveller-fields-are-required). |
+| `coverage` | object | Oversigten over dækningen: `insuredType`, `day` og `benefits`. |
+| `policy` | object eller null | Det udstedte policedokument eller `null`, indtil udbyderen har udstedt det. |
+| `policy.policyNo` | string | Udbyderens policenummer. |
+| `policy.policyIssuanceDate` | string | Den dato, udbyderen udstedte policen. |
+| `policy.policyLink` | string | Et link til policedokumentet. Giv det til din kunde. |
+| `createdAt` | number | Unix-tidsstempel for, hvornår policen blev reserveret. |
+| `updatedAt` | number | Unix-tidsstempel for, hvornår policen sidst blev opdateret. |
+| `expiredAt` | number | Unix-tidsstempel for, hvornår dækningen udløber, eller `-1`, hvis det endnu ikke er fastsat. |
+
+### Fejl [#errors]
+
+| HTTP-status | Meddelelse |
+| --- | --- |
+| `400` | En valideringsmeddelelse for anmodningen i feltet `error`, for eksempel `"mobile" is required` eller `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Godkendelsesfejl (`401`, `403`) er beskrevet under [API-fejl](/errors#authentication-errors).
+
+### Når et apply-kald mislykkes [#when-an-apply-call-fails]
+
+Udstedelse af en police er ikke idempotent, så prøv aldrig `POST /api/insurance/apply` blindt igen. En police, der allerede er `ISSUED`, `ACTIVE` eller `EXPIRED`, returnerer `409`. Læs statuskoden og meddelelsen, og tjek policen med [`GET /api/insurance/policy`](#get-insurance-policy), før du prøver igen.
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Statuskode}
+    B -->|200| C["Giv din kunde policy.policyLink"]
+    B -->|400| D[Ret den rejsendes oplysninger og anvend igen]
+    B -->|"409: ved at blive udstedt"| E["Poll GET /api/insurance/policy"]
+    E -->|policy er sat| C
+    B -->|"409: allerede udstedt"| F["Læs den med GET /api/insurance/policy"]
+    B -->|502| G["Tjek GET /api/insurance/policy, og prøv derefter igen eller kontakt support"]
+```
+
+Se [Nye forsøg og idempotens](/guides/retries-and-idempotency) for, hvordan dette passer sammen med resten af API'et.
+
+## Hent forsikringspolice [#get-insurance-policy]
+
+Læs én police: dens status, dens `requirements` og policedokumentet, når det er udstedt.
+
+`GET /api/insurance/policy`
+
+**Godkendelse:** adgangstoken i headeren `Authorization: Bearer`. Se [Godkendelse](/authentication).
+
+### Parametre [#parameters-1]
+
+| Navn | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `policyId` | string | Ja | Police-ID'et. |
+
+Brug dette endpoint til at læse `requirements` for en police, du allerede har, og til at polle efter policedokumentet efter en `409`, der siger, at udstedelsen er i gang.
+
+### Eksempel på anmodning [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Eksempel på svar [#sample-response-1]
+
+Denne police er reserveret, men endnu ikke anvendt, så dens felter om den rejsende er tomme, og `policy` er `null`. Felterne er de samme som under [Felter i svaret](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Fejl [#errors-1]
+
+| HTTP-status | Meddelelse |
+| --- | --- |
+| `400` | En valideringsmeddelelse for anmodningen i feltet `error`, for eksempel `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+En police, der tilhører en anden partner, returnerer `404`, ikke `403`.
+</Callout>
+
+## Hent forsikringspolicer [#get-insurance-policies]
+
+Vis dine forsikringspolicer, nyeste først, eventuelt for én ordre eller én status.
+
+`GET /api/insurance/policies`
+
+**Godkendelse:** adgangstoken i headeren `Authorization: Bearer`. Se [Godkendelse](/authentication).
+
+### Parametre [#parameters-2]
+
+Alle parametre er valgfrie query-parametre.
+
+| Navn | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `orderId` | string | Nej | Returnér kun de policer, der er reserveret af denne ordre. |
+| `status` | string | Nej | Returnér kun policer med denne status, for eksempel `ISSUED`. Præcis match, og der skelnes mellem store og små bogstaver. Se [Policestatusser](#policy-statuses). |
+| `limit` | number | Nej | Det maksimale antal policer, der returneres. Standard er `50`. |
+
+Policerne er sorteret efter `createdAt`, nyeste først.
+
+### Eksempel på anmodning [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Eksempel på svar [#sample-response-2]
+
+`data.policies` er en liste over policer med felterne under [Felter i svaret](#response-fields). Det er et tomt array, når intet matcher.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Policestatusser [#policy-statuses]
+
+En polices `status` er en af disse værdier.
+
+| Status | Betydning |
+| --- | --- |
+| `NEW` | Reserveret af en ordre og endnu ikke udstedt. Klar til `POST /api/insurance/apply`. |
+| `PENDING` | Udstedelsen er i gang. |
+| `ISSUED` | Udbyderen har udstedt policen, og `policy`-objektet er udfyldt. |
+| `ACTIVE` | Dækningen er i kraft. |
+| `EXPIRED` | Dækningen er ophørt. |
+| `CANCELLED` | Policen blev annulleret. |
+| `REQUIRE_ACTION` | Policen kræver opmærksomhed, før den kan gå videre. |
+| `UNKNOWN` | Statussen kunne ikke fastslås. |
+
+`POST /api/insurance/apply` returnerer `409` for en police, der er `ISSUED`, `ACTIVE` eller `EXPIRED`.

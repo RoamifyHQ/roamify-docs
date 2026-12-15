@@ -1,0 +1,338 @@
+---
+title: "Bayaran balik"
+sidebarTitle: "Bayaran Balik"
+description: "Cipta, cipta secara pukal, dapatkan, senaraikan dan batalkan permintaan bayaran balik bagi eSIM dalam pesanan anda. Bayaran balik hanya berlaku selepas sokongan Roamify meluluskan permintaan."
+---
+
+Gunakan permintaan bayaran balik untuk meminta wang anda dikembalikan oleh Roamify bagi sesuatu eSIM, contohnya apabila pelanggan anda tidak dapat memasangnya atau perjalanan dibatalkan. Anda menghantar permintaan melalui API atau Partner Portal, dan sokongan Roamify membuat keputusan mengenainya.
+
+<Callout type="idea">
+Cuba permintaan ini secara langsung dalam rujukan API, dengan token akses anda sendiri:
+
+- [Cipta permintaan bayaran balik](/api-reference/refunds/create-refund-request/)
+- [Cipta permintaan bayaran balik secara pukal](/api-reference/refunds/create-bulk-refund-requests/)
+- [Dapatkan permintaan bayaran balik](/api-reference/refunds/get-refund-request/)
+- [Senaraikan permintaan bayaran balik](/api-reference/refunds/list-refund-requests/)
+- [Batalkan permintaan bayaran balik](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Cara permintaan bayaran balik berfungsi [#how-refund-requests-work]
+Permintaan bayaran balik meminta sokongan Roamify membuat bayaran balik bagi satu eSIM daripada salah satu pesanan anda. **Anda menghantar permintaan, sokongan Roamify menyemaknya, dan bayaran balik hanya berlaku selepas sokongan meluluskannya.** Menghantar permintaan tidak sekali-kali memindahkan wang dengan sendirinya, dan ia tidak membatalkan eSIM.
+
+```mermaid
+flowchart LR
+    S["Anda menghantar permintaan"] --> P[PENDING]
+    P -->|Anda membatalkan| C[CANCELLED]
+    P -->|Sokongan meluluskan| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM dinyahaktifkan, wang dikembalikan"]
+    P -->|Sokongan menolak| RJ["REJECTED, dengan sebab"]
+```
+
+- Sokongan Roamify membuat keputusan bagi setiap permintaan. Permintaan bagi eSIM yang telah dipasang atau telah menggunakan data diterima untuk semakan, bukan ditolak terus.
+- Satu-satunya permintaan yang ditolak serta-merta ialah permintaan bagi eSIM yang **telah dibayar balik** (`422`).
+- eSIM hanya boleh mempunyai **satu permintaan terbuka pada satu masa**. Permintaan kedua semasa satu permintaan berstatus `PENDING` atau `PROCESSING` ditolak dengan `409` dan `refundId` permintaan yang terbuka.
+- Bayaran balik dikembalikan melalui cara pesanan itu dibayar. Bagi pesanan yang dibayar dengan baki anda, amaun dikreditkan semula ke baki anda.
+- Dalam Partner Portal, hanya ahli pasukan dengan peranan **ADMIN** atau **OPERATION** boleh menghantar dan membatalkan permintaan. Peranan lain hanya boleh menjejaknya.
+
+Setiap endpoint di bawah memerlukan token akses anda dalam header `Authorization: Bearer <token>`. Lihat [Pengesahan](/authentication).
+
+<Callout type="info">
+Jejak permintaan dengan [Dapatkan permintaan bayaran balik](#get-a-refund-request), atau konfigurasikan URL webhook untuk menerima [acara bayaran balik](/webhooks/types/refund) apabila permintaan dibayar balik atau ditolak.
+</Callout>
+
+## Mohon bayaran balik dalam Partner Portal [#request-a-refund-in-the-partner-portal]
+Anda juga boleh menghantar dan menjejak permintaan dalam Roamify Partner Portal. Ia menggunakan peraturan yang sama seperti API.
+
+- **Inventory** (eSIM yang belum diperuntukkan): pilih **Request refund** pada eSIM. Helaian sisi dibuka dengan ID eSIM telah diisi. Pilih sebab, tambah nota jika mahu, dan hantar.
+- **eSIMs**: buka **View eSIM** pada eSIM dan pilih **Request refund**. Helaian dibuka dengan ICCID telah diisi. Pilih sebab dan hantar.
+- **Refund Requests**: menyenaraikan setiap permintaan dengan statusnya. Cari mengikut ICCID, batalkan permintaan yang belum selesai atau buka butirannya. **New refund request** menghantar sehingga 50 ICCID sekali gus, atau satu ID eSIM bagi eSIM yang belum mempunyai ICCID.
+
+Sebab adalah wajib. Apabila sebabnya ialah `OTHER`, nota sekurang-kurangnya 10 aksara juga wajib.
+
+## Cipta permintaan bayaran balik [#create-a-refund-request]
+Mohon bayaran balik bagi satu eSIM.
+
+`POST /api/refund`
+
+| Nama | Jenis | Wajib | Penerangan |
+| --- | --- | --- | --- |
+| `productType` | string | Ya | Perkara yang dibayar balik. Buat masa ini hanya `esim` disokong; sebarang nilai lain menjawab `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | Salah satu daripada `iccid` dan `esimId` | ICCID eSIM. Gunakannya sebaik sahaja eSIM mempunyai ICCID. |
+| `esimId` | string | Salah satu daripada `iccid` dan `esimId` | ID eSIM. Gunakannya bagi eSIM yang belum mempunyai ICCID, seperti eSIM yang tidak pernah diperuntukkan. |
+| `reason` | string | Ya | Sebab anda memohon bayaran balik. Lihat [Sebab bayaran balik](#refund-reasons). |
+| `notes` | string | Hanya apabila `reason` ialah `OTHER` | Teks bebas untuk pasukan sokongan, sehingga 1000 aksara. Dengan `OTHER`, sekurang-kurangnya 10 aksara. |
+
+Hantar **tepat satu** daripada `iccid` dan `esimId`.
+
+### Contoh permintaan [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Respons [#response]
+Permintaan baharu menjawab `201`. `data` ialah [objek permintaan bayaran balik](#the-refund-request-object), serta objek `tracking` yang memberitahu anda tempat untuk meninjaunya.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Cipta permintaan bayaran balik secara pukal [#create-refund-requests-in-bulk]
+Mohon bayaran balik bagi sehingga 20 eSIM dalam satu panggilan.
+
+`POST /api/refund/bulk`
+
+| Nama | Jenis | Wajib | Penerangan |
+| --- | --- | --- | --- |
+| `productType` | string | Ya | Sama seperti permintaan tunggal. Ia terpakai pada setiap entri. |
+| `refunds` | array | Ya | Antara `1` dan `20` entri. Setiap entri mempunyai tepat satu daripada `iccid` dan `esimId`, serta `reason` dan `notes`, dengan peraturan yang sama seperti [permintaan tunggal](#create-a-refund-request). |
+
+<Callout type="warn">
+Entri yang tidak sah menggagalkan **keseluruhan panggilan** dengan `400`, dan tiada apa-apa yang dicipta. Betulkan entri tersebut dan hantar panggilan semula. Entri yang sah tetapi ditolak secara individu (contohnya eSIM yang sudah mempunyai permintaan terbuka) dilaporkan dalam keputusan.
+</Callout>
+
+### Contoh permintaan [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Contoh respons [#bulk-response]
+Panggilan menjawab `200` dengan `summary` dan satu keputusan bagi setiap entri, mengikut susunan yang anda hantar. Objek `refund` diringkaskan di sini; ia ialah [objek permintaan bayaran balik](#the-refund-request-object) yang penuh.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Setiap keputusan mempunyai `status` berikut:
+
+| Status | Maksud |
+| --- | --- |
+| `CREATED` | Permintaan telah dicipta. `refund` mengandunginya. |
+| `FAILED` | Permintaan telah ditolak. `error` mengandungi `code` dan `message`, serta `reasons` (bagi `REFUND_NOT_ELIGIBLE`) atau `refundId` yang terbuka (bagi `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | `iccid` atau `esimId` yang sama telah muncul lebih awal dalam panggilan. Hanya yang pertama dicipta, dan `duplicateOf` ialah indeks entri yang disimpan. |
+
+## Dapatkan permintaan bayaran balik [#get-a-refund-request]
+Dapatkan satu permintaan, mengikut ID-nya atau mengikut eSIM yang berkaitan.
+
+`GET /api/refund`
+
+Hantar **tepat satu** daripada parameter pertanyaan berikut:
+
+| Nama | Jenis | Wajib | Penerangan |
+| --- | --- | --- | --- |
+| `refundId` | string | Salah satu daripada tiga | Memulangkan permintaan ini. |
+| `esimId` | string | Salah satu daripada tiga | Memulangkan permintaan terbaharu bagi eSIM ini. |
+| `iccid` | string | Salah satu daripada tiga | Memulangkan permintaan terbaharu bagi ICCID ini. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Ia menjawab `200` dengan `{ "status": "success", "data": { ... } }`, dengan `data` ialah [objek permintaan bayaran balik](#the-refund-request-object). Jika tiada yang sepadan, ia menjawab `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Senaraikan permintaan bayaran balik [#list-refund-requests]
+Senaraikan permintaan anda, yang terbaharu dahulu.
+
+`GET /api/refunds`
+
+Semua parameter pertanyaan adalah pilihan:
+
+| Nama | Jenis | Wajib | Penerangan |
+| --- | --- | --- | --- |
+| `status` | string | Tidak | Hanya permintaan dengan [status](#refund-statuses) ini. |
+| `iccid` | string | Tidak | Hanya permintaan bagi eSIM ini. Hantar paling banyak satu daripada `iccid` dan `esimId`. |
+| `esimId` | string | Tidak | Hanya permintaan bagi eSIM ini. |
+| `limit` | number | Tidak | Saiz halaman, dari `1` hingga `100`. |
+| `cursor` | string | Tidak | `nextCursor` daripada halaman sebelumnya. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` mengandungi [objek permintaan bayaran balik](#the-refund-request-object), yang diringkaskan di sini:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Apabila `nextCursor` bukan `null`, hantarkannya semula sebagai `cursor` untuk mendapatkan halaman seterusnya.
+
+## Batalkan permintaan bayaran balik [#cancel-a-refund-request]
+Tarik balik permintaan yang belum diambil tindakan oleh sokongan.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Nama | Jenis | Wajib | Penerangan |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Ya | Permintaan yang hendak dibatalkan. |
+
+Hanya permintaan `PENDING` boleh dibatalkan. Sebaik sahaja sokongan telah mengambil tindakan, panggilan menjawab `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Ia menjawab `200` dengan `{ "status": "success", "data": { ... } }`, dengan `data` ialah permintaan yang dibatalkan dengan `status` `CANCELLED`. Anda boleh menghantar permintaan baharu bagi eSIM yang sama selepas itu.
+
+## Objek permintaan bayaran balik [#the-refund-request-object]
+| Medan | Jenis | Penerangan |
+| --- | --- | --- |
+| `refundId` | string | ID permintaan. |
+| `status` | string | Lihat [Status bayaran balik](#refund-statuses). |
+| `productType` | string | Buat masa ini sentiasa `esim`. |
+| `item` | object | eSIM: `esimId` dan `orderId`, serta, jika diketahui, `iccid` (sebaik sahaja eSIM mempunyainya), `referenceId`, `countryName` dan `optionName`. |
+| `reason` | string | Lihat [Sebab bayaran balik](#refund-reasons). |
+| `notes` | string | Nota anda. |
+| `amount` | number \| null | Amaun yang dibayar balik, dalam `currency`. `null` sehingga permintaan berstatus `REFUNDED`. |
+| `currency` | string \| null | Mata wang `amount`. |
+| `balanceCreditUsd` | number \| null | Amaun yang dikreditkan ke baki anda dalam USD, bagi pesanan yang dibayar dengan baki anda. |
+| `transaction` | object \| null | Bayaran balik bagi pembayaran: `id`, `paymentMethod`, `paymentStatus` dan `refundedAt`. |
+| `rejectionReason` | string \| null | Sebab sokongan menolaknya: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` atau `OTHER`. |
+| `rejectionNote` | string \| null | Penjelasan daripada sokongan, jika diberikan. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Cap masa Unix dalam saat. |
+| `history` | array | Setiap status yang dilalui oleh permintaan, sebagai `{ status, at }`. |
+
+## Sebab bayaran balik [#refund-reasons]
+| Sebab | Gunakannya apabila |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM tidak dapat dipasang atau diaktifkan pada peranti. |
+| `NO_CONNECTIVITY` | eSIM telah dipasang tetapi tiada sambungan data di destinasi. |
+| `WRONG_PACKAGE` | Destinasi atau pelan data yang salah telah dibeli. |
+| `DUPLICATE_PURCHASE` | eSIM telah dibeli lebih daripada sekali secara tidak sengaja. |
+| `TRIP_CANCELLED` | Perjalanan telah dibatalkan atau diubah. |
+| `DEVICE_NOT_COMPATIBLE` | Peranti pelanggan tidak menyokong eSIM atau dikunci. |
+| `CUSTOMER_REQUEST` | Pelanggan berubah fikiran. |
+| `OTHER` | Sebarang sebab lain. `notes` sekurang-kurangnya 10 aksara adalah wajib. |
+
+## Status bayaran balik [#refund-statuses]
+| Status | Maksud |
+| --- | --- |
+| `PENDING` | Telah dihantar. Sokongan Roamify belum mengambil tindakan. Anda boleh membatalkannya. |
+| `PROCESSING` | Diluluskan. Bayaran balik sedang diproses. |
+| `REFUNDED` | Bayaran balik telah selesai dan eSIM telah dinyahaktifkan. |
+| `REJECTED` | Sokongan menolak permintaan. Lihat `rejectionReason` dan `rejectionNote`. |
+| `CANCELLED` | Anda membatalkan permintaan sebelum semakan. |
+
+## Ralat [#errors]
+Setiap ralat bayaran balik mempunyai bentuk `{ "message": "...", "status": "failed", "code": "..." }`, jadi anda boleh membuat keputusan berdasarkan `code`.
+
+| HTTP | `code` | Maksud |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parameter tiada atau tidak sah, atau badan bukan JSON yang sah. Contohnya kedua-dua atau tiada satu pun daripada `iccid` dan `esimId`, lebih daripada 20 entri pukal, atau `limit` yang tidak sah. |
+| `400` | `REFUND_INVALID_REASON` | `reason` bukan salah satu [sebab yang disokong](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` ialah `OTHER` tanpa `notes` sekurang-kurangnya 10 aksara. |
+| `404` | `ESIM_NOT_FOUND` | Tiada eSIM dalam akaun anda yang mempunyai `iccid` atau `esimId` tersebut. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Tiada permintaan yang sepadan dengan `refundId`, `esimId` atau `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM sudah mempunyai permintaan yang terbuka. Badan respons membawa `refundId`-nya. |
+| `409` | `REFUND_INVALID_STATUS` | Hanya permintaan `PENDING` boleh dibatalkan. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM tidak boleh dibayar balik. `reasons` menyenaraikan sebabnya, contohnya `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Hanya `esim` disokong. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Kegagalan sementara. Cuba lagi kemudian. |
+
+Ralat pengesahan juga membawa `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` dan `429` `API_KEY_USAGE_EXCEEDED`. Lihat [Pengesahan](/authentication).

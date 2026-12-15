@@ -1,0 +1,338 @@
+---
+title: "Повернення коштів"
+sidebarTitle: "Повернення коштів"
+description: "Створюйте поодинці й масово, отримуйте, переглядайте та скасовуйте запити на повернення коштів за eSIM у ваших замовленнях. Повернення відбувається лише після того, як служба підтримки Roamify схвалить запит."
+---
+
+Використовуйте запити на повернення коштів, щоб попросити Roamify повернути гроші за eSIM, наприклад якщо ваш клієнт не зміг її встановити або поїздку скасовано. Ви подаєте запит через API або Partner Portal, а рішення ухвалює служба підтримки Roamify.
+
+<Callout type="idea">
+Спробуйте ці запити в довіднику API з власним токеном доступу:
+
+- [Створення запиту на повернення коштів](/api-reference/refunds/create-refund-request/)
+- [Масове створення запитів на повернення коштів](/api-reference/refunds/create-bulk-refund-requests/)
+- [Отримання запиту на повернення коштів](/api-reference/refunds/get-refund-request/)
+- [Список запитів на повернення коштів](/api-reference/refunds/list-refund-requests/)
+- [Скасування запиту на повернення коштів](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Як працюють запити на повернення коштів [#how-refund-requests-work]
+Запит на повернення коштів — це прохання до служби підтримки Roamify повернути кошти за одну eSIM з одного з ваших замовлень. **Ви подаєте запит, служба підтримки Roamify розглядає його, і повернення відбувається лише після схвалення службою підтримки.** Саме по собі подання запиту ніколи не переказує кошти й не відкликає eSIM.
+
+```mermaid
+flowchart LR
+    S["Ви подаєте запит"] --> P[PENDING]
+    P -->|Ви скасовуєте| C[CANCELLED]
+    P -->|Підтримка схвалює| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM деактивовано, кошти повернуто"]
+    P -->|Підтримка відхиляє| RJ["REJECTED, із зазначенням причини"]
+```
+
+- Служба підтримки Roamify ухвалює рішення щодо кожного запиту. Запит щодо eSIM, яку вже встановлено або на якій уже використано дані, приймається на розгляд, а не відхиляється одразу.
+- Одразу відхиляється лише запит щодо eSIM, за яку **вже повернуто кошти** (`422`).
+- Для eSIM може існувати **лише один відкритий запит одночасно**. Другий запит, поки перший має статус `PENDING` або `PROCESSING`, відхиляється з кодом `409` і `refundId` відкритого запиту.
+- Кошти повертаються тим самим способом, яким було оплачено замовлення. Для замовлення, оплаченого з балансу, сума повертається на ваш баланс.
+- У Partner Portal подавати й скасовувати запити можуть лише учасники команди з роллю **ADMIN** або **OPERATION**. Інші ролі можуть лише відстежувати їх.
+
+Кожен ендпоінт нижче потребує вашого токена доступу в заголовку `Authorization: Bearer <token>`. Див. [Автентифікація](/authentication).
+
+<Callout type="info">
+Відстежуйте запит за допомогою [Отримання запиту на повернення коштів](#get-a-refund-request) або налаштуйте URL-адресу вебхука, щоб отримувати [подію повернення коштів](/webhooks/types/refund), коли за запитом повернуто кошти або його відхилено.
+</Callout>
+
+## Запит на повернення коштів у Partner Portal [#request-a-refund-in-the-partner-portal]
+Подавати й відстежувати запити можна також у Roamify Partner Portal. Там діють ті самі правила, що й в API.
+
+- **Inventory** (eSIM, які ще не призначено): натисніть **Request refund** для eSIM. Відкриється бічна панель із заповненим ID eSIM. Виберіть причину, за бажання додайте примітки й надішліть запит.
+- **eSIMs**: відкрийте **View eSIM** для eSIM і натисніть **Request refund**. Відкриється панель із заповненим ICCID. Виберіть причину й надішліть запит.
+- **Refund Requests**: перелік усіх запитів зі статусами. Шукайте за ICCID, скасовуйте запит, що очікує на розгляд, або відкривайте його деталі. **New refund request** дає змогу подати до 50 ICCID одночасно або один ID eSIM для eSIM, яка ще не має ICCID.
+
+Причина обов'язкова. Якщо причина — `OTHER`, також потрібні примітки довжиною щонайменше 10 символів.
+
+## Створення запиту на повернення коштів [#create-a-refund-request]
+Запросіть повернення коштів за одну eSIM.
+
+`POST /api/refund`
+
+| Назва | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `productType` | string | Так | За що повертаються кошти. Наразі підтримується лише `esim`; будь-яке інше значення повертає `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | Один із `iccid` і `esimId` | ICCID eSIM. Використовуйте його, щойно eSIM отримає ICCID. |
+| `esimId` | string | Один із `iccid` і `esimId` | ID eSIM. Використовуйте його для eSIM, яка ще не має ICCID, наприклад для тієї, яку ніколи не призначали. |
+| `reason` | string | Так | Причина запиту на повернення коштів. Див. [Причини повернення коштів](#refund-reasons). |
+| `notes` | string | Лише якщо `reason` має значення `OTHER` | Довільний текст для служби підтримки, до 1000 символів. З `OTHER` — щонайменше 10 символів. |
+
+Надішліть **рівно один** із параметрів `iccid` і `esimId`.
+
+### Приклад запиту [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Відповідь [#response]
+Новий запит отримує відповідь `201`. `data` — це [об'єкт запиту на повернення коштів](#the-refund-request-object), а також об'єкт `tracking`, який вказує, де опитувати стан запиту.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Масове створення запитів на повернення коштів [#create-refund-requests-in-bulk]
+Запросіть повернення коштів максимум за 20 eSIM за один виклик.
+
+`POST /api/refund/bulk`
+
+| Назва | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `productType` | string | Так | Як для окремого запиту. Застосовується до кожного запису. |
+| `refunds` | array | Так | Від `1` до `20` записів. Кожен запис містить рівно один із параметрів `iccid` і `esimId`, а також `reason` і `notes` за тими самими правилами, що й для [окремого запиту](#create-a-refund-request). |
+
+<Callout type="warn">
+Недійсний запис призводить до помилки **всього виклику** з кодом `400`, і нічого не створюється. Виправте запис і надішліть виклик знову. Записи, які є дійсними, але відхиляються окремо (наприклад, eSIM, для якої вже є відкритий запит), натомість відображаються в результатах.
+</Callout>
+
+### Приклад запиту [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Приклад відповіді [#bulk-response]
+Виклик отримує відповідь `200` з `summary` і одним результатом для кожного запису в тому порядку, у якому ви їх надіслали. Об'єкт `refund` тут скорочено; це повний [об'єкт запиту на повернення коштів](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Кожен результат має `status` з одним із таких значень:
+
+| Статус | Значення |
+| --- | --- |
+| `CREATED` | Запит створено. `refund` містить його. |
+| `FAILED` | Запит відхилено. `error` містить `code` і `message`, а також `reasons` (для `REFUND_NOT_ELIGIBLE`) або `refundId` відкритого запиту (для `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | Той самий `iccid` або `esimId` уже зустрічався раніше в цьому виклику. Створюється лише перший, а `duplicateOf` — індекс запису, який було збережено. |
+
+## Отримання запиту на повернення коштів [#get-a-refund-request]
+Отримайте один запит за його ID або за eSIM, якої він стосується.
+
+`GET /api/refund`
+
+Надішліть **рівно один** із цих параметрів запиту:
+
+| Назва | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `refundId` | string | Один із трьох | Повертає цей запит. |
+| `esimId` | string | Один із трьох | Повертає найновіший запит для цієї eSIM. |
+| `iccid` | string | Один із трьох | Повертає найновіший запит для цього ICCID. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Він відповідає `200` з `{ "status": "success", "data": { ... } }`, де `data` — [об'єкт запиту на повернення коштів](#the-refund-request-object). Якщо нічого не знайдено, він відповідає `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Список запитів на повернення коштів [#list-refund-requests]
+Отримайте список своїх запитів, від найновіших.
+
+`GET /api/refunds`
+
+Усі параметри запиту необов'язкові:
+
+| Назва | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `status` | string | Ні | Лише запити з цим [статусом](#refund-statuses). |
+| `iccid` | string | Ні | Лише запити для цієї eSIM. Надсилайте не більше одного з `iccid` і `esimId`. |
+| `esimId` | string | Ні | Лише запити для цієї eSIM. |
+| `limit` | number | Ні | Розмір сторінки, від `1` до `100`. |
+| `cursor` | string | Ні | `nextCursor` попередньої сторінки. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` містить [об'єкти запитів на повернення коштів](#the-refund-request-object), тут скорочені:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Якщо `nextCursor` не дорівнює `null`, надішліть його назад як `cursor`, щоб отримати наступну сторінку.
+
+## Скасування запиту на повернення коштів [#cancel-a-refund-request]
+Відкличте запит, щодо якого служба підтримки ще не вжила заходів.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Назва | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Так | Запит, який потрібно скасувати. |
+
+Скасувати можна лише запит зі статусом `PENDING`. Щойно служба підтримки вжила заходів, виклик отримує відповідь `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Він відповідає `200` з `{ "status": "success", "data": { ... } }`, де `data` — скасований запит зі `status` `CANCELLED`. Після цього можна подати новий запит для тієї самої eSIM.
+
+## Об'єкт запиту на повернення коштів [#the-refund-request-object]
+| Поле | Тип | Опис |
+| --- | --- | --- |
+| `refundId` | string | ID запиту. |
+| `status` | string | Див. [Статуси повернення коштів](#refund-statuses). |
+| `productType` | string | Наразі завжди `esim`. |
+| `item` | object | eSIM: `esimId` і `orderId`, а також, якщо відомо, `iccid` (коли eSIM його має), `referenceId`, `countryName` і `optionName`. |
+| `reason` | string | Див. [Причини повернення коштів](#refund-reasons). |
+| `notes` | string | Ваші примітки. |
+| `amount` | number \| null | Повернена сума в `currency`. `null`, доки запит не отримає статус `REFUNDED`. |
+| `currency` | string \| null | Валюта `amount`. |
+| `balanceCreditUsd` | number \| null | Сума в USD, зарахована на ваш баланс, для замовлень, оплачених з балансу. |
+| `transaction` | object \| null | Повернення платежу: `id`, `paymentMethod`, `paymentStatus` і `refundedAt`. |
+| `rejectionReason` | string \| null | Причина відхилення службою підтримки: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` або `OTHER`. |
+| `rejectionNote` | string \| null | Пояснення служби підтримки, якщо його надано. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Позначки часу Unix у секундах. |
+| `history` | array | Усі статуси, через які пройшов запит, у вигляді `{ status, at }`. |
+
+## Причини повернення коштів [#refund-reasons]
+| Причина | Коли використовувати |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM не вдалося встановити або активувати на пристрої. |
+| `NO_CONNECTIVITY` | eSIM встановлено, але в місці призначення немає з'єднання для передавання даних. |
+| `WRONG_PACKAGE` | Придбано не той напрямок або тарифний план. |
+| `DUPLICATE_PURCHASE` | eSIM помилково придбано більше одного разу. |
+| `TRIP_CANCELLED` | Поїздку скасовано або змінено. |
+| `DEVICE_NOT_COMPATIBLE` | Пристрій клієнта не підтримує eSIM або заблокований. |
+| `CUSTOMER_REQUEST` | Клієнт передумав. |
+| `OTHER` | Будь-яка інша причина. Потрібні `notes` довжиною щонайменше 10 символів. |
+
+## Статуси повернення коштів [#refund-statuses]
+| Статус | Значення |
+| --- | --- |
+| `PENDING` | Подано. Служба підтримки Roamify ще не вжила заходів. Запит можна скасувати. |
+| `PROCESSING` | Схвалено. Повернення коштів обробляється. |
+| `REFUNDED` | Повернення коштів завершено, eSIM деактивовано. |
+| `REJECTED` | Служба підтримки відхилила запит. Див. `rejectionReason` і `rejectionNote`. |
+| `CANCELLED` | Ви скасували запит до розгляду. |
+
+## Помилки [#errors]
+Кожна помилка повернення коштів має вигляд `{ "message": "...", "status": "failed", "code": "..." }`, тож ви можете розгалужувати логіку за `code`.
+
+| HTTP | `code` | Значення |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Параметр відсутній або недійсний, або тіло не є дійсним JSON. Наприклад, вказано обидва або жодного з `iccid` і `esimId`, понад 20 записів у масовому запиті або недійсний `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` не є жодною з [підтримуваних причин](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` має значення `OTHER` без `notes` довжиною щонайменше 10 символів. |
+| `404` | `ESIM_NOT_FOUND` | Жодна eSIM вашого облікового запису не має такого `iccid` або `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Жоден запит не відповідає `refundId`, `esimId` або `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | Для eSIM уже є відкритий запит. Тіло містить його `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Скасувати можна лише запит зі статусом `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | Повернути кошти за eSIM неможливо. `reasons` перелічує причини, наприклад `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Підтримується лише `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Тимчасовий збій. Спробуйте пізніше. |
+
+Помилки автентифікації також містять `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` і `429` `API_KEY_USAGE_EXCEEDED`. Див. [Автентифікація](/authentication).

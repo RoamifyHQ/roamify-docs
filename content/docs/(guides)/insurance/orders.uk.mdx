@@ -1,0 +1,344 @@
+---
+title: "Страхові замовлення"
+sidebarTitle: "Замовлення"
+description: "Створіть страхове замовлення, щоб зарезервувати поліси за рахунок партнерського балансу, а потім перегляньте одне замовлення або список своїх страхових замовлень."
+---
+
+Використовуйте ці ендпоінти, щоб купувати страхування та переглядати придбане. Замовлення резервує поліси та списує кошти з вашого партнерського балансу. Потім ви оформлюєте кожен зарезервований поліс на конкретного мандрівника на сторінці [Поліси](/insurance/policies).
+
+<Callout type="idea">
+Спробуйте ці запити в довіднику API зі своїм власним токеном доступу:
+
+- [Створити страхове замовлення](/api-reference/insurance/create-insurance-order/)
+- [Отримати страхове замовлення](/api-reference/insurance/get-insurance-order/)
+- [Отримати страхові замовлення](/api-reference/insurance/list-insurance-orders/)
+</Callout>
+
+<Callout type="warn">
+**Право на страхування: лише громадяни та резиденти Саудівської Аравії.** Ви можете продавати страхові пакети лише мандрівникам, які є громадянами або резидентами Саудівської Аравії.
+</Callout>
+
+## Як працює страхове замовлення [#how-an-insurance-order-works]
+
+Замовлення та оформлення — це два окремі кроки. Замовлення резервує по одному полісу на кожну одиницю `quantity` і повертає `policyId` для кожного з них. Нічого не оформлюється, доки ви не надішлете дані мандрівника для цього `policyId`.
+
+```mermaid
+sequenceDiagram
+    participant App as Ваш застосунок
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: Списує кошти з партнерського балансу та резервує по одному полісу на одиницю
+    R-->>App: Замовлення з одним policyId на кожен зарезервований поліс
+    loop Для кожного policyId
+        App->>R: POST /api/insurance/apply з даними мандрівника
+        R-->>App: Оформлений поліс із посиланням на документ поліса
+    end
+```
+
+## Створити страхове замовлення [#create-insurance-order]
+
+Зарезервуйте один або кілька страхових полісів і спишіть їхню вартість з вашого партнерського балансу.
+
+`POST /api/insurance/order`
+
+**Автентифікація:** токен доступу в заголовку `Authorization: Bearer`. Див. [Автентифікація](/authentication).
+
+### Параметри [#parameters]
+
+Надішліть тіло запиту у форматі JSON.
+
+| Назва | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `items` | object[] | Так | Пакети для замовлення. Щонайменше один елемент. |
+| `items[].packageId` | string | Так | ID пакета з [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages). Має починатися з `insurance-`. |
+| `items[].quantity` | integer | Так | Кількість полісів, які потрібно зарезервувати для цього пакета. Щонайменше `1`. |
+| `referenceId` | string | Ні | Ваш власний ідентифікатор замовлення. Має бути унікальним серед усіх ваших замовлень, включно із замовленнями eSIM. |
+
+Обмеження:
+
+- Загальна `quantity` за всіма елементами в одному замовленні не може перевищувати `5`.
+- Кожен `packageId` має починатися з `insurance-`. Пакети eSIM замовляйте натомість через `POST /api/esim/order`. Діє й зворотне правило: ендпоінти замовлень eSIM відхиляють страхові пакети.
+
+<Callout type="info">
+Надсилайте `referenceId` з кожним замовленням. Повторне використання того самого значення повертає `409`, тому повторний запит буде відхилено, а не створено друге замовлення. Якщо час очікування запиту минув, знайдіть замовлення за його `referenceId`, перш ніж надсилати запит знову. Див. [Повторні спроби та ідемпотентність](/guides/retries-and-idempotency).
+</Callout>
+
+### Приклад запиту [#usage---create-an-insurance-order]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+        {
+            "packageId": "insurance-saudi-arabia-individual-7days",
+            "quantity": 1
+        }
+    ],
+    "referenceId": "ref-123456"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'insurance-saudi-arabia-individual-7days',
+            quantity: 1
+        }
+    ],
+    referenceId: 'ref-123456'
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Приклад відповіді [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### Поля відповіді [#response-fields]
+
+Усі три ендпоінти на цій сторінці повертають замовлення в такому форматі.
+
+| Поле | Тип | Опис |
+| --- | --- | --- |
+| `id` | string | ID замовлення. |
+| `referenceId` | string | Надісланий вами ідентифікатор або порожній рядок. |
+| `orderType` | string | Спосіб створення замовлення. Завжди `api` для замовлень, створених через цей ендпоінт. |
+| `status` | string | Статус замовлення, наприклад `COMPLETED`. |
+| `total` | number | Загальна сума, списана за замовлення. |
+| `currency` | string | Валюта `total`. |
+| `createdAt` | number | Позначка часу Unix створення замовлення. |
+| `updatedAt` | number | Позначка часу Unix останнього оновлення замовлення. |
+| `items` | object[] | Один елемент на кожен зарезервований поліс. |
+| `items[].policyId` | string | ID зарезервованого поліса. Надішліть його до [`POST /api/insurance/apply`](/insurance/policies#apply-insurance). |
+| `items[].packageId` | string | ID замовленого пакета. |
+| `items[].package` | string | Відображувана назва пакета. |
+| `items[].type` | string | Тип сервісу. Завжди `insurance`. |
+| `items[].price` | number | Ціна пакета. |
+| `items[].currency` | string | Валюта `price`. Завжди `USD`. |
+| `items[].createdAt` | number | Позначка часу Unix створення замовлення. |
+| `items[].updatedAt` | number | Позначка часу Unix останнього оновлення замовлення. |
+
+<Callout type="info">
+`items` містить один елемент на поліс, а не на пакет. Значення `quantity`, що дорівнює `2`, дає два елементи з однаковим `packageId`, кожен із власним `policyId`. Оформлюйте кожен із них окремо.
+</Callout>
+
+### Помилки [#errors]
+
+| HTTP-статус | Повідомлення |
+| --- | --- |
+| `400` | Повідомлення про помилку валідації запиту в полі `error`, наприклад `"items" is required` або `"quantity" must be greater than or equal to 1` |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Помилки автентифікації (`401`, `403`) наведено в розділі [Помилки API](/errors#authentication-errors).
+
+## Отримати страхове замовлення [#get-insurance-order]
+
+Отримайте одне страхове замовлення за його ID або за вашим `referenceId`, наприклад щоб відновити значення `policyId` після тайм-ауту.
+
+`GET /api/insurance/order`
+
+**Автентифікація:** токен доступу в заголовку `Authorization: Bearer`. Див. [Автентифікація](/authentication).
+
+### Параметри [#parameters-1]
+
+Надішліть рівно один із цих параметрів запиту. Якщо надіслати обидва або жодного, буде повернуто `400`.
+
+| Назва | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `orderId` | string | Один із двох | ID замовлення, повернутий під час створення замовлення. |
+| `referenceId` | string | Один із двох | `referenceId`, який ви надіслали під час створення замовлення. |
+
+### Приклад запиту [#usage---fetch-an-insurance-order]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Приклад відповіді [#sample-response-1]
+
+Поля такі самі, як у розділі [Поля відповіді](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### Помилки [#errors-1]
+
+| HTTP-статус | Повідомлення |
+| --- | --- |
+| `400` | Повідомлення про помилку валідації запиту в полі `error`, наприклад коли ви надсилаєте і `orderId`, і `referenceId` |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+<Callout type="info">
+Цей ендпоінт знаходить лише страхові замовлення. ID замовлення eSIM тут повертає `404`, хоча таке замовлення існує. Для замовлень eSIM використовуйте `GET /api/esim/order`.
+</Callout>
+
+## Отримати страхові замовлення [#get-insurance-orders]
+
+Отримайте список своїх страхових замовлень, починаючи з найновіших.
+
+`GET /api/insurance/orders`
+
+**Автентифікація:** токен доступу в заголовку `Authorization: Bearer`. Див. [Автентифікація](/authentication).
+
+### Параметри [#parameters-2]
+
+Усі параметри є необов'язковими параметрами запиту.
+
+| Назва | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `status` | string | Ні | Повертати лише замовлення з цим статусом, наприклад `COMPLETED`. Точний збіг з урахуванням регістру. |
+| `limit` | number | Ні | Максимальна кількість замовлень у відповіді. За замовчуванням `50`. |
+
+Замовлення відсортовано за `createdAt`, від найновіших. Список містить лише замовлення, які ви створили через API.
+
+### Приклад запиту [#usage---fetch-a-list-of-insurance-orders]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Приклад відповіді [#sample-response-2]
+
+`data.orders` — це список замовлень із полями з розділу [Поля відповіді](#response-fields). Якщо нічого не знайдено, це порожній масив.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"orders": [
+			{
+				"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"referenceId": "ref-123456",
+				"orderType": "api",
+				"status": "COMPLETED",
+				"total": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539,
+				"items": [
+					{
+						"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+						"packageId": "insurance-saudi-arabia-individual-7days",
+						"package": "Individual - 7 Days",
+						"type": "insurance",
+						"price": 12,
+						"currency": "USD",
+						"createdAt": 1731837535,
+						"updatedAt": 1731837539
+					}
+				]
+			}
+		]
+	}
+}
+```

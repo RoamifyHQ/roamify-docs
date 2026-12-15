@@ -1,0 +1,153 @@
+---
+title: "Chyby API"
+description: "Chyby Roamify API podle stavu HTTP a modulu: formáty odpovědí, chyby ověření, objednávek eSIM, refundací, voucherů a pojištění a které z nich opakovat."
+---
+
+Tato stránka shromažďuje chyby Roamify API na jednom místě, seskupené podle modulu. Použijte ji k vyhledání chyby, kterou jste obdrželi, a k rozhodnutí, jak dál. Každá stránka modulu uvádí své chyby také u příslušných endpointů.
+
+## Jak číst chybu [#reading-an-error]
+
+Každá chyba má stavový kód HTTP v rozsahu `4xx` nebo `5xx`. Rozhodujte se nejprve podle stavu a zprávu považujte za text určený lidem. Tělo má jeden ze tří tvarů:
+
+| Tvar | Kdy | Příklad |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Většina chyb. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Všechny chyby u [endpointů refundací](/esims/refunds#errors). Rozhodujte se podle `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Parametr dotazu nebo pole těla neprojde validací ještě před spuštěním endpointu (`400`), nebo nastane neočekávaná chyba serveru (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Zprávy v tabulkách níže jsou citovány přesně tak, jak je API posílá, včetně překlepů.
+
+## Které chyby opakovat [#which-errors-to-retry]
+
+| HTTP | Co to znamená | Co dělat |
+| --- | --- | --- |
+| `400`, `404`, `422` | Problém je v samotném požadavku. | Opravte požadavek. Jeho opětovné odeslání beze změny vrátí stejnou chybu. |
+| `401`, `403` | Token chybí, je neplatný nebo k této akci nemá oprávnění. | Opravte token nebo požádejte podporu o povolení funkce. Viz [Chyby ověření](#authentication-errors). |
+| `409` | Prostředek je ve stavu, který je s požadavkem v konfliktu, například `referenceId` je již použité. | Před opakováním si přečtěte zprávu. Často znamená, že dřívější pokus již uspěl. |
+| `429` | Dosáhli jste limitu použití nebo limitu počtu požadavků. | Počkejte a pak opakujte s backoffem. |
+| `500`, `503` | Dočasné selhání na straně Roamify. | Opakujte s backoffem, a pokud problém přetrvává, kontaktujte podporu. |
+| `502` | Pouze u `POST /api/insurance/apply`: vydání pojistky selhalo. | Zpráva uvádí, zda to zkusit později, nebo ověřit údaje cestovatele. Před opakováním zkontrolujte pojistku. |
+
+Opakování požadavku, který něco vytváří, může vytvořit danou věc dvakrát. Než zopakujete objednávku, dávku voucherů nebo pojistku, přečtěte si [Opakování požadavků a idempotence](/guides/retries-and-idempotency).
+
+## Chyby ověření [#authentication-errors]
+
+Mohou přijít z jakéhokoli endpointu vyžadujícího ověření. Viz [Ověření](/authentication#response-and-error-handling).
+
+| HTTP | Zpráva | Co dělat |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Pošlete `Authorization: Bearer <token>`. Hlavička chybí nebo má chybný formát, případně je token zakázaný. |
+| `404` | API key not found, please make sure you have provided a valid API key | Token nebyl rozpoznán. Zkontrolujte překlepy a použijte aktuální token: obměněný token okamžitě přestane fungovat. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Token je platný, ale nemá oprávnění používat tento endpoint. Pokud by ho mít měl, kontaktujte podporu. |
+| `429` | API key usage exceeded or rate limited, please try again later | Počkejte a pak opakujte s backoffem. |
+
+## Chyby objednávek eSIM [#esim-order-errors]
+
+Z [Objednávek](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` a `GET /api/esim/order`.
+
+| HTTP | Zpráva |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Chyba s datem začátku cesty pochází z okamžité objednávky, která nepřijímá `startDate`. Objednávka je v tu chvíli již vytvořená, proto odpověď obsahuje také objekt `recovery` s `orderId`, `referenceId` a nápovědou. Místo nové objednávky vygenerujte eSIM pomocí [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) se `startDate`.
+
+## Chyby refundací [#refund-errors]
+
+Z [Refundací](/esims/refunds#errors). Rozhodujte se podle `code`.
+
+| HTTP | `code` | Význam |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parametr chybí nebo je neplatný. Například jsou zadány oba parametry `iccid` a `esimId` nebo ani jeden, hromadný požadavek má více než 20 položek nebo je `limit` neplatný. |
+| `400` | `REFUND_INVALID_REASON` | `reason` není jedním z podporovaných důvodů. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` je `OTHER` bez `notes` o délce alespoň 10 znaků. |
+| `404` | `ESIM_NOT_FOUND` | Žádná eSIM vašeho účtu nemá toto `iccid` nebo `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Hodnotě `refundId`, `esimId` nebo `iccid` neodpovídá žádná žádost. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM již má otevřenou žádost. Tělo obsahuje její `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Zrušit lze pouze žádost ve stavu `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM nelze refundovat. `reasons` uvádí důvody, například `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Podporováno je pouze `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Dočasné selhání. Zkuste to později. |
+
+Chyby ověření u endpointů refundací rovněž obsahují `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` nebo `API_KEY_USAGE_EXCEEDED`.
+
+## Chyby voucherů [#voucher-errors]
+
+Z [Voucherů](/esims/vouchers). Endpointy voucherů se povolují pro jednotlivé přístupové tokeny vybraných partnerů.
+
+| HTTP | Zpráva | Endpointy |
+| --- | --- | --- |
+| `400` | "packageId" is required | Vytvoření voucherů |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Vytvoření voucherů |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Vytvoření voucherů |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Výpis voucherů |
+| `400` | "limit" must be greater than or equal to 1 | Výpis voucherů |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Všechny endpointy voucherů |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Všechny endpointy voucherů |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Vytvoření voucherů |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Získání, získání podle kódu, zneplatnění |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Vytvoření voucherů |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Zneplatnění |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Zneplatnění |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Všechny endpointy voucherů |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Vytvoření voucherů |
+
+Zprávy `400` v uvozovkách jsou chyby validace, takže přicházejí v poli `error`. Voucher, který patří jinému partnerovi, vrátí `404`, nikoli `403`.
+
+## Chyby pojištění [#insurance-errors]
+
+Z [Objednávek pojištění](/insurance/orders#errors), [pojistek](/insurance/policies#errors) a [balíčků](/insurance/packages#errors). Pojištění je k dispozici cestovatelům, kteří jsou občany nebo rezidenty Saúdské Arábie.
+
+### Objednávky [#orders]
+
+| HTTP | Zpráva |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+ID objednávky eSIM vrátí na endpointu objednávek pojištění `404`, přestože objednávka existuje.
+
+### Aplikace a čtení pojistek [#applying-and-reading-policies]
+
+| HTTP | Zpráva |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Pojistka, která patří jinému partnerovi, vrátí `404`, nikoli `403`.
+
+### Balíčky [#packages]
+
+| HTTP | Zpráva |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

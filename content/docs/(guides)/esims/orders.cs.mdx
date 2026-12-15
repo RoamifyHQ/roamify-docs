@@ -1,0 +1,477 @@
+---
+title: "Objednávky"
+sidebarTitle: "Objednávky"
+description: "Nakupujte eSIM a dobití ze zůstatku svého účtu Roamify a dohledávejte zadané objednávky podle ID objednávky nebo podle vlastního referenčního ID."
+---
+
+<Callout type="idea">
+Vyzkoušejte si tyto požadavky naživo v referenci API s vlastním přístupovým tokenem:
+
+- [Vytvoření objednávky eSIM](/api-reference/orders/create-esim-order/)
+- [Vytvoření okamžité objednávky eSIM](/api-reference/orders/create-instant-esim-order/)
+- [Vytvoření objednávky dobití](/api-reference/orders/create-top-up-order/)
+- [Získání objednávky eSIM](/api-reference/orders/get-esim-order/)
+- [Získání objednávek eSIM](/api-reference/orders/list-esim-orders/)
+</Callout>
+
+Endpointy objednávek slouží k nákupu nových eSIM a dobití a k dohledání zadaných objednávek. Každá objednávka se hradí ze [zůstatku vašeho účtu](/esims/balance) za `price` balíčku uvedenou v [katalogu](/esims/packages).
+
+## Volba způsobu objednávky [#choose-how-to-order]
+| Chcete | Použijte | Co dostanete zpět |
+| --- | --- | --- |
+| Koupit eSIM a vygenerovat je, až budete připraveni | [`POST /api/esim/order`](#create-esim-order), pak [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) | `esimId` pro každou eSIM. Profil získáte z `/apply`. |
+| Koupit eSIM a získat profily v jednom volání | [`POST /api/esim/order/instant`](#create-instant-esim-order) | Objednávku s připravenými profily eSIM. |
+| Přidat data k eSIM, kterou zákazník již má | [`POST /api/esim/order/topup`](#create-top-up-order) | Objednávku dobití. |
+
+Pro každou objednávku platí tato pravidla:
+
+- **Referenční ID.** `referenceId` je vaše vlastní ID objednávky. Je volitelné, ale v rámci účtu musí být jedinečné: jeho opětovné použití vrátí `409`. Posílejte ho u každé objednávky, abyste ji po vypršení časového limitu mohli dohledat místo opakovaného nákupu. Viz [Opakování požadavků a idempotence](/guides/retries-and-idempotency#use-a-referenceid).
+- **Množství.** Každá položka vyžaduje `quantity` alespoň 1 a součet všech položek v jedné objednávce nesmí překročit 5.
+- **Zůstatek.** Pokud váš zůstatek objednávku nepokryje, selže s kódem `409`.
+
+## Vytvoření objednávky eSIM [#create-esim-order]
+Koupí jednu nebo více eSIM. Odpověď obsahuje `esimId` pro každou eSIM; profil vygenerujte pomocí [`POST /api/esim/apply`](/esims/esims#generate-esim-profile), až budete připraveni ho předat zákazníkovi.
+
+**Požadavek:** `POST /api/esim/order` s přístupovým tokenem v hlavičce `Authorization`.
+
+| Pole těla | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `items` | array | Ano | eSIM, které chcete koupit. Alespoň jedna položka. |
+| `items[].packageId` | string | Ano | `packageId` z [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | Ano | Kolik eSIM tohoto balíčku koupit. |
+| `referenceId` | string | Ne | Vaše vlastní jedinečné ID objednávky. |
+
+### Ukázkový požadavek [#usage---create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Ukázková odpověď [#sample-response]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+Pole jsou popsána v části [Objekt objednávky](#the-order-object).
+
+### Chyby [#create-esim-order-errors]
+| HTTP | Zpráva |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Tělo, které neprojde validací, například bez `items`, vrátí `400` s polem `error`, které problém pojmenuje.
+
+## Vytvoření okamžité objednávky eSIM [#create-instant-esim-order]
+Koupí eSIM a v rámci téhož volání vygeneruje jejich profily, takže nevoláte `/apply`. Tělo požadavku je stejné jako u [Vytvoření objednávky eSIM](#create-esim-order).
+
+**Požadavek:** `POST /api/esim/order/instant` s přístupovým tokenem v hlavičce `Authorization`.
+
+<Callout type="warn">
+Nastavte časový limit požadavku alespoň na 60 sekund. Doba vyřízení se liší podle toho, co objednáváte. Pokud požadavek vyprší, dohledejte objednávku podle `referenceId` dříve, než to zkusíte znovu.
+</Callout>
+
+<Callout type="warn">
+Tento endpoint nepřijímá `startDate`. U balíčků, kde je `requirements.travelDate` rovno `true`, použijte [Vytvoření objednávky eSIM](#create-esim-order) a pak `/apply` se `startDate`. Pokud takový balíček objednáte zde, objednávka se sice vytvoří, ale její eSIM se nevygenerují a odpověď bude `400`. Dokončete je pomocí [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+</Callout>
+
+| Pole těla | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `items` | array | Ano | eSIM, které chcete koupit. Alespoň jedna položka. |
+| `items[].packageId` | string | Ano | `packageId` z [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | Ano | Kolik eSIM tohoto balíčku koupit. |
+| `referenceId` | string | Ne | Vaše vlastní jedinečné ID objednávky. |
+
+### Ukázkový požadavek [#usage---create-an-instant-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/instant' \
+  --max-time 60 \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/instant',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    {
+      headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+      timeout: 60000,
+    },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Ukázková odpověď [#sample-response-2]
+Pole objednávky jsou stejná jako u standardní objednávky, ale místo `items` obsahuje odpověď `esims`: jeden připravený profil pro každou eSIM ve stejném tvaru jako [`GET /api/esim`](/esims/esims).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "esims": [
+      {
+        "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "iccid": "894000000000029365",
+        "status": "READY",
+        "activation": "first-use",
+        "withTopUp": true,
+        "withHotspot": true,
+        "withDataRoaming": true,
+        "withDestinationInstall": false,
+        "withUsageCheck": true,
+        "esim": {
+          "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+          "smdpAddress": "lpa.roamify.com",
+          "activationCode": "TEST",
+          "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+          "pin": "",
+          "puk": "",
+          "number": "",
+          "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+          "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+        },
+        "apn": {
+          "apnAutomatic": true,
+          "apnName": "",
+          "apnUsername": "",
+          "apnPassword": ""
+        },
+        "data": {
+          "isUnlimited": false
+        },
+        "call": {
+          "withCall": false,
+          "callType": "all"
+        },
+        "sms": {
+          "withSMS": false,
+          "smsType": "all"
+        },
+        "notes": [],
+        "createdAt": 1731837539,
+        "updatedAt": 1731837987,
+        "expiredAt": 1763373985
+      }
+    ]
+  }
+}
+```
+
+### Chyby [#create-instant-esim-order-errors]
+Platí chyby [Vytvoření objednávky eSIM](#create-esim-order-errors) a navíc:
+
+| HTTP | Zpráva |
+| --- | --- |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+
+## Získání objednávky eSIM [#get-esim-order]
+Vrací jednu objednávku. Použijte ho ke kontrole `status` objednávky nebo k nalezení objednávky po vypršení časového limitu podle `referenceId`, které jste poslali.
+
+**Požadavek:** `GET /api/esim/order` s přístupovým tokenem v hlavičce `Authorization`.
+
+Pošlete právě jeden z těchto parametrů dotazu:
+
+| Parametr dotazu | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `orderId` | string | Jeden z obou | `id` objednávky. |
+| `referenceId` | string | Jeden z obou | `referenceId`, které jste poslali při zadání objednávky. |
+
+### Ukázkový požadavek [#usage---fetch-an-esim-order]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Ukázková odpověď [#sample-response-3]
+Odpověď obsahuje `referenceId` pouze tehdy, když objednávku dohledáváte podle `referenceId`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+### Chyby [#get-esim-order-errors]
+| HTTP | Zpráva |
+| --- | --- |
+| `400` | Zpráva o chybě validace, když nepošlete ani jeden z parametrů `orderId` a `referenceId`, nebo pošlete oba |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+## Získání objednávek eSIM [#get-esim-orders]
+Vrací objednávky, které jste zadali přes API, od nejnovější.
+
+**Požadavek:** `GET /api/esim/orders` s přístupovým tokenem v hlavičce `Authorization`.
+
+| Parametr dotazu | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `status` | string | Ne | Pouze objednávky s tímto [stavem](#order-statuses). |
+| `limit` | number | Ne | Maximální počet vrácených objednávek. Výchozí: `50`. |
+
+Chcete-li najít objednávku podle vlastní reference, použijte [Získání objednávky eSIM](#get-esim-order) s `referenceId`. Tento endpoint `referenceId` nepřijímá.
+
+### Ukázkový požadavek [#usage---fetch-a-list-of-esim-orders]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/orders?status=PENDING&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/orders', {
+    params: { status: 'PENDING', limit: 10 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Ukázková odpověď [#sample-response-4]
+```json
+{
+  "status": "success",
+  "data": {
+    "orders": [
+      {
+        "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+        "orderType": "api",
+        "status": "COMPLETED",
+        "total": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539,
+        "items": [
+          {
+            "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+            "packageId": "esim-cambodia-7days-1gb-all",
+            "package": "1 GB - 7 Days",
+            "type": "esim",
+            "price": 5,
+            "currency": "USD",
+            "createdAt": 1731837535,
+            "updatedAt": 1731837539
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+## Vytvoření objednávky dobití [#create-top-up-order]
+Přidá balíček dobití k eSIM, kterou zákazník již má. eSIM musí podporovat dobití (`withTopUp` je `true`) a balíček musí patřit mezi její [kompatibilní dobití](/esims/esims#get-esim-compatible-top-ups). [Postup dobití](/esims/topup-flow) popisuje celý proces.
+
+**Požadavek:** `POST /api/esim/order/topup` s přístupovým tokenem v hlavičce `Authorization`.
+
+| Pole těla | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `iccid` | string | Ano | ICCID eSIM, kterou chcete dobít. |
+| `packageId` | string | Ano | `packageId` kompatibilního balíčku dobití. |
+| `referenceId` | string | Ne | Vaše vlastní jedinečné ID objednávky. |
+
+### Ukázkový požadavek [#usage---create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Ukázková odpověď [#sample-response-1]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "0501aef3-7cf1-4b4c-a293-c03a6bd7a8ab",
+    "referenceId": "ref-topup-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731838277,
+    "updatedAt": 1731838280,
+    "items": [
+      {
+        "esimId": "22dcdb84-968b-415c-bb70-79e2f3ffc296",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731838277,
+        "updatedAt": 1731838280
+      }
+    ]
+  }
+}
+```
+
+### Chyby [#create-top-up-order-errors]
+| HTTP | Zpráva |
+| --- | --- |
+| `404` | eSIM not found, please make sure your have provided the correct ICCID or eSIM ID |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+| `500` | eSIM topup is unavailable for this eSIM, we are sorry for the inconvenience |
+
+Poslední chyba znamená, že eSIM dobití nepodporuje. Neopakujte požadavek; místo toho nabídněte zákazníkovi novou eSIM.
+
+## Objekt objednávky [#the-order-object]
+| Pole | Typ | Popis |
+| --- | --- | --- |
+| `id` | string | ID objednávky. |
+| `referenceId` | string | Vaše referenční ID, pokud jste ho poslali. |
+| `orderType` | string | `api` pro objednávky zadané přes API. |
+| `status` | string | [Stav objednávky](#order-statuses). |
+| `total` | number | Celková částka stržená z vašeho zůstatku. |
+| `currency` | string | Měna hodnoty `total`, například `USD`. |
+| `createdAt`, `updatedAt` | number | Unixová časová razítka v sekundách. |
+| `items` | array | Jedna položka pro každou eSIM nebo dobití v objednávce. |
+| `items[].esimId` | string | ID eSIM. Použijte ho s [`POST /api/esim/apply`](/esims/esims#generate-esim-profile). |
+| `items[].packageId` | string | Objednaný balíček. |
+| `items[].package` | string | Název balíčku. |
+| `items[].type` | string | Typ položky, `esim`. |
+| `items[].price`, `items[].currency` | number, string | Cena položky. |
+
+## Stavy objednávek [#order-statuses]
+| Stav | Význam |
+| --- | --- |
+| `PENDING` | Objednávka se zpracovává. |
+| `COMPLETED` | Objednávka je dokončena. |
+| `REQUIRE_ACTION` | Objednávka před dokončením vyžaduje zásah. |
+| `CANCELLED` | Objednávka byla zrušena. |
+| `REFUNDED` | Objednávka byla refundována. |
+| `ARCHIVED` | Objednávka byla archivována. |

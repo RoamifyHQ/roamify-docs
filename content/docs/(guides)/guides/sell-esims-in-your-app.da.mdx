@@ -1,0 +1,87 @@
+---
+title: "Sådan sælger du eSIM'er i din app"
+sidebarTitle: "Sælg eSIM'er i din app"
+description: "Trin-for-trin-vejledning i at sælge rejse-eSIM'er i din app med Roamify API'et: find en pakke, bestil, generér profilen, del den, og følg forbruget."
+---
+
+Denne vejledning fører dig ad den korteste vej fra et adgangstoken til et eSIM, som din kunde kan installere. Den bruger de samme endpoints som referencesiderne, så følg linksene for at se alle felter og svar.
+
+```mermaid
+sequenceDiagram
+    participant App as Din app
+    participant API as Roamify API
+    participant C as Kunde
+    App->>API: GET /api/esim/packages
+    API-->>App: Pakker
+    App->>API: POST /api/esim/order
+    API-->>App: Ordre med et esimId pr. eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM-profil
+    App->>API: POST /api/esim/link
+    API-->>App: Installationslink og adgangskode
+    App->>C: Send installationslinket
+    API--)App: Webhooks for status og forbrug
+```
+
+## Før du starter [#before-you-start]
+
+1. Opret dig på [Roamify Partner Portal](https://partner.getroamify.com/sign-up), og kopiér dit adgangstoken fra **API Keys** (Partner Portal kalder det en API Key).
+2. Byg op mod udviklingsmiljøet, `https://api-dev.getroamify.com`. Skift til `https://api.getroamify.com`, når du går live.
+3. Send `Authorization: Bearer <token>` på hver anmodning. Se [Godkendelse](/authentication).
+
+## 1. Find pakken [#1-find-the-package]
+
+Kald [`GET /api/esim/countries`](/esims/countries) for at vise de destinationer, du kan sælge. Forespørg derefter [`GET /api/esim/packages`](/esims/packages), og send et returneret `name` som `country` eller en returneret `code` som `countryCode`.
+
+Pakker er paginerede: send `page` og `pageSize`, og gennemløb siderne, når du har brug for hele kataloget. Du kan også filtrere efter `geography`, `days`, `gbs` og `isUnlimited`. Gem `packageId` for den pakke, din kunde vælger.
+
+For at vise priser i din kundes valuta kan du bruge [API'et til valutakurser](/exchange-rates/overview).
+
+## 2. Afgiv ordren [#2-place-the-order]
+
+Du kan bestille på to måder. Begge tager et `items`-array af `{ packageId, quantity }` og et valgfrit `referenceId`, som du selv vælger.
+
+| | Bestil, og anvend derefter | Øjeblikkelig ordre |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, derefter `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Kald | To | Ét: svaret indeholder allerede eSIM'erne |
+| Brug den, når | Du vil generere eSIM'et senere, eller pakken kræver en rejsedato | Du vil have eSIM'et med det samme |
+| Bemærkninger | Returnerer `esimId` for hvert eSIM, som du sender til `/apply` | Sæt en timeout på klientsiden på mindst 60 sekunder, fordi leveringstiden varierer med det, du bestiller |
+
+Ordrer betales fra din partnersaldo. Tjek den med [`GET /api/balance`](/esims/balance), eller abonner på [webhooks for partnersaldo](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Send et `referenceId` med hver ordre. Det skal være unikt på tværs af dine ordrer (en gentagelse returnerer `409`), og du kan slå ordren op med `GET /api/esim/order?referenceId=...`. Hvis en anmodning får timeout, skal du slå ordren op, før du sender den igen. Se [Nye forsøg og idempotens](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Generér eSIM-profilen [#3-generate-the-esim-profile]
+
+Spring dette trin over, hvis du brugte den øjeblikkelige ordre.
+
+Ellers skal du kalde [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) med `esimId` fra ordrens varer eller med ordrens `referenceId` for at generere alle dens eSIM'er på én gang. Svaret indeholder eSIM-profilen.
+
+Hvis pakken kræver en rejsedato (`requirements.travelDate` er `true`), skal du også sende `startDate` som `YYYY-MM-DD`. Den øjeblikkelige ordre kan ikke tage en `startDate`, så brug bestil-og-anvend til disse pakker. Hvis du alligevel bestiller en sådan pakke øjeblikkeligt, oprettes ordren stadig: `400`-svaret indeholder et `recovery`-objekt med `orderId` og `referenceId`, og du gør den færdig med `POST /api/esim/apply`.
+
+## 4. Giv kunden eSIM'et [#4-give-the-customer-the-esim]
+
+Opret et installationslink med [`POST /api/esim/link`](/esims/esims-link), og send det til din kunde. Svaret indeholder linket, en adgangskode og en færdig WhatsApp-delings-URL.
+
+For at tjekke, om din kundes telefon understøtter eSIM, kan du bruge [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Følg forbruget, og fyld op [#5-track-usage-and-top-up]
+
+Læs den resterende data med `GET /api/esim/usage?iccid=...` og en opdeling dag for dag med `GET /api/esim/usage/details?iccid=...`. Se [eSIM'er](/esims/esims).
+
+Når din kunde har brug for mere data, skal du følge [optankningsflowet](/esims/topup-flow). Optankning virker kun for eSIM'er, der understøtter det (`withTopUp` er `true`).
+
+## 6. Lyt efter hændelser [#6-listen-for-events]
+
+I stedet for at polle kan du konfigurere en webhook-URL og lade Roamify give dig besked. Roamify sender signerede hændelser for [eSIM-status](/webhooks/types/esim-status), [eSIM-forbrug](/webhooks/types/esim-usage), [partnersaldo](/webhooks/types/partner-balance), [affiliateordrer](/webhooks/types/affiliate-orders) og [refusioner](/webhooks/types/refund). Se [Webhooks](/webhooks/overview).
+
+Verificér hver anmodning med headeren `X-Roamify-Signature` (HMAC-SHA256), og svar `200 OK` inden for 3 sekunder. Se [Verificering af webhooks](/webhooks/verification).
+
+## Hvis noget går galt [#if-something-goes-wrong]
+
+- Slå status og meddelelse op under [API-fejl](/errors).
+- Hvis din kunde ikke kan bruge eSIM'et, kan du indsende en [anmodning om refusion](/esims/refunds). Roamify-support gennemgår den, og refusionen sker først efter godkendelse.
+- For alt andet kan du skrive til [support@getroamify.com](mailto:support@getroamify.com) eller se [Ofte stillede spørgsmål](/faq).

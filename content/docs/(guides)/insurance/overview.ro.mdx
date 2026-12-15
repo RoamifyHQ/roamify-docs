@@ -1,0 +1,276 @@
+---
+title: "Prezentare generală a Insurance API"
+sidebarTitle: "Prezentare generală"
+description: "Cum funcționează Roamify Insurance API: explorați produsele de asigurare, rezervați polițe printr-o comandă, apoi emiteți fiecare poliță pentru un călător nominalizat."
+---
+
+Insurance API vă permite să vindeți asigurări de călătorie alături de eSIM-uri. Citiți mai întâi această pagină: explică prin ce diferă asigurările de eSIM-uri și parcurge o integrare completă, de la găsirea unui pachet până la trimiterea poliței către client.
+
+<Callout type="warn">
+**Eligibilitate: doar cetățeni și rezidenți ai Arabiei Saudite.** Puteți vinde pachete de asigurare doar călătorilor care sunt cetățeni sau rezidenți ai Arabiei Saudite. Verificările Roamify asupra cererilor sunt mai permisive decât cele ale asigurătorului, așa că un călător neeligibil poate trece de validarea de pe `POST /api/insurance/apply` și poate fi totuși respins la emiterea poliței.
+</Callout>
+
+## Ce acoperă Insurance API [#roamify-insurance-overview]
+
+<Cards>
+<Card title="Țări" href="/insurance/countries">Listați țările acoperite de catalogul de asigurări.</Card>
+<Card title="Pachete" href="/insurance/packages">Explorați produsele de asigurare și datele de călător necesare pentru fiecare.</Card>
+<Card title="Comenzi" href="/insurance/orders">Rezervați polițe și urmăriți comenzile de asigurare.</Card>
+<Card title="Polițe" href="/insurance/policies">Emiteți o poliță rezervată pentru un călător și verificați-i statusul.</Card>
+</Cards>
+
+## Prin ce diferă asigurările de eSIM-uri [#how-insurance-differs-from-esims]
+Dacă ați integrat deja eSIM API, trei lucruri funcționează diferit:
+
+1. **Comanda și emiterea sunt pași separați.** `POST /api/insurance/order` rezervă câte o poliță pentru fiecare unitate din `quantity` și returnează un `policyId` pentru fiecare. Polița este emisă doar când apelați `POST /api/insurance/apply` cu datele călătorului.
+2. **Colectați datele călătorului înainte de emitere.** Fiecare pachet are un obiect `requirements` care listează câmpurile despre călător pe care trebuie să le colectați. Consultați [Polițe](/insurance/policies).
+3. **Cele două cataloage nu se amestecă.** Fiecare `packageId` de asigurare începe cu `insurance-`. Nu puteți comanda pachete de asigurare prin `POST /api/esim/order` și nici pachete eSIM prin `POST /api/insurance/order`.
+
+## Fluxul pe scurt [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as Aplicația dvs.
+    participant R as Roamify
+    participant T as Călător
+    App->>R: GET /api/insurance/packages
+    R-->>App: Pachete, fiecare cu cerințele sale
+    App->>T: Colectează datele necesare ale călătorului
+    App->>R: POST /api/insurance/order
+    R-->>App: Comandă cu câte un policyId pentru fiecare poliță
+    App->>R: POST /api/insurance/apply
+    R-->>App: Poliță emisă, cu policyLink
+    App->>T: Trimite policyLink
+```
+
+## Pașii de integrare [#recommended-steps-to-use-insurance-api]
+Fiecare pas trimite către pagina sa de referință, care conține schemele complete ale cererii și răspunsului.
+
+### 1. Obțineți un token de acces [#step-1-authentication]
+Toate cererile, cu excepția listei de țări, necesită tokenul de acces. Obțineți-l din [Partner Portal](https://partner.getroamify.com/sign-in), unde se numește API Key. Dacă nu aveți cont, [înregistrați-vă](https://partner.getroamify.com/sign-up) sau contactați [support@getroamify.com](mailto:support@getroamify.com).
+
+Trimiteți tokenul ca Bearer token în headerul `Authorization`. Consultați [Autentificare](/authentication).
+
+### 2. Listați țările acceptate [#step-2-get-supported-countries]
+Apelați `GET /api/insurance/countries` pentru a vedea ce țări acoperă catalogul de asigurări. Acest endpoint nu necesită token de acces.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Consultați [Țări](/insurance/countries) pentru referința completă.
+
+### 3. Găsiți un pachet [#step-3-get-insurance-packages]
+Apelați `GET /api/insurance/packages` pentru a lista pachetele de asigurare. Pentru a filtra după țară, folosiți o valoare de la pasul 2: `name` al țării ca `country` sau `code` al acesteia ca `countryCode`. Puteți filtra și după `geography`, `day` și `packageId`.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+Citiți obiectul `requirements` al pachetului pe care intenționați să îl vindeți. Acesta vă spune ce date ale călătorului trebuie să colectați înainte de a putea emite polița la pasul 5.
+</Callout>
+
+Consultați [Pachete](/insurance/packages) pentru referința completă.
+
+### 4. Rezervați polițe printr-o comandă [#step-4-submit-an-insurance-order]
+Apelați `POST /api/insurance/order` pentru a rezerva polițe. Comanda se plătește din soldul de partener.
+
+| Câmp din corp | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `items` | `array` | Da | Pachetele de comandat, cel puțin un articol. |
+| `items[].packageId` | `string` | Da | ID-ul pachetului de asigurare. Trebuie să înceapă cu `insurance-`. |
+| `items[].quantity` | `integer` | Da | Câte polițe să fie rezervate pentru acest pachet, cel puțin `1`. O comandă poate conține în total cel mult 5 polițe. |
+| `referenceId` | `string` | Nu | Referința dvs. proprie pentru comandă. Nu trebuie să coincidă cu una dintre comenzile dvs. anterioare. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Răspunsul are câte un articol pentru fiecare poliță rezervată, fiecare cu propriul `policyId`. Un `quantity` de `2` returnează două articole cu două valori `policyId` diferite. Consultați [Comenzi](/insurance/orders) pentru referința completă.
+
+### 5. Emiteți fiecare poliță [#step-5-apply-insurance]
+O poliță rezervată nu are încă un călător. Pentru a o emite, apelați `POST /api/insurance/apply` cu un `policyId` de la pasul 4 și cu datele călătorului.
+
+| Câmp din corp | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `policyId` | `string` | Da | ID-ul poliței rezervate. |
+| `startDate` | `string` | Da | Data de început a acoperirii, `DD/MM/YYYY`. |
+| `endDate` | `string` | Da | Data de sfârșit a acoperirii, `DD/MM/YYYY`. |
+| `mobile` | `string` | Da | Numărul de telefon mobil al călătorului: între 8 și 15 cifre, în format internațional, fără `+` la început. |
+| `email` | `string` | Da | Adresa de e-mail a călătorului. |
+| `insurer` | `object` | Da | Călătorul asigurat principal. `firstName`, `lastName` și `nationality` sunt întotdeauna obligatorii. `dateOfBirth`, `idNumber` și `passportNumber` sunt obligatorii când sunt cerute de `requirements` ale pachetului. |
+
+<Callout type="warn">
+Acoperirea nu poate începe în ziua curentă. `startDate` trebuie să fie cu cel puțin o zi în viitor, `endDate` trebuie să fie după `startDate`, iar intervalul trebuie să se încadreze în numărul de zile acoperite de pachet.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+În caz de succes, răspunsul este polița emisă. Obiectul său `policy` conține numărul poliței de la asigurător, `policyNo`, și un `policyLink` pe care îl puteți trimite clientului. Consultați [Polițe](/insurance/policies) pentru referința completă, inclusiv [ce câmpuri despre călător sunt obligatorii](/insurance/policies#which-traveller-fields-are-required).
+
+### 6. Verificați polița [#step-6-get-policy]
+Apelați `GET /api/insurance/policy` cu `policyId` pentru a citi starea curentă a unei polițe.
+
+<Callout type="info">
+Dacă `POST /api/insurance/apply` returnează `409` cu mesajul că polița este în curs de emitere, nu apelați din nou apply. Interogați periodic `GET /api/insurance/policy?policyId=...` până când `status` este `ISSUED`.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Consultați [Polițe](/insurance/policies) pentru referința completă și lista [statusurilor polițelor](/insurance/policies#policy-statuses).
+
+## Ajutor [#the-end]
+Cu aceasta, integrarea este completă. Dacă aveți întrebări, contactați [support@getroamify.com](mailto:support@getroamify.com).

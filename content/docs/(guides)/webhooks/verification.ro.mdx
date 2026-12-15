@@ -1,0 +1,102 @@
+---
+title: "Verificarea webhookurilor"
+sidebarTitle: "Verificare"
+description: "Verificați headerul X-Roamify-Signature la fiecare webhook Roamify și respectați cerințele privind HTTPS și răspunsul în 3 secunde."
+---
+
+Oricine cunoaște URL-ul webhookului dvs. îi poate trimite o cerere. Verificați headerul `X-Roamify-Signature` la fiecare cerere, astfel încât să procesați doar evenimentele care provin într-adevăr de la Roamify și nu au fost modificate pe drum. Această pagină listează ce trebuie să facă endpointul dvs. și arată cum se verifică semnătura.
+
+## Cerințe pentru endpoint [#pre-requisites]
+
+1. **HTTPS.** Endpointul webhookului trebuie să fie accesibil prin HTTPS, astfel încât datele să fie criptate în tranzit.
+2. **Certificat SSL valid.** Certificatul trebuie să fie valid și de încredere.
+3. **Răspuns rapid.** Răspundeți cu `200 OK` în cel mult 3 secunde pentru a confirma primirea webhookului. Dacă endpointul nu răspunde în acest interval, Roamify reîncearcă webhookul de până la 3 ori, la intervale tot mai mari.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Endpointul dvs.
+    R->>E: POST eveniment
+    alt 200 OK în cel mult 3 secunde
+        E-->>R: 200 OK
+        Note over R: Livrat, fără reîncercare
+    else Niciun răspuns la timp
+        loop Până la 3 reîncercări, la intervale tot mai mari
+            R->>E: POST același eveniment din nou
+        end
+    end
+```
+
+Din cauza reîncercărilor, același eveniment poate ajunge la dvs. de mai multe ori. Faceți procesarea idempotentă.
+
+## Procesul de verificare [#verification-process]
+
+`X-Roamify-Signature` este HMAC-SHA256 codificat hex al corpului brut al cererii, calculat cu cheia secretă a webhookului. Imediat ce o cerere ajunge la endpointul dvs.:
+
+1. Citiți corpul brut al cererii ca bytes, înainte de orice parsare JSON.
+2. Citiți headerul `X-Roamify-Signature`.
+3. Calculați HMAC-SHA256 al corpului brut cu cheia secretă a webhookului, ca șir hex.
+4. Comparați-l cu headerul folosind o comparație în timp constant.
+5. Dacă nu se potrivesc, respingeți cererea, de exemplu cu `401`. Dacă se potrivesc, returnați `200 OK` și procesați evenimentul.
+
+<Callout type="warn">
+Calculați semnătura pe exact bytes primiți. Parsarea JSON-ului și serializarea lui din nou pot schimba spațierea sau ordinea cheilor, iar semnătura nu se va mai potrivi.
+</Callout>
+
+### Exemplu de cod de verificare [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Pentru un handler complet care verifică, confirmă și pune evenimentul în coadă, consultați [exemplul de handler](/webhooks/overview#sample-webhook-flow).

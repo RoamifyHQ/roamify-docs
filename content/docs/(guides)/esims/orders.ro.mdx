@@ -1,0 +1,477 @@
+---
+title: "Comenzi"
+sidebarTitle: "Comenzi"
+description: "Cumpărați eSIM-uri și reîncărcări din soldul contului Roamify și căutați comenzile plasate după ID-ul comenzii sau după propriul ID de referință."
+---
+
+<Callout type="idea">
+Încercați aceste cereri în timp real în referința API, cu propriul token de acces:
+
+- [Crearea unei comenzi de eSIM](/api-reference/orders/create-esim-order/)
+- [Crearea unei comenzi instantanee de eSIM](/api-reference/orders/create-instant-esim-order/)
+- [Crearea unei comenzi de reîncărcare](/api-reference/orders/create-top-up-order/)
+- [Obținerea unei comenzi de eSIM](/api-reference/orders/get-esim-order/)
+- [Obținerea comenzilor de eSIM](/api-reference/orders/list-esim-orders/)
+</Callout>
+
+Folosiți endpointurile pentru comenzi pentru a cumpăra eSIM-uri noi și reîncărcări și pentru a căuta comenzile plasate. Fiecare comandă se plătește din [soldul contului](/esims/balance), la `price` al pachetului pe care îl vedeți în [catalog](/esims/packages).
+
+## Alegerea modului de comandă [#choose-how-to-order]
+| Doriți să | Folosiți | Ce primiți |
+| --- | --- | --- |
+| Cumpărați eSIM-uri și să le generați când sunteți pregătit | [`POST /api/esim/order`](#create-esim-order), apoi [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) | Un `esimId` pentru fiecare eSIM. Profilul se obține de la `/apply`. |
+| Cumpărați eSIM-uri și să obțineți profilurile într-un singur apel | [`POST /api/esim/order/instant`](#create-instant-esim-order) | Comanda, cu profilurile eSIM gata generate. |
+| Adăugați date la un eSIM pe care clientul îl are deja | [`POST /api/esim/order/topup`](#create-top-up-order) | Comanda de reîncărcare. |
+
+Aceste reguli se aplică fiecărei comenzi:
+
+- **ID-uri de referință.** `referenceId` este ID-ul dvs. propriu pentru comandă. Este opțional, dar trebuie să fie unic în contul dvs.: refolosirea unuia returnează `409`. Trimiteți-l cu fiecare comandă, astfel încât după un timeout să puteți căuta comanda în loc să cumpărați de două ori. Consultați [Reîncercări și idempotență](/guides/retries-and-idempotency#use-a-referenceid).
+- **Cantitate.** Fiecare articol necesită un `quantity` de cel puțin 1, iar totalul tuturor articolelor dintr-o comandă nu poate depăși 5.
+- **Sold.** Dacă soldul nu acoperă comanda, aceasta eșuează cu `409`.
+
+## Crearea unei comenzi de eSIM [#create-esim-order]
+Cumpără unul sau mai multe eSIM-uri. Răspunsul vă oferă un `esimId` pentru fiecare eSIM; generați profilul cu [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) când sunteți pregătit să i-l dați clientului.
+
+**Cerere:** `POST /api/esim/order`, cu tokenul de acces în headerul `Authorization`.
+
+| Câmp din corp | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `items` | array | Da | eSIM-urile de cumpărat. Cel puțin un articol. |
+| `items[].packageId` | string | Da | `packageId` din [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | Da | Câte eSIM-uri din acest pachet să fie cumpărate. |
+| `referenceId` | string | Nu | ID-ul dvs. unic pentru comandă. |
+
+### Exemplu de cerere [#usage---create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Exemplu de răspuns [#sample-response]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+Câmpurile sunt descrise în [Obiectul comenzii](#the-order-object).
+
+### Erori [#create-esim-order-errors]
+| HTTP | Mesaj |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Un corp care nu trece validarea, de exemplu unul fără `items`, returnează `400` cu un câmp `error` care descrie problema.
+
+## Crearea unei comenzi instantanee de eSIM [#create-instant-esim-order]
+Cumpără eSIM-uri și le generează profilurile în același apel, așa că nu mai apelați `/apply`. Corpul cererii este același ca pentru [Crearea unei comenzi de eSIM](#create-esim-order).
+
+**Cerere:** `POST /api/esim/order/instant`, cu tokenul de acces în headerul `Authorization`.
+
+<Callout type="warn">
+Setați timeoutul cererii la cel puțin 60 de secunde. Timpul de procesare variază în funcție de ce comandați. Dacă cererea expiră, căutați comanda după `referenceId` înainte de a încerca din nou.
+</Callout>
+
+<Callout type="warn">
+Acest endpoint nu acceptă `startDate`. Pentru pachetele la care `requirements.travelDate` este `true`, folosiți [Crearea unei comenzi de eSIM](#create-esim-order) și apoi `/apply` cu un `startDate`. Dacă comandați un astfel de pachet aici, comanda este totuși creată, dar eSIM-urile ei nu sunt generate, iar răspunsul este `400`. Finalizați-le cu [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+</Callout>
+
+| Câmp din corp | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `items` | array | Da | eSIM-urile de cumpărat. Cel puțin un articol. |
+| `items[].packageId` | string | Da | `packageId` din [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | Da | Câte eSIM-uri din acest pachet să fie cumpărate. |
+| `referenceId` | string | Nu | ID-ul dvs. unic pentru comandă. |
+
+### Exemplu de cerere [#usage---create-an-instant-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/instant' \
+  --max-time 60 \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/instant',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    {
+      headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+      timeout: 60000,
+    },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Exemplu de răspuns [#sample-response-2]
+Câmpurile comenzii sunt aceleași ca pentru o comandă standard, dar în loc de `items` răspunsul are `esims`: câte un profil gata generat pentru fiecare eSIM, în aceeași formă ca [`GET /api/esim`](/esims/esims).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "esims": [
+      {
+        "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "iccid": "894000000000029365",
+        "status": "READY",
+        "activation": "first-use",
+        "withTopUp": true,
+        "withHotspot": true,
+        "withDataRoaming": true,
+        "withDestinationInstall": false,
+        "withUsageCheck": true,
+        "esim": {
+          "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+          "smdpAddress": "lpa.roamify.com",
+          "activationCode": "TEST",
+          "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+          "pin": "",
+          "puk": "",
+          "number": "",
+          "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+          "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+        },
+        "apn": {
+          "apnAutomatic": true,
+          "apnName": "",
+          "apnUsername": "",
+          "apnPassword": ""
+        },
+        "data": {
+          "isUnlimited": false
+        },
+        "call": {
+          "withCall": false,
+          "callType": "all"
+        },
+        "sms": {
+          "withSMS": false,
+          "smsType": "all"
+        },
+        "notes": [],
+        "createdAt": 1731837539,
+        "updatedAt": 1731837987,
+        "expiredAt": 1763373985
+      }
+    ]
+  }
+}
+```
+
+### Erori [#create-instant-esim-order-errors]
+Se aplică erorile de la [Crearea unei comenzi de eSIM](#create-esim-order-errors), plus:
+
+| HTTP | Mesaj |
+| --- | --- |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+
+## Obținerea unei comenzi de eSIM [#get-esim-order]
+Returnează o comandă. Folosiți-l pentru a verifica `status` al unei comenzi sau pentru a găsi o comandă după un timeout, după `referenceId` trimis.
+
+**Cerere:** `GET /api/esim/order`, cu tokenul de acces în headerul `Authorization`.
+
+Trimiteți exact unul dintre acești parametri de query:
+
+| Parametru de query | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `orderId` | string | Unul dintre cei doi | `id` al comenzii. |
+| `referenceId` | string | Unul dintre cei doi | `referenceId` trimis la plasarea comenzii. |
+
+### Exemplu de cerere [#usage---fetch-an-esim-order]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Exemplu de răspuns [#sample-response-3]
+Răspunsul include `referenceId` doar când căutați comanda după `referenceId`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+### Erori [#get-esim-order-errors]
+| HTTP | Mesaj |
+| --- | --- |
+| `400` | Un mesaj de validare, când nu trimiteți niciunul sau trimiteți ambii parametri `orderId` și `referenceId` |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+## Obținerea comenzilor de eSIM [#get-esim-orders]
+Returnează comenzile plasate prin API, de la cea mai recentă la cea mai veche.
+
+**Cerere:** `GET /api/esim/orders`, cu tokenul de acces în headerul `Authorization`.
+
+| Parametru de query | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `status` | string | Nu | Doar comenzile cu acest [status](#order-statuses). |
+| `limit` | number | Nu | Numărul maxim de comenzi returnate. Implicit: `50`. |
+
+Pentru a găsi o comandă după propria referință, folosiți [Obținerea unei comenzi de eSIM](#get-esim-order) cu `referenceId`. Acest endpoint nu acceptă `referenceId`.
+
+### Exemplu de cerere [#usage---fetch-a-list-of-esim-orders]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/orders?status=PENDING&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/orders', {
+    params: { status: 'PENDING', limit: 10 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Exemplu de răspuns [#sample-response-4]
+```json
+{
+  "status": "success",
+  "data": {
+    "orders": [
+      {
+        "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+        "orderType": "api",
+        "status": "COMPLETED",
+        "total": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539,
+        "items": [
+          {
+            "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+            "packageId": "esim-cambodia-7days-1gb-all",
+            "package": "1 GB - 7 Days",
+            "type": "esim",
+            "price": 5,
+            "currency": "USD",
+            "createdAt": 1731837535,
+            "updatedAt": 1731837539
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+## Crearea unei comenzi de reîncărcare [#create-top-up-order]
+Adaugă un pachet de reîncărcare la un eSIM pe care clientul îl are deja. eSIM-ul trebuie să accepte reîncărcări (`withTopUp` este `true`), iar pachetul trebuie să fie una dintre [reîncărcările sale compatibile](/esims/esims#get-esim-compatible-top-ups). [Fluxul de reîncărcare](/esims/topup-flow) descrie întregul proces.
+
+**Cerere:** `POST /api/esim/order/topup`, cu tokenul de acces în headerul `Authorization`.
+
+| Câmp din corp | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID-ul eSIM-ului care trebuie reîncărcat. |
+| `packageId` | string | Da | `packageId` al unui pachet de reîncărcare compatibil. |
+| `referenceId` | string | Nu | ID-ul dvs. unic pentru comandă. |
+
+### Exemplu de cerere [#usage---create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Exemplu de răspuns [#sample-response-1]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "0501aef3-7cf1-4b4c-a293-c03a6bd7a8ab",
+    "referenceId": "ref-topup-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731838277,
+    "updatedAt": 1731838280,
+    "items": [
+      {
+        "esimId": "22dcdb84-968b-415c-bb70-79e2f3ffc296",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731838277,
+        "updatedAt": 1731838280
+      }
+    ]
+  }
+}
+```
+
+### Erori [#create-top-up-order-errors]
+| HTTP | Mesaj |
+| --- | --- |
+| `404` | eSIM not found, please make sure your have provided the correct ICCID or eSIM ID |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+| `500` | eSIM topup is unavailable for this eSIM, we are sorry for the inconvenience |
+
+Ultima eroare înseamnă că eSIM-ul nu acceptă reîncărcări. Nu o reîncercați; oferiți-i în schimb clientului un eSIM nou.
+
+## Obiectul comenzii [#the-order-object]
+| Câmp | Tip | Descriere |
+| --- | --- | --- |
+| `id` | string | ID-ul comenzii. |
+| `referenceId` | string | ID-ul dvs. de referință, dacă ați trimis unul. |
+| `orderType` | string | `api` pentru comenzile plasate prin API. |
+| `status` | string | [Statusul comenzii](#order-statuses). |
+| `total` | number | Totalul debitat din sold. |
+| `currency` | string | Moneda pentru `total`, de exemplu `USD`. |
+| `createdAt`, `updatedAt` | number | Timestampuri Unix în secunde. |
+| `items` | array | Câte o intrare pentru fiecare eSIM sau reîncărcare din comandă. |
+| `items[].esimId` | string | ID-ul eSIM-ului. Folosiți-l cu [`POST /api/esim/apply`](/esims/esims#generate-esim-profile). |
+| `items[].packageId` | string | Pachetul comandat. |
+| `items[].package` | string | Numele pachetului. |
+| `items[].type` | string | Tipul articolului, `esim`. |
+| `items[].price`, `items[].currency` | number, string | Prețul articolului. |
+
+## Statusurile comenzilor [#order-statuses]
+| Status | Semnificație |
+| --- | --- |
+| `PENDING` | Comanda este în curs de procesare. |
+| `COMPLETED` | Comanda este finalizată. |
+| `REQUIRE_ACTION` | Comanda necesită o acțiune înainte de a putea fi finalizată. |
+| `CANCELLED` | Comanda a fost anulată. |
+| `REFUNDED` | Comanda a fost rambursată. |
+| `ARCHIVED` | Comanda a fost arhivată. |

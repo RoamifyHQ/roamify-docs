@@ -1,0 +1,338 @@
+---
+title: "Rambursări"
+sidebarTitle: "Rambursări"
+description: "Creați, individual sau în bloc, obțineți, listați și anulați cereri de rambursare pentru eSIM-urile din comenzile dvs. O rambursare are loc doar după ce echipa de asistență Roamify aprobă cererea."
+---
+
+Folosiți cererile de rambursare pentru a solicita Roamify returnarea banilor pentru un eSIM, de exemplu când clientul nu l-a putut instala sau călătoria a fost anulată. Trimiteți cererea prin API sau prin Partner Portal, iar echipa de asistență Roamify ia o decizie.
+
+<Callout type="idea">
+Încercați aceste cereri în timp real în referința API, cu propriul token de acces:
+
+- [Crearea unei cereri de rambursare](/api-reference/refunds/create-refund-request/)
+- [Crearea cererilor de rambursare în bloc](/api-reference/refunds/create-bulk-refund-requests/)
+- [Obținerea unei cereri de rambursare](/api-reference/refunds/get-refund-request/)
+- [Listarea cererilor de rambursare](/api-reference/refunds/list-refund-requests/)
+- [Anularea unei cereri de rambursare](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Cum funcționează cererile de rambursare [#how-refund-requests-work]
+O cerere de rambursare îi solicită echipei de asistență Roamify să ramburseze un eSIM dintr-una dintre comenzile dvs. **Dvs. trimiteți o cerere, echipa de asistență Roamify o analizează, iar rambursarea are loc doar după ce echipa o aprobă.** Trimiterea unei cereri nu mută niciodată bani de la sine și nu revocă eSIM-ul.
+
+```mermaid
+flowchart LR
+    S["Trimiteți o cerere"] --> P[PENDING]
+    P -->|Anulați| C[CANCELLED]
+    P -->|Asistența aprobă| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM dezactivat, bani returnați"]
+    P -->|Asistența respinge| RJ["REJECTED, cu un motiv"]
+```
+
+- Echipa de asistență Roamify decide asupra fiecărei cereri. O cerere pentru un eSIM deja instalat sau care a consumat date este acceptată pentru analiză, nu este refuzată din start.
+- Singura cerere refuzată imediat este cea pentru un eSIM care a fost **deja rambursat** (`422`).
+- Un eSIM poate avea **o singură cerere deschisă la un moment dat**. O a doua cerere, cât timp una este `PENDING` sau `PROCESSING`, este refuzată cu `409` și cu `refundId` al cererii deschise.
+- Rambursarea se face în același mod în care a fost plătită comanda. Pentru o comandă plătită din sold, suma este creditată înapoi în sold.
+- În Partner Portal, doar membrii echipei cu rolul **ADMIN** sau **OPERATION** pot trimite și anula cereri. Celelalte roluri le pot doar urmări.
+
+Fiecare endpoint de mai jos necesită tokenul de acces în headerul `Authorization: Bearer <token>`. Consultați [Autentificare](/authentication).
+
+<Callout type="info">
+Urmăriți o cerere cu [Obținerea unei cereri de rambursare](#get-a-refund-request) sau configurați un URL de webhook pentru a primi un [eveniment de rambursare](/webhooks/types/refund) când o cerere este rambursată sau respinsă.
+</Callout>
+
+## Solicitarea unei rambursări în Partner Portal [#request-a-refund-in-the-partner-portal]
+Puteți trimite și urmări cereri și în Roamify Partner Portal. Se aplică aceleași reguli ca în API.
+
+- **Inventory** (eSIM-uri încă neatribuite): alegeți **Request refund** pentru un eSIM. Se deschide un panou lateral cu ID-ul eSIM-ului completat. Alegeți un motiv, adăugați note dacă doriți și trimiteți.
+- **eSIMs**: deschideți **View eSIM** pentru un eSIM și alegeți **Request refund**. Panoul se deschide cu ICCID-ul completat. Alegeți un motiv și trimiteți.
+- **Refund Requests**: listează toate cererile, cu statusul lor. Căutați după ICCID, anulați o cerere în așteptare sau deschideți detaliile ei. **New refund request** trimite până la 50 de ICCID-uri deodată sau un ID de eSIM pentru un eSIM care nu are încă ICCID.
+
+Motivul este obligatoriu. Când motivul este `OTHER`, sunt obligatorii și note de cel puțin 10 caractere.
+
+## Crearea unei cereri de rambursare [#create-a-refund-request]
+Solicitați rambursarea unui eSIM.
+
+`POST /api/refund`
+
+| Nume | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `productType` | string | Da | Ce se rambursează. Deocamdată este acceptat doar `esim`; orice altă valoare primește răspunsul `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | Unul dintre `iccid` și `esimId` | ICCID-ul eSIM-ului. Folosiți-l după ce eSIM-ul are un ICCID. |
+| `esimId` | string | Unul dintre `iccid` și `esimId` | ID-ul eSIM-ului. Folosiți-l pentru un eSIM care nu are încă ICCID, de exemplu unul care nu a fost atribuit niciodată. |
+| `reason` | string | Da | Motivul pentru care solicitați rambursarea. Consultați [Motivele rambursării](#refund-reasons). |
+| `notes` | string | Doar când `reason` este `OTHER` | Text liber pentru echipa de asistență, de cel mult 1000 de caractere. Cu `OTHER`, cel puțin 10 caractere. |
+
+Trimiteți **exact unul** dintre `iccid` și `esimId`.
+
+### Exemplu de cerere [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Răspuns [#response]
+O cerere nouă primește răspunsul `201`. `data` este [obiectul cererii de rambursare](#the-refund-request-object), plus un obiect `tracking` care vă spune unde să o interogați.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Crearea cererilor de rambursare în bloc [#create-refund-requests-in-bulk]
+Solicitați rambursări pentru cel mult 20 de eSIM-uri într-un singur apel.
+
+`POST /api/refund/bulk`
+
+| Nume | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `productType` | string | Da | La fel ca pentru o cerere individuală. Se aplică fiecărei intrări. |
+| `refunds` | array | Da | Între `1` și `20` de intrări. Fiecare intrare are exact unul dintre `iccid` și `esimId`, plus `reason` și `notes`, cu aceleași reguli ca o [cerere individuală](#create-a-refund-request). |
+
+<Callout type="warn">
+O intrare nevalidă face să eșueze **întregul apel** cu `400` și nu se creează nimic. Corectați intrarea și trimiteți din nou apelul. Intrările valide, dar refuzate individual (de exemplu un eSIM care are deja o cerere deschisă), sunt raportate în schimb în rezultate.
+</Callout>
+
+### Exemplu de cerere [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Exemplu de răspuns [#bulk-response]
+Apelul răspunde cu `200`, cu un `summary` și câte un rezultat pentru fiecare intrare, în ordinea în care le-ați trimis. Obiectul `refund` este prescurtat aici; este [obiectul complet al cererii de rambursare](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Fiecare rezultat are un `status` dintre:
+
+| Status | Semnificație |
+| --- | --- |
+| `CREATED` | Cererea a fost creată. `refund` o conține. |
+| `FAILED` | Cererea a fost refuzată. `error` conține `code` și `message`, plus `reasons` (pentru `REFUND_NOT_ELIGIBLE`) sau `refundId` al cererii deschise (pentru `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | Același `iccid` sau `esimId` a apărut mai devreme în apel. Doar prima intrare este creată, iar `duplicateOf` este indexul intrării păstrate. |
+
+## Obținerea unei cereri de rambursare [#get-a-refund-request]
+Obțineți o cerere după ID-ul ei sau după eSIM-ul pentru care este.
+
+`GET /api/refund`
+
+Trimiteți **exact unul** dintre acești parametri de query:
+
+| Nume | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `refundId` | string | Unul dintre cei trei | Returnează această cerere. |
+| `esimId` | string | Unul dintre cei trei | Returnează cea mai recentă cerere pentru acest eSIM. |
+| `iccid` | string | Unul dintre cei trei | Returnează cea mai recentă cerere pentru acest ICCID. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Răspunde cu `200` și `{ "status": "success", "data": { ... } }`, unde `data` este [obiectul cererii de rambursare](#the-refund-request-object). Dacă nu se potrivește nimic, răspunde cu `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Listarea cererilor de rambursare [#list-refund-requests]
+Listați cererile, de la cea mai recentă la cea mai veche.
+
+`GET /api/refunds`
+
+Toți parametrii de query sunt opționali:
+
+| Nume | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `status` | string | Nu | Doar cererile cu acest [status](#refund-statuses). |
+| `iccid` | string | Nu | Doar cererile pentru acest eSIM. Trimiteți cel mult unul dintre `iccid` și `esimId`. |
+| `esimId` | string | Nu | Doar cererile pentru acest eSIM. |
+| `limit` | number | Nu | Dimensiunea paginii, de la `1` la `100`. |
+| `cursor` | string | Nu | `nextCursor` al paginii anterioare. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` conține [obiecte de cerere de rambursare](#the-refund-request-object), prescurtate aici:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Când `nextCursor` nu este `null`, trimiteți-l înapoi ca `cursor` pentru a obține pagina următoare.
+
+## Anularea unei cereri de rambursare [#cancel-a-refund-request]
+Retrageți o cerere asupra căreia echipa de asistență nu a acționat încă.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Nume | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Da | Cererea de anulat. |
+
+Doar o cerere `PENDING` poate fi anulată. După ce echipa de asistență a acționat asupra ei, apelul răspunde cu `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Răspunde cu `200` și `{ "status": "success", "data": { ... } }`, unde `data` este cererea anulată, cu `status` `CANCELLED`. Ulterior, puteți trimite o cerere nouă pentru același eSIM.
+
+## Obiectul cererii de rambursare [#the-refund-request-object]
+| Câmp | Tip | Descriere |
+| --- | --- | --- |
+| `refundId` | string | ID-ul cererii. |
+| `status` | string | Consultați [Statusurile rambursării](#refund-statuses). |
+| `productType` | string | Deocamdată, întotdeauna `esim`. |
+| `item` | object | eSIM-ul: `esimId` și `orderId`, plus, când sunt cunoscute, `iccid` (după ce eSIM-ul are unul), `referenceId`, `countryName` și `optionName`. |
+| `reason` | string | Consultați [Motivele rambursării](#refund-reasons). |
+| `notes` | string | Notele dvs. |
+| `amount` | number \| null | Suma rambursată, în `currency`. `null` până când cererea devine `REFUNDED`. |
+| `currency` | string \| null | Moneda pentru `amount`. |
+| `balanceCreditUsd` | number \| null | Suma creditată în soldul dvs., în USD, pentru comenzile plătite din sold. |
+| `transaction` | object \| null | Rambursarea plății: `id`, `paymentMethod`, `paymentStatus` și `refundedAt`. |
+| `rejectionReason` | string \| null | Motivul pentru care echipa de asistență a respins-o: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` sau `OTHER`. |
+| `rejectionNote` | string \| null | Explicația echipei de asistență, când este furnizată. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Timestampuri Unix în secunde. |
+| `history` | array | Toate statusurile prin care a trecut cererea, ca `{ status, at }`. |
+
+## Motivele rambursării [#refund-reasons]
+| Motiv | Folosiți-l când |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM-ul nu a putut fi instalat sau activat pe dispozitiv. |
+| `NO_CONNECTIVITY` | eSIM-ul este instalat, dar nu are conexiune de date la destinație. |
+| `WRONG_PACKAGE` | A fost cumpărată o destinație sau un plan de date greșit. |
+| `DUPLICATE_PURCHASE` | eSIM-ul a fost cumpărat din greșeală de mai multe ori. |
+| `TRIP_CANCELLED` | Călătoria a fost anulată sau modificată. |
+| `DEVICE_NOT_COMPATIBLE` | Dispozitivul clientului nu acceptă eSIM sau este blocat. |
+| `CUSTOMER_REQUEST` | Clientul s-a răzgândit. |
+| `OTHER` | Orice altceva. Sunt obligatorii `notes` de cel puțin 10 caractere. |
+
+## Statusurile rambursării [#refund-statuses]
+| Status | Semnificație |
+| --- | --- |
+| `PENDING` | Trimisă. Echipa de asistență Roamify nu a acționat încă asupra ei. O puteți anula. |
+| `PROCESSING` | Aprobată. Rambursarea este în curs de procesare. |
+| `REFUNDED` | Rambursarea este finalizată, iar eSIM-ul a fost dezactivat. |
+| `REJECTED` | Echipa de asistență a respins cererea. Consultați `rejectionReason` și `rejectionNote`. |
+| `CANCELLED` | Ați anulat cererea înainte de analiză. |
+
+## Erori [#errors]
+Fiecare eroare de rambursare are forma `{ "message": "...", "status": "failed", "code": "..." }`, așa că vă puteți ramifica logica după `code`.
+
+| HTTP | `code` | Semnificație |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Un parametru lipsește sau nu este valid ori corpul nu este JSON valid. De exemplu, ați trimis atât `iccid`, cât și `esimId`, sau niciunul, mai mult de 20 de intrări în bloc ori un `limit` nevalid. |
+| `400` | `REFUND_INVALID_REASON` | `reason` nu este unul dintre [motivele acceptate](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` este `OTHER`, dar lipsesc `notes` de cel puțin 10 caractere. |
+| `404` | `ESIM_NOT_FOUND` | Niciun eSIM din contul dvs. nu are acel `iccid` sau `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Nicio cerere nu corespunde valorii `refundId`, `esimId` sau `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM-ul are deja o cerere deschisă. Corpul conține `refundId` al acesteia. |
+| `409` | `REFUND_INVALID_STATUS` | Doar o cerere `PENDING` poate fi anulată. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM-ul nu poate fi rambursat. `reasons` listează motivele, de exemplu `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Este acceptat doar `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | O eroare temporară. Încercați din nou mai târziu. |
+
+Și erorile de autentificare conțin un `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` și `429` `API_KEY_USAGE_EXCEEDED`. Consultați [Autentificare](/authentication).

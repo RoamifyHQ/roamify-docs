@@ -1,0 +1,102 @@
+---
+title: "אימות webhook"
+sidebarTitle: "אימות"
+description: "בדקו את הכותרת X-Roamify-Signature בכל webhook של Roamify ועמדו בדרישות ה-HTTPS ותגובה בתוך 3 שניות."
+---
+
+כל מי שמכיר את כתובת ה-URL של ה-webhook שלכם יכול לשלוח אליה בקשה. אמתו את הכותרת `X-Roamify-Signature` בכל בקשה, כדי שתפעלו רק על אירועים שבאמת מגיעים מ-Roamify ולא שונו בדרך. הדף הזה מפרט מה נקודת הקצה שלכם חייבת לעשות ומראה איך לבדוק את החתימה.
+
+## דרישות מנקודת הקצה [#pre-requisites]
+
+1. **HTTPS.** נקודת הקצה של ה-webhook שלכם חייבת להיות נגישה דרך HTTPS, כדי שהנתונים יוצפנו במעבר.
+2. **תעודת SSL תקפה.** התעודה חייבת להיות תקפה ומהימנה.
+3. **תגובה מהירה.** השיבו `200 OK` בתוך 3 שניות כדי לאשר את קבלת ה-webhook. אם נקודת הקצה שלכם לא משיבה בזמן הזה, Roamify שולחת את ה-webhook שוב עד 3 פעמים, במרווחים הולכים וגדלים.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as נקודת הקצה שלכם
+    R->>E: POST של האירוע
+    alt 200 OK בתוך 3 שניות
+        E-->>R: 200 OK
+        Note over R: נמסר, ללא ניסיון חוזר
+    else אין תגובה בזמן
+        loop עד 3 ניסיונות חוזרים, במרווחים הולכים וגדלים
+            R->>E: POST של אותו אירוע שוב
+        end
+    end
+```
+
+בגלל הניסיונות החוזרים, אותו אירוע עלול להגיע אליכם יותר מפעם אחת. הקפידו שהעיבוד שלכם יהיה אידמפוטנטי.
+
+## תהליך האימות [#verification-process]
+
+`X-Roamify-Signature` הוא ה-HMAC-SHA256 בקידוד hex של גוף הבקשה הגולמי, המחושב עם המפתח הסודי של ה-webhook שלכם. ברגע שבקשה מגיעה לנקודת הקצה שלכם:
+
+1. קראו את גוף הבקשה הגולמי כבתים, לפני כל ניתוח JSON.
+2. קראו את הכותרת `X-Roamify-Signature`.
+3. חשבו את ה-HMAC-SHA256 של הגוף הגולמי עם המפתח הסודי של ה-webhook שלכם, כמחרוזת hex.
+4. השוו אותו לכותרת באמצעות השוואה בזמן קבוע.
+5. אם הם אינם תואמים, דחו את הבקשה, למשל עם `401`. אם הם תואמים, החזירו `200 OK` ועבדו את האירוע.
+
+<Callout type="warn">
+חשבו את החתימה על הבתים המדויקים שקיבלתם. ניתוח ה-JSON וסריאליזציה מחדש שלו עלולים לשנות רווחים או את סדר המפתחות, והחתימה כבר לא תתאים.
+</Callout>
+
+### קוד אימות לדוגמה [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+לקבלת handler מלא שמאמת את האירוע, מאשר את קבלתו ומכניס אותו לתור, ראו את [ה-handler לדוגמה](/webhooks/overview#sample-webhook-flow).

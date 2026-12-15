@@ -1,0 +1,102 @@
+---
+title: "Webhookien varmennus"
+sidebarTitle: "Varmennus"
+description: "Tarkista X-Roamify-Signature-otsake jokaisesta Roamifyn webhookista ja täytä HTTPS-vaatimus sekä 3 sekunnin vastausaikavaatimus."
+---
+
+Kuka tahansa, joka tietää webhook-URL-osoitteesi, voi lähettää siihen pyynnön. Varmenna `X-Roamify-Signature`-otsake jokaisesta pyynnöstä, jotta toimit vain tapahtumien perusteella, jotka todella tulevat Roamifylta ja joita ei ole muutettu matkalla. Tällä sivulla luetellaan, mitä päätepisteesi on tehtävä, ja näytetään, miten allekirjoitus tarkistetaan.
+
+## Päätepisteen vaatimukset [#pre-requisites]
+
+1. **HTTPS.** Webhook-päätepisteesi on oltava tavoitettavissa HTTPS:n kautta, jotta tiedot salataan siirron aikana.
+2. **Kelvollinen SSL-varmenne.** Varmenteen on oltava kelvollinen ja luotettu.
+3. **Nopea vastaus.** Vastaa `200 OK` 3 sekunnin kuluessa kuitataksesi webhookin. Jos päätepisteesi ei vastaa tässä ajassa, Roamify yrittää webhookia uudelleen enintään 3 kertaa kasvavin välein.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Päätepisteesi
+    R->>E: POST-tapahtuma
+    alt 200 OK 3 sekunnin kuluessa
+        E-->>R: 200 OK
+        Note over R: Toimitettu, ei uudelleenyritystä
+    else Ei vastausta ajoissa
+        loop Enintään 3 uudelleenyritystä kasvavin välein
+            R->>E: POST sama tapahtuma uudelleen
+        end
+    end
+```
+
+Uudelleenyritysten vuoksi sama tapahtuma voi tavoittaa sinut useammin kuin kerran. Tee käsittelystäsi idempotenttia.
+
+## Varmennusprosessi [#verification-process]
+
+`X-Roamify-Signature` on pyynnön raa'an rungon heksadesimaalimuotoinen HMAC-SHA256, joka on laskettu webhookin salaisella avaimellasi. Heti kun pyyntö saapuu päätepisteeseesi:
+
+1. Lue pyynnön raaka runko tavuina ennen JSONin jäsentämistä.
+2. Lue `X-Roamify-Signature`-otsake.
+3. Laske raa'an rungon HMAC-SHA256 webhookin salaisella avaimellasi heksadesimaalimerkkijonona.
+4. Vertaa sitä otsakkeeseen vakioaikaisella vertailulla.
+5. Jos ne eivät täsmää, hylkää pyyntö, esimerkiksi koodilla `401`. Jos ne täsmäävät, palauta `200 OK` ja käsittele tapahtuma.
+
+<Callout type="warn">
+Laske allekirjoitus täsmälleen vastaanottamistasi tavuista. JSONin jäsentäminen ja uudelleensarjallistaminen voi muuttaa välilyöntejä tai avainten järjestystä, jolloin allekirjoitus ei enää täsmää.
+</Callout>
+
+### Esimerkkikoodi varmennukseen [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Täydellinen käsittelijä, joka varmentaa, kuittaa ja lisää tapahtuman jonoon, on [esimerkkikäsittelijässä](/webhooks/overview#sample-webhook-flow).

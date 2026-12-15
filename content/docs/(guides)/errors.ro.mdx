@@ -1,0 +1,153 @@
+---
+title: "Erori API"
+description: "Erorile Roamify API după status HTTP și modul: formatele răspunsurilor, erorile de autentificare, de comenzi eSIM, de rambursare, de vouchere și de asigurări, și care dintre ele trebuie reîncercate."
+---
+
+Această pagină adună într-un singur loc erorile Roamify API, grupate pe module. Folosiți-o pentru a căuta o eroare primită și pentru a decide ce faceți mai departe. Fiecare pagină de modul listează, de asemenea, erorile alături de endpointurile sale.
+
+## Citirea unei erori [#reading-an-error]
+
+Fiecare eroare are un cod de status HTTP din intervalul `4xx` sau `5xx`. Ramificați logica mai întâi după status și tratați mesajul ca text destinat oamenilor. Corpul are una dintre trei forme:
+
+| Formă | Când | Exemplu |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Majoritatea erorilor. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Toate erorile de pe [endpointurile de rambursare](/esims/refunds#errors). Ramificați logica după `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Un parametru de query sau un câmp din corp nu trece validarea înainte de executarea endpointului (`400`) ori apare o eroare neașteptată de server (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Mesajele din tabelele de mai jos sunt citate exact așa cum le trimite API-ul, inclusiv cu greșelile de scriere.
+
+## Ce erori trebuie reîncercate [#which-errors-to-retry]
+
+| HTTP | Ce înseamnă | Ce trebuie făcut |
+| --- | --- | --- |
+| `400`, `404`, `422` | Cererea în sine are o problemă. | Corectați cererea. Dacă o trimiteți din nou neschimbată, primiți aceeași eroare. |
+| `401`, `403` | Tokenul lipsește, nu este valid sau nu are permisiunea pentru această operațiune. | Corectați tokenul sau cereți echipei de asistență să activeze funcția. Consultați [Erori de autentificare](#authentication-errors). |
+| `409` | Resursa se află într-o stare care intră în conflict cu cererea, de exemplu un `referenceId` deja folosit. | Citiți mesajul înainte de a reîncerca. Adesea înseamnă că o încercare anterioară a reușit deja. |
+| `429` | Ați atins o limită de utilizare sau de rată. | Așteptați, apoi reîncercați cu backoff. |
+| `500`, `503` | O eroare temporară din partea Roamify. | Reîncercați cu backoff și contactați echipa de asistență dacă problema persistă. |
+| `502` | Doar pe `POST /api/insurance/apply`: emiterea poliței a eșuat. | Mesajul vă spune dacă trebuie să încercați din nou mai târziu sau să verificați datele călătorului. Verificați polița înainte de a reîncerca. |
+
+Reîncercarea unei cereri care creează ceva poate crea acel lucru de două ori. Citiți [Reîncercări și idempotență](/guides/retries-and-idempotency) înainte de a reîncerca o comandă, un lot de vouchere sau o poliță de asigurare.
+
+## Erori de autentificare [#authentication-errors]
+
+Acestea pot proveni de la orice endpoint autentificat. Consultați [Autentificare](/authentication#response-and-error-handling).
+
+| HTTP | Mesaj | Ce trebuie făcut |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Trimiteți `Authorization: Bearer <token>`. Headerul lipsește sau are un format greșit ori tokenul este dezactivat. |
+| `404` | API key not found, please make sure you have provided a valid API key | Tokenul nu este recunoscut. Verificați dacă există greșeli de scriere și folosiți tokenul curent: un token rotit nu mai funcționează imediat. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Tokenul este valid, dar nu are permisiunea de a folosi acest endpoint. Contactați echipa de asistență dacă ar trebui să o aibă. |
+| `429` | API key usage exceeded or rate limited, please try again later | Așteptați, apoi reîncercați cu backoff. |
+
+## Erori la comenzile de eSIM [#esim-order-errors]
+
+Din [Comenzi](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` și `GET /api/esim/order`.
+
+| HTTP | Mesaj |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Eroarea privind data de început a călătoriei provine de la comanda instantanee, care nu acceptă `startDate`. În acel moment, comanda a fost deja creată, așa că răspunsul conține și un obiect `recovery` cu `orderId`, `referenceId` și o indicație. Generați eSIM-ul cu [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) și un `startDate`, în loc să comandați din nou.
+
+## Erori de rambursare [#refund-errors]
+
+Din [Rambursări](/esims/refunds#errors). Ramificați logica după `code`.
+
+| HTTP | `code` | Semnificație |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Un parametru lipsește sau nu este valid. De exemplu, ați trimis atât `iccid`, cât și `esimId`, sau niciunul, mai mult de 20 de intrări în bloc ori un `limit` nevalid. |
+| `400` | `REFUND_INVALID_REASON` | `reason` nu este unul dintre motivele acceptate. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` este `OTHER`, dar lipsesc `notes` de cel puțin 10 caractere. |
+| `404` | `ESIM_NOT_FOUND` | Niciun eSIM din contul dvs. nu are acel `iccid` sau `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Nicio cerere nu corespunde valorii `refundId`, `esimId` sau `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM-ul are deja o cerere deschisă. Corpul conține `refundId` al acesteia. |
+| `409` | `REFUND_INVALID_STATUS` | Doar o cerere `PENDING` poate fi anulată. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM-ul nu poate fi rambursat. `reasons` listează motivele, de exemplu `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Este acceptat doar `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | O eroare temporară. Încercați din nou mai târziu. |
+
+Erorile de autentificare de pe endpointurile de rambursare conțin și ele un `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` sau `API_KEY_USAGE_EXCEEDED`.
+
+## Erori de vouchere [#voucher-errors]
+
+Din [Vouchere](/esims/vouchers). Endpointurile pentru vouchere sunt activate per token de acces, pentru anumiți parteneri.
+
+| HTTP | Mesaj | Endpointuri |
+| --- | --- | --- |
+| `400` | "packageId" is required | Crearea voucherelor |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Crearea voucherelor |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Crearea voucherelor |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Listarea voucherelor |
+| `400` | "limit" must be greater than or equal to 1 | Listarea voucherelor |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Toate endpointurile pentru vouchere |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Toate endpointurile pentru vouchere |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Crearea voucherelor |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Obținere, obținere după cod, revocare |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Crearea voucherelor |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Revocare |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Revocare |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Toate endpointurile pentru vouchere |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Crearea voucherelor |
+
+Mesajele `400` dintre ghilimele sunt erori de validare, așa că sosesc într-un câmp `error`. Un voucher care aparține altui partener returnează `404`, nu `403`.
+
+## Erori de asigurări [#insurance-errors]
+
+Din [Comenzi de asigurare](/insurance/orders#errors), [polițe](/insurance/policies#errors) și [pachete](/insurance/packages#errors). Asigurarea este disponibilă pentru călătorii care sunt cetățeni sau rezidenți ai Arabiei Saudite.
+
+### Comenzi [#orders]
+
+| HTTP | Mesaj |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Un ID de comandă eSIM returnează `404` pe endpointul pentru comenzi de asigurare, chiar dacă acea comandă există.
+
+### Aplicarea și citirea polițelor [#applying-and-reading-policies]
+
+| HTTP | Mesaj |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+O poliță care aparține altui partener returnează `404`, nu `403`.
+
+### Pachete [#packages]
+
+| HTTP | Mesaj |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

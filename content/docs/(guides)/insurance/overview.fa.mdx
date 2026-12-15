@@ -1,0 +1,276 @@
+---
+title: "نمای کلی Insurance API"
+sidebarTitle: "نمای کلی"
+description: "نحوه کار Insurance API در Roamify: محصولات بیمه را مرور کنید، با یک سفارش بیمه‌نامه‌ها را رزرو کنید، سپس هر بیمه‌نامه را برای یک مسافر مشخص صادر کنید."
+---
+
+Insurance API به شما امکان می‌دهد بیمه مسافرتی را در کنار eSIMها بفروشید. ابتدا این صفحه را بخوانید: تفاوت بیمه با eSIMها را توضیح می‌دهد و یک یکپارچه‌سازی کامل را، از یافتن بسته تا ارسال بیمه‌نامه برای مشتری، مرحله به مرحله شرح می‌دهد.
+
+<Callout type="warn">
+**شرایط واجد بودن: فقط شهروندان و ساکنان عربستان سعودی.** بسته‌های بیمه را فقط می‌توانید به مسافرانی بفروشید که شهروند یا ساکن عربستان سعودی هستند. بررسی‌های درخواست در Roamify از بررسی‌های بیمه‌گر سهل‌گیرانه‌تر است، بنابراین مسافری که واجد شرایط نیست ممکن است اعتبارسنجی `POST /api/insurance/apply` را با موفقیت پشت سر بگذارد و باز هم هنگام صدور بیمه‌نامه رد شود.
+</Callout>
+
+## Insurance API چه مواردی را پوشش می‌دهد [#roamify-insurance-overview]
+
+<Cards>
+<Card title="کشورها" href="/insurance/countries">فهرست کشورهایی که کاتالوگ بیمه پوشش می‌دهد.</Card>
+<Card title="بسته‌ها" href="/insurance/packages">محصولات بیمه و اطلاعات مسافری را که هر کدام نیاز دارد مرور کنید.</Card>
+<Card title="سفارش‌ها" href="/insurance/orders">بیمه‌نامه‌ها را رزرو کنید و سفارش‌های بیمه خود را پیگیری کنید.</Card>
+<Card title="بیمه‌نامه‌ها" href="/insurance/policies">یک بیمه‌نامه رزروشده را برای یک مسافر صادر کنید و وضعیت آن را بررسی کنید.</Card>
+</Cards>
+
+## تفاوت بیمه با eSIMها [#how-insurance-differs-from-esims]
+اگر eSIM API را قبلاً یکپارچه کرده‌اید، سه مورد به شکل متفاوتی کار می‌کنند:
+
+1. **سفارش و صدور دو مرحله جداگانه‌اند.** `POST /api/insurance/order` به ازای هر واحد `quantity` یک بیمه‌نامه رزرو می‌کند و برای هر کدام یک `policyId` برمی‌گرداند. بیمه‌نامه فقط زمانی صادر می‌شود که `POST /api/insurance/apply` را با اطلاعات مسافر فراخوانی کنید.
+2. **اطلاعات مسافر را پیش از صدور جمع‌آوری می‌کنید.** هر بسته یک شیء `requirements` دارد که فیلدهای مسافری را که باید جمع‌آوری کنید فهرست می‌کند. [بیمه‌نامه‌ها](/insurance/policies) را ببینید.
+3. **دو کاتالوگ با هم ترکیب نمی‌شوند.** هر `packageId` بیمه با `insurance-` شروع می‌شود. نمی‌توانید بسته‌های بیمه را از طریق `POST /api/esim/order` سفارش دهید، یا بسته‌های eSIM را از طریق `POST /api/insurance/order`.
+
+## نگاهی کلی به روند کار [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as برنامه شما
+    participant R as Roamify
+    participant T as مسافر
+    App->>R: GET /api/insurance/packages
+    R-->>App: بسته‌ها، هر کدام با requirements خود
+    App->>T: جمع‌آوری اطلاعات لازم مسافر
+    App->>R: POST /api/insurance/order
+    R-->>App: سفارش با یک policyId برای هر بیمه‌نامه
+    App->>R: POST /api/insurance/apply
+    R-->>App: بیمه‌نامه صادرشده با policyLink
+    App->>T: ارسال policyLink
+```
+
+## مراحل یکپارچه‌سازی [#recommended-steps-to-use-insurance-api]
+هر مرحله به صفحه مرجع خود پیوند دارد که schemaهای کامل درخواست و پاسخ را در بر دارد.
+
+### 1. دریافت توکن دسترسی [#step-1-authentication]
+همه درخواست‌ها به جز فهرست کشورها به توکن دسترسی شما نیاز دارند. آن را از [Partner Portal](https://partner.getroamify.com/sign-in) دریافت کنید؛ در آنجا API Key نامیده می‌شود. اگر حساب کاربری ندارید، [ثبت‌نام کنید](https://partner.getroamify.com/sign-up) یا با [support@getroamify.com](mailto:support@getroamify.com) تماس بگیرید.
+
+توکن را به‌صورت Bearer token در هدر `Authorization` ارسال کنید. [احراز هویت](/authentication) را ببینید.
+
+### 2. فهرست کشورهای پشتیبانی‌شده [#step-2-get-supported-countries]
+`GET /api/insurance/countries` را فراخوانی کنید تا ببینید کاتالوگ بیمه کدام کشورها را پوشش می‌دهد. این endpoint به توکن دسترسی نیاز ندارد.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+برای مرجع کامل، [کشورها](/insurance/countries) را ببینید.
+
+### 3. یافتن بسته [#step-3-get-insurance-packages]
+`GET /api/insurance/packages` را فراخوانی کنید تا بسته‌های بیمه فهرست شوند. برای فیلتر بر اساس کشور، از مقداری از مرحله 2 استفاده کنید: `name` کشور به‌عنوان `country`، یا `code` آن به‌عنوان `countryCode`. همچنین می‌توانید بر اساس `geography`، `day` و `packageId` فیلتر کنید.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+شیء `requirements` بسته‌ای را که قصد فروش آن را دارید بخوانید. این شیء مشخص می‌کند پیش از آنکه بتوانید بیمه‌نامه را در مرحله 5 صادر کنید، کدام اطلاعات مسافر را باید جمع‌آوری کنید.
+</Callout>
+
+برای مرجع کامل، [بسته‌ها](/insurance/packages) را ببینید.
+
+### 4. رزرو بیمه‌نامه‌ها با یک سفارش [#step-4-submit-an-insurance-order]
+`POST /api/insurance/order` را برای رزرو بیمه‌نامه‌ها فراخوانی کنید. هزینه سفارش از موجودی partner شما کسر می‌شود.
+
+| فیلد body | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `items` | `array` | بله | بسته‌هایی که سفارش داده می‌شوند، دست‌کم یک مورد. |
+| `items[].packageId` | `string` | بله | شناسه بسته بیمه. باید با `insurance-` شروع شود. |
+| `items[].quantity` | `integer` | بله | تعداد بیمه‌نامه‌هایی که برای این بسته رزرو می‌شوند، دست‌کم `1`. یک سفارش در مجموع حداکثر 5 بیمه‌نامه می‌تواند داشته باشد. |
+| `referenceId` | `string` | خیر | شناسه مرجع خود شما برای سفارش. نباید با یکی از سفارش‌های قبلی شما یکسان باشد. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+پاسخ به ازای هر بیمه‌نامه رزروشده یک مورد دارد که هر کدام `policyId` خاص خود را دارد. `quantity` برابر `2` دو مورد با دو مقدار `policyId` متفاوت برمی‌گرداند. برای مرجع کامل، [سفارش‌ها](/insurance/orders) را ببینید.
+
+### 5. صدور هر بیمه‌نامه [#step-5-apply-insurance]
+بیمه‌نامه رزروشده هنوز مسافری ندارد. برای صدور آن، `POST /api/insurance/apply` را با یک `policyId` از مرحله 4 و اطلاعات مسافر فراخوانی کنید.
+
+| فیلد body | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `policyId` | `string` | بله | شناسه بیمه‌نامه رزروشده. |
+| `startDate` | `string` | بله | تاریخ شروع پوشش، `DD/MM/YYYY`. |
+| `endDate` | `string` | بله | تاریخ پایان پوشش، `DD/MM/YYYY`. |
+| `mobile` | `string` | بله | شماره تلفن همراه مسافر: 8 تا 15 رقم در قالب بین‌المللی، بدون `+` ابتدایی. |
+| `email` | `string` | بله | آدرس ایمیل مسافر. |
+| `insurer` | `object` | بله | مسافر بیمه‌شده اصلی. `firstName`، `lastName` و `nationality` همیشه الزامی‌اند. `dateOfBirth`، `idNumber` و `passportNumber` زمانی الزامی‌اند که `requirements` بسته آن‌ها را بخواهد. |
+
+<Callout type="warn">
+پوشش نمی‌تواند از امروز شروع شود. `startDate` باید دست‌کم 1 روز بعد باشد، `endDate` باید پس از `startDate` باشد، و این بازه باید در تعداد روزهایی که بسته پوشش می‌دهد بگنجد.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+در صورت موفقیت، پاسخ همان بیمه‌نامه صادرشده است. شیء `policy` آن شماره بیمه‌نامه بیمه‌گر، `policyNo`، و یک `policyLink` را در بر دارد که می‌توانید برای مشتری خود بفرستید. برای مرجع کامل، از جمله [اینکه کدام فیلدهای مسافر الزامی‌اند](/insurance/policies#which-traveller-fields-are-required)، [بیمه‌نامه‌ها](/insurance/policies) را ببینید.
+
+### 6. بررسی بیمه‌نامه [#step-6-get-policy]
+`GET /api/insurance/policy` را با `policyId` فراخوانی کنید تا وضعیت فعلی یک بیمه‌نامه را بخوانید.
+
+<Callout type="info">
+اگر `POST /api/insurance/apply` کد `409` برگرداند و بگوید بیمه‌نامه در حال صدور است، apply را دوباره فراخوانی نکنید. `GET /api/insurance/policy?policyId=...` را polling کنید تا `status` برابر `ISSUED` شود.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+برای مرجع کامل و فهرست [وضعیت‌های بیمه‌نامه](/insurance/policies#policy-statuses)، [بیمه‌نامه‌ها](/insurance/policies) را ببینید.
+
+## دریافت راهنمایی [#the-end]
+یکپارچه‌سازی به پایان رسید. اگر پرسشی دارید، با [support@getroamify.com](mailto:support@getroamify.com) تماس بگیرید.

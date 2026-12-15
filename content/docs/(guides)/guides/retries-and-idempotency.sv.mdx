@@ -1,0 +1,52 @@
+---
+title: "Omförsök och idempotens"
+description: "Gör säkra omförsök mot Roamify API: vilka fel som är tillfälliga, hur referenceId förhindrar dubbla beställningar och vouchrar, och varför du inte ska upprepa försäkringsanrop i blindo."
+---
+
+Nätverksanrop misslyckas, och ett anrop som får timeout kan ändå ha lyckats. Den här guiden visar hur du försöker igen med anrop till Roamify API utan att skapa en dubbel beställning, omgång vouchrar eller försäkring.
+
+## Försök bara igen vid tillfälliga fel [#retry-only-temporary-errors]
+
+Försök igen vid svaren `429`, `500` och `503` med exponentiell backoff, och kontakta supporten om de kvarstår. `400`, `404` och `422` beskriver ett problem med anropet, så rätta anropet i stället för att upprepa det. Läs en `409` innan du försöker igen: den betyder att resursen redan är i ett tillstånd som står i konflikt med ditt anrop, ofta för att ett tidigare försök lyckades. Hela listan finns i [API-fel](/errors#which-errors-to-retry).
+
+## Använd ett referenceId [#use-a-referenceid]
+
+Beställningar och omgångar av vouchrar accepterar ett valfritt eget `referenceId`. Skicka ett varje gång. API:et avvisar ett andra anrop med samma `referenceId` med `409`, så ett omförsök kan inte skapa en dubblett, och du kan slå upp vad det första försöket skapade.
+
+När ett anrop som skapar något får timeout eller misslyckas med en `5xx` slår du upp det via `referenceId` innan du skickar det igen:
+
+```mermaid
+flowchart TD
+    A["Anropet får timeout eller misslyckas med 5xx"] --> B["Slå upp det via referenceId"]
+    B -->|"Hittades"| C["Använd det som det första försöket skapade"]
+    B -->|"Hittades inte"| D["Skicka det igen med samma referenceId"]
+```
+
+- **eSIM-beställningar** (`POST /api/esim/order`, `POST /api/esim/order/instant` och `POST /api/esim/order/topup`): ett `referenceId` måste vara unikt bland alla dina beställningar, inklusive försäkringsbeställningar. En upprepning returnerar `409` "Order with the same referenceId already exists". Slå upp en beställning med `GET /api/esim/order?referenceId=...`. Se [Beställningar](/esims/orders).
+- **Försäkringsbeställningar** (`POST /api/insurance/order`): samma regel gäller, och en upprepning returnerar `409`. Se [Försäkringsbeställningar](/insurance/orders).
+- **Vouchrar** (`POST /api/esim/vouchers`): ett anrop utan `referenceId` är inte idempotent, och ett omförsök skapar en hel andra omgång. Med ett `referenceId` returnerar en upprepning av en omgång som redan har skapats `409`, och du kan hämta den omgången med `GET /api/esim/vouchers?referenceId=...`. Se [Vouchrar](/esims/vouchers).
+
+### Direktbeställningar [#instant-orders]
+
+`POST /api/esim/order/instant` skapar beställningen och genererar sedan dess eSIM i samma anrop, vilket kan ta en stund. Sätt en timeout på klientsidan på minst 60 sekunder.
+
+Om anropet får timeout slår du upp beställningen via `referenceId` innan du försöker igen. Om beställningen finns ska du inte beställa igen: läs `esimId` för varje artikel, hämta eSIM:et med `GET /api/esim?esimId=...` och generera alla eSIM som inte är klara än med [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Detsamma gäller när direktbeställningen svarar `400` med ett `recovery`-objekt, vilket händer när paketet kräver ett resdatum. Beställningen har skapats, så beställ inte igen. Slutför den med `POST /api/esim/apply` och ett `startDate`, och skicka med `referenceId` från `recovery`. Om du inte skickade något `referenceId` hämtar du `esimId`-värdena med `GET /api/esim/order?orderId=...` och tillämpar vart och ett.
+
+## Utfärdande av försäkringar är inte idempotent [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` utfärdar en försäkring. Om du anropar den för en försäkring som redan är `ISSUED`, `ACTIVE` eller `EXPIRED` returneras `409`, så upprepa den inte i blindo. Läs i stället meddelandet:
+
+- **"currently being issued"**: polla `GET /api/insurance/policy?policyId=...` tills försäkringsdokumentet är klart.
+- **"already been issued"**: försäkringen finns och kan inte utfärdas igen.
+
+En `502` betyder att utfärdandet misslyckades. Kontrollera försäkringen med `GET /api/insurance/policy` innan du försöker igen, och följ meddelandet: försök igen senare eller rätta resenärens uppgifter. Se [Försäkringar](/insurance/policies).
+
+## Återbetalningsbegäranden [#refund-requests]
+
+Ett eSIM kan bara ha en öppen återbetalningsbegäran åt gången. En andra begäran medan en är `PENDING` eller `PROCESSING` returnerar `409` med `refundId` för den öppna begäran, så ett omförsök kan inte skapa en dubblett. I en bulkbegäran returneras ett upprepat `iccid` eller `esimId` som `DUPLICATE`, och bara den första posten behålls. Se [Återbetalningar](/esims/refunds).
+
+## Webhooks kan upprepas [#webhooks-can-repeat]
+
+Roamify kan leverera samma webhook mer än en gång, så se till att din hanterare tål att köras två gånger. Om din endpoint inte svarar `200 OK` inom 3 sekunder försöker Roamify skicka webhooken igen upp till 3 gånger med ökande intervall (se [Verifiering av webhooks](/webhooks/verification)). Händelsen för återbetalning har ett stabilt `event_id` som är detsamma vid varje leverans av samma händelse, så att du kan sortera bort händelser som du redan har bearbetat. Se [Händelse för återbetalning](/webhooks/types/refund#handling-duplicates).

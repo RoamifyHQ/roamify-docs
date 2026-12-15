@@ -1,0 +1,344 @@
+---
+title: "Comenzi de asigurare"
+sidebarTitle: "Comenzi"
+description: "Plasați o comandă de asigurare pentru a rezerva polițe din soldul de partener, apoi căutați o comandă sau listați comenzile de asigurare."
+---
+
+Folosiți aceste endpointuri pentru a cumpăra asigurări și pentru a căuta ce ați cumpărat. O comandă rezervă polițe și se plătește din soldul de partener. Apoi emiteți fiecare poliță rezervată pentru un călător nominalizat, conform paginii [Polițe](/insurance/policies).
+
+<Callout type="idea">
+Încercați aceste cereri în timp real în referința API, cu propriul token de acces:
+
+- [Crearea unei comenzi de asigurare](/api-reference/insurance/create-insurance-order/)
+- [Obținerea unei comenzi de asigurare](/api-reference/insurance/get-insurance-order/)
+- [Obținerea comenzilor de asigurare](/api-reference/insurance/list-insurance-orders/)
+</Callout>
+
+<Callout type="warn">
+**Eligibilitate: doar cetățeni și rezidenți ai Arabiei Saudite.** Puteți vinde pachete de asigurare doar călătorilor care sunt cetățeni sau rezidenți ai Arabiei Saudite.
+</Callout>
+
+## Cum funcționează o comandă de asigurare [#how-an-insurance-order-works]
+
+Comanda și emiterea sunt doi pași separați. Comanda rezervă câte o poliță pentru fiecare unitate din `quantity` și returnează un `policyId` pentru fiecare. Nu se emite nimic până când nu trimiteți datele călătorului pentru acel `policyId`.
+
+```mermaid
+sequenceDiagram
+    participant App as Aplicația dvs.
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: Debitează soldul de partener și rezervă câte o poliță pentru fiecare unitate
+    R-->>App: Comandă cu câte un policyId pentru fiecare poliță rezervată
+    loop Pentru fiecare policyId
+        App->>R: POST /api/insurance/apply cu datele călătorului
+        R-->>App: Poliță emisă, cu linkul către documentul poliței
+    end
+```
+
+## Crearea unei comenzi de asigurare [#create-insurance-order]
+
+Rezervați una sau mai multe polițe de asigurare și plătiți-le din soldul de partener.
+
+`POST /api/insurance/order`
+
+**Autentificare:** tokenul de acces în headerul `Authorization: Bearer`. Consultați [Autentificare](/authentication).
+
+### Parametri [#parameters]
+
+Trimiteți un corp JSON.
+
+| Nume | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `items` | object[] | Da | Pachetele de comandat. Cel puțin un articol. |
+| `items[].packageId` | string | Da | ID-ul pachetului din [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages). Trebuie să înceapă cu `insurance-`. |
+| `items[].quantity` | integer | Da | Numărul de polițe de rezervat pentru acest pachet. Cel puțin `1`. |
+| `referenceId` | string | Nu | Referința dvs. proprie pentru comandă. Trebuie să fie unică în toate comenzile dvs., inclusiv în comenzile de eSIM. |
+
+Limite:
+
+- `quantity` total pentru toate articolele dintr-o comandă nu poate depăși `5`.
+- Fiecare `packageId` trebuie să înceapă cu `insurance-`. Comandați pachetele eSIM cu `POST /api/esim/order`. Este valabil și invers: endpointurile pentru comenzi de eSIM resping pachetele de asigurare.
+
+<Callout type="info">
+Trimiteți un `referenceId` cu fiecare comandă. Refolosirea unuia returnează `409`, așa că o cerere reîncercată este respinsă în loc să creeze o a doua comandă. Dacă o cerere expiră, căutați comanda după `referenceId` înainte de a o trimite din nou. Consultați [Reîncercări și idempotență](/guides/retries-and-idempotency).
+</Callout>
+
+### Exemplu de cerere [#usage---create-an-insurance-order]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+        {
+            "packageId": "insurance-saudi-arabia-individual-7days",
+            "quantity": 1
+        }
+    ],
+    "referenceId": "ref-123456"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'insurance-saudi-arabia-individual-7days',
+            quantity: 1
+        }
+    ],
+    referenceId: 'ref-123456'
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Exemplu de răspuns [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### Câmpurile răspunsului [#response-fields]
+
+Toate cele trei endpointuri de pe această pagină returnează comenzile în această formă.
+
+| Câmp | Tip | Descriere |
+| --- | --- | --- |
+| `id` | string | ID-ul comenzii. |
+| `referenceId` | string | Referința trimisă de dvs. sau un șir gol. |
+| `orderType` | string | Modul în care a fost plasată comanda. Întotdeauna `api` pentru comenzile create prin acest endpoint. |
+| `status` | string | Statusul comenzii, de exemplu `COMPLETED`. |
+| `total` | number | Totalul debitat pentru comandă. |
+| `currency` | string | Moneda pentru `total`. |
+| `createdAt` | number | Timestamp Unix al momentului în care a fost creată comanda. |
+| `updatedAt` | number | Timestamp Unix al ultimei actualizări a comenzii. |
+| `items` | object[] | Câte o intrare pentru fiecare poliță rezervată. |
+| `items[].policyId` | string | ID-ul poliței rezervate. Trimiteți-l la [`POST /api/insurance/apply`](/insurance/policies#apply-insurance). |
+| `items[].packageId` | string | ID-ul pachetului comandat. |
+| `items[].package` | string | Numele afișat al pachetului. |
+| `items[].type` | string | Tipul serviciului. Întotdeauna `insurance`. |
+| `items[].price` | number | Prețul pachetului. |
+| `items[].currency` | string | Moneda pentru `price`. Întotdeauna `USD`. |
+| `items[].createdAt` | number | Timestamp Unix al momentului în care a fost creată comanda. |
+| `items[].updatedAt` | number | Timestamp Unix al ultimei actualizări a comenzii. |
+
+<Callout type="info">
+`items` are câte o intrare pentru fiecare poliță, nu pentru fiecare pachet. Un `quantity` de `2` produce două intrări cu același `packageId`, fiecare cu propriul `policyId`. Emiteți-le separat.
+</Callout>
+
+### Erori [#errors]
+
+| Status HTTP | Mesaj |
+| --- | --- |
+| `400` | Un mesaj de validare a cererii în câmpul `error`, de exemplu `"items" is required` sau `"quantity" must be greater than or equal to 1` |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Erorile de autentificare (`401`, `403`) sunt listate în [Erori API](/errors#authentication-errors).
+
+## Obținerea unei comenzi de asigurare [#get-insurance-order]
+
+Obțineți o comandă de asigurare după ID sau după `referenceId`, de exemplu pentru a recupera valorile `policyId` după un timeout.
+
+`GET /api/insurance/order`
+
+**Autentificare:** tokenul de acces în headerul `Authorization: Bearer`. Consultați [Autentificare](/authentication).
+
+### Parametri [#parameters-1]
+
+Trimiteți exact unul dintre acești parametri de query. Dacă îi trimiteți pe amândoi sau niciunul, primiți `400`.
+
+| Nume | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `orderId` | string | Unul dintre cei doi | ID-ul comenzii returnat la crearea comenzii. |
+| `referenceId` | string | Unul dintre cei doi | `referenceId` trimis la crearea comenzii. |
+
+### Exemplu de cerere [#usage---fetch-an-insurance-order]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Exemplu de răspuns [#sample-response-1]
+
+Câmpurile sunt aceleași ca în [Câmpurile răspunsului](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### Erori [#errors-1]
+
+| Status HTTP | Mesaj |
+| --- | --- |
+| `400` | Un mesaj de validare a cererii în câmpul `error`, de exemplu când trimiteți atât `orderId`, cât și `referenceId` |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+<Callout type="info">
+Acest endpoint găsește doar comenzi de asigurare. Un ID de comandă eSIM returnează aici `404`, chiar dacă acea comandă există. Pentru comenzile de eSIM, folosiți `GET /api/esim/order`.
+</Callout>
+
+## Obținerea comenzilor de asigurare [#get-insurance-orders]
+
+Listați comenzile de asigurare, de la cea mai recentă la cea mai veche.
+
+`GET /api/insurance/orders`
+
+**Autentificare:** tokenul de acces în headerul `Authorization: Bearer`. Consultați [Autentificare](/authentication).
+
+### Parametri [#parameters-2]
+
+Toți parametrii sunt parametri de query opționali.
+
+| Nume | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `status` | string | Nu | Returnează doar comenzile cu acest status, de exemplu `COMPLETED`. Potrivire exactă, care ține cont de majuscule. |
+| `limit` | number | Nu | Numărul maxim de comenzi returnate. Implicit `50`. |
+
+Comenzile sunt sortate după `createdAt`, de la cea mai recentă la cea mai veche. Lista include doar comenzile plasate prin API.
+
+### Exemplu de cerere [#usage---fetch-a-list-of-insurance-orders]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Exemplu de răspuns [#sample-response-2]
+
+`data.orders` este o listă de comenzi cu câmpurile din [Câmpurile răspunsului](#response-fields). Este un array gol când nu se potrivește nimic.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"orders": [
+			{
+				"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"referenceId": "ref-123456",
+				"orderType": "api",
+				"status": "COMPLETED",
+				"total": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539,
+				"items": [
+					{
+						"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+						"packageId": "insurance-saudi-arabia-individual-7days",
+						"package": "Individual - 7 Days",
+						"type": "insurance",
+						"price": 12,
+						"currency": "USD",
+						"createdAt": 1731837535,
+						"updatedAt": 1731837539
+					}
+				]
+			}
+		]
+	}
+}
+```

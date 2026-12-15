@@ -1,0 +1,153 @@
+---
+title: "Přehled webhooků"
+sidebarTitle: "Přehled"
+description: "Dostávejte od Roamify oznámení o událostech pro spotřebu eSIM, změny stavu eSIM, zůstatek partnera, affiliate objednávky a refundace."
+---
+
+Webhooky umožňují Roamify informovat váš systém, když se něco stane, takže se nemusíte opakovaně dotazovat API. Roamify odešle HTTPS `POST` s podepsaným payloadem JSON na URL webhooku, kterou nastavíte v dashboardu Roamify. Na této stránce se dozvíte, jak doručení probíhá a co musí váš endpoint splňovat. Každá událost má vlastní stránku v části Typy.
+
+## Události [#events]
+
+Každý payload obsahuje `event_category` a `event_type`. Směrujte podle obou.
+
+| Událost | `event_category` | `event_type` | Odesílá se, když |
+| --- | --- | --- | --- |
+| [Stav eSIM](/webhooks/types/esim-status) | `esim` | `status` | Změní se stav eSIM, například když je nainstalována nebo aktivována. |
+| [Spotřeba eSIM](/webhooks/types/esim-usage) | `esim` | `usage` | Každé 4 hodiny pro každou aktivovanou eSIM a když spotřeba dat dosáhne 25 %, 50 %, 75 %, 90 % a 100 %. |
+| [Zůstatek partnera](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | Váš zůstatek klesá, transakce převyšuje váš zůstatek nebo doplníte prostředky. |
+| [Affiliate objednávky](/webhooks/types/affiliate-orders) | `affiliate` | `order` | Přes vaše affiliate odkazy je zadána objednávka. |
+| [Refundace](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | Podpora Roamify rozhodne o některé z vašich žádostí o refundaci. |
+
+Události postupně přidáváme. Jakoukoli hodnotu `event_category` nebo `event_type`, kterou vaše obslužná rutina nezná, potvrďte a ignorujte, místo abyste ji odmítli.
+
+## Jak probíhá doručení [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as Endpoint vašeho webhooku
+    participant W as Váš proces na pozadí
+    Note over R: Nastane událost
+    R->>E: POST payloadu JSON s hlavičkou X-Roamify-Signature
+    E->>E: Přepočet HMAC-SHA256 nezpracovaného těla a porovnání
+    alt Podpis odpovídá
+        E->>W: Zařazení události do fronty
+        E-->>R: 200 OK do 3 sekund
+        W->>W: Zpracování podle event_category a event_type
+    else Podpis neodpovídá
+        E-->>R: 401 a zahození požadavku
+    end
+```
+
+Pokud váš endpoint neodpoví do 3 sekund, Roamify webhook zopakuje až 3krát s prodlužujícími se intervaly. Kontrolu podpisu a opakování podrobně popisuje stránka [Ověření](/webhooks/verification).
+
+## Povinné požadavky [#mandatory-requirements]
+
+Endpoint vašeho webhooku musí:
+
+- **Používat HTTPS** s platným certifikátem SSL.
+- **Ověřovat podpis.** Každý požadavek nese hlavičku `X-Roamify-Signature`: HMAC-SHA256 nezpracovaného těla požadavku v šestnáctkovém kódování, vypočtený pomocí tajného klíče vašeho webhooku. Přepočítejte ho a požadavek odmítněte, pokud se neshoduje.
+- **Odpovídat rychle.** Vraťte `200 OK` do 3 sekund, ještě před jakýmkoli pomalým zpracováním.
+
+## Ukázková obslužná rutina [#sample-webhook-flow]
+
+Tyto minimální obslužné rutiny ověří podpis, potvrdí přijetí požadavku a samotnou práci přenechají úloze na pozadí. Tělo čtěte jako nezpracované bajty. Pokud JSON naparsujete a znovu serializujete, bajty se mohou změnit a podpis nebude odpovídat.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## Doporučené postupy [#recommended-practices]
+
+- **Nejprve potvrďte, zpracujte později.** Zařaďte událost do fronty a okamžitě vraťte `200 OK`. Zápisy do databáze a volání dalších služeb provádějte v procesu na pozadí.
+- **Počítejte s opakováním.** Opakované doručení přichází se stejným payloadem, proto navrhněte zpracování jako idempotentní. Události refundace obsahují [`event_id`](/webhooks/types/refund#handling-duplicates), podle kterého můžete duplikáty zahodit.
+- **Logujte každý požadavek** a svou odpověď na něj, abyste mohli ladit neúspěšná nebo odmítnutá doručení.
+- **Chyby zpracovávejte v procesu na pozadí.** Selhání zpracování tam zachyťte, zalogujte a nahlaste, místo abyste nechali selhat požadavek webhooku.
+- **Otestujte hraniční případy:** chybný podpis, neznámý `event_type`, pomalou navazující službu a stejnou událost doručenou dvakrát.
+- **Udržujte tajný klíč v tajnosti.** Tajný klíč webhooku ukládejte mimo kód, například do proměnné prostředí, a nikdy ho nelogujte.

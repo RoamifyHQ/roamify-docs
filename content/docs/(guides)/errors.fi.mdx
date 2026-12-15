@@ -1,0 +1,153 @@
+---
+title: "API-virheet"
+description: "Roamify API:n virheet HTTP-tilan ja moduulin mukaan: vastausmuodot sekä todennuksen, eSIM-tilausten, hyvitysten, voucherien ja vakuutusten virheet, ja mitä virheitä kannattaa yrittää uudelleen."
+---
+
+Tälle sivulle on koottu Roamify API:n virheet yhteen paikkaan moduuleittain ryhmiteltyinä. Sivulta voit tarkistaa saamasi virheen ja päättää, mitä tehdä seuraavaksi. Jokaisella moduulisivulla virheet luetellaan myös päätepisteiden yhteydessä.
+
+## Virheen tulkinta [#reading-an-error]
+
+Jokaisella virheellä on HTTP-tilakoodi väliltä `4xx` tai `5xx`. Haaroita käsittely ensin tilakoodin perusteella ja käsittele viestiä ihmisen luettavana tekstinä. Runko on yhtä kolmesta muodosta:
+
+| Muoto | Milloin | Esimerkki |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Useimmat virheet. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Kaikki [hyvityspäätepisteiden](/esims/refunds#errors) virheet. Haaroita `code`-kentän perusteella. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Kyselyparametri tai rungon kenttä ei läpäise validointia ennen päätepisteen suorittamista (`400`), tai palvelimella tapahtuu odottamaton virhe (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Alla olevien taulukoiden viestit on lainattu täsmälleen siinä muodossa kuin API ne lähettää, kirjoitusvirheineen.
+
+## Mitä virheitä kannattaa yrittää uudelleen [#which-errors-to-retry]
+
+| HTTP | Mitä se tarkoittaa | Mitä tehdä |
+| --- | --- | --- |
+| `400`, `404`, `422` | Itse pyynnössä on jotain vikaa. | Korjaa pyyntö. Jos lähetät sen uudelleen muuttamattomana, saat saman virheen. |
+| `401`, `403` | Tunnus puuttuu, on virheellinen tai sillä ei ole oikeutta tähän. | Korjaa tunnus tai pyydä tukea ottamaan ominaisuus käyttöön. Katso [Todennusvirheet](#authentication-errors). |
+| `409` | Resurssin tila on ristiriidassa pyynnön kanssa, esimerkiksi `referenceId` on jo käytössä. | Lue viesti ennen kuin yrität uudelleen. Se tarkoittaa usein, että aiempi yritys on jo onnistunut. |
+| `429` | Olet saavuttanut käyttö- tai pyyntönopeusrajan. | Odota ja yritä sitten uudelleen kasvavin viivein. |
+| `500`, `503` | Tilapäinen vika Roamifyn päässä. | Yritä uudelleen kasvavin viivein ja ota yhteyttä tukeen, jos ongelma jatkuu. |
+| `502` | Vain kutsussa `POST /api/insurance/apply`: vakuutuksen myöntäminen epäonnistui. | Viesti kertoo, yritetäänkö myöhemmin uudelleen vai tarkistetaanko matkustajan tiedot. Tarkista vakuutus ennen uutta yritystä. |
+
+Jos yrität uudelleen pyyntöä, joka luo jotain, se voi luoda saman asian kahdesti. Lue [Uudelleenyritykset ja idempotenssi](/guides/retries-and-idempotency) ennen kuin yrität uudelleen tilausta, voucher-erää tai vakuutusta.
+
+## Todennusvirheet [#authentication-errors]
+
+Näitä voi tulla mistä tahansa todennusta vaativasta päätepisteestä. Katso [Todennus](/authentication#response-and-error-handling).
+
+| HTTP | Viesti | Mitä tehdä |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Lähetä `Authorization: Bearer <token>`. Otsake puuttuu tai on virheellinen, tai tunnus on poistettu käytöstä. |
+| `404` | API key not found, please make sure you have provided a valid API key | Tunnusta ei tunnisteta. Tarkista kirjoitusvirheet ja käytä nykyistä tunnusta: vaihdettu tunnus lakkaa toimimasta välittömästi. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Tunnus on kelvollinen, mutta sillä ei ole oikeutta käyttää tätä päätepistettä. Ota yhteyttä tukeen, jos oikeus pitäisi olla. |
+| `429` | API key usage exceeded or rate limited, please try again later | Odota ja yritä sitten uudelleen kasvavin viivein. |
+
+## eSIM-tilausten virheet [#esim-order-errors]
+
+Sivulta [Tilaukset](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` ja `GET /api/esim/order`.
+
+| HTTP | Viesti |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Matkan alkamispäivää koskeva virhe tulee pikatilauksesta, joka ei voi ottaa vastaan `startDate`-arvoa. Tilaus on tuolloin jo luotu, joten vastauksessa on myös `recovery`-objekti, jossa ovat `orderId`, `referenceId` ja vihje. Luo eSIM kutsulla [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) ja `startDate`-arvolla sen sijaan, että tilaisit uudelleen.
+
+## Hyvitysten virheet [#refund-errors]
+
+Sivulta [Hyvitykset](/esims/refunds#errors). Haaroita `code`-kentän perusteella.
+
+| HTTP | `code` | Merkitys |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parametri puuttuu tai on virheellinen. Esimerkiksi sekä `iccid` että `esimId` tai ei kumpaakaan, yli 20 joukkopyynnön merkintää tai virheellinen `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` ei ole mikään tuetuista syistä. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` on `OTHER` ilman vähintään 10 merkin `notes`-kenttää. |
+| `404` | `ESIM_NOT_FOUND` | Tililläsi ei ole eSIMiä, jolla olisi kyseinen `iccid` tai `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Mikään pyyntö ei vastaa annettua `refundId`-, `esimId`- tai `iccid`-arvoa. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIMillä on jo avoin pyyntö. Rungossa on sen `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Vain `PENDING`-tilassa olevan pyynnön voi peruuttaa. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIMiä ei voi hyvittää. `reasons` luettelee syyt, esimerkiksi `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Vain `esim` on tuettu. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Tilapäinen vika. Yritä myöhemmin uudelleen. |
+
+Myös hyvityspäätepisteiden todennusvirheissä on `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` tai `API_KEY_USAGE_EXCEEDED`.
+
+## Voucherien virheet [#voucher-errors]
+
+Sivulta [Voucherit](/esims/vouchers). Voucher-päätepisteet otetaan käyttöön käyttöoikeustunnuskohtaisesti valituille kumppaneille.
+
+| HTTP | Viesti | Päätepisteet |
+| --- | --- | --- |
+| `400` | "packageId" is required | Voucherien luonti |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Voucherien luonti |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Voucherien luonti |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Voucherien listaus |
+| `400` | "limit" must be greater than or equal to 1 | Voucherien listaus |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Kaikki voucher-päätepisteet |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Kaikki voucher-päätepisteet |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Voucherien luonti |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Haku, haku koodilla, mitätöinti |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Voucherien luonti |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Mitätöinti |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Mitätöinti |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Kaikki voucher-päätepisteet |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Voucherien luonti |
+
+Lainausmerkeissä olevat `400`-viestit ovat validointivirheitä, joten ne tulevat `error`-kentässä. Toiselle kumppanille kuuluva voucher palauttaa `404`, ei `403`.
+
+## Vakuutusten virheet [#insurance-errors]
+
+Sivuilta [Vakuutustilaukset](/insurance/orders#errors), [vakuutukset](/insurance/policies#errors) ja [paketit](/insurance/packages#errors). Vakuutukset ovat saatavilla matkustajille, jotka ovat Saudi-Arabian kansalaisia tai siellä asuvia.
+
+### Tilaukset [#orders]
+
+| HTTP | Viesti |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+eSIM-tilauksen tunniste palauttaa vakuutustilauksen päätepisteessä `404`, vaikka tilaus on olemassa.
+
+### Vakuutusten myöntäminen ja lukeminen [#applying-and-reading-policies]
+
+| HTTP | Viesti |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Toiselle kumppanille kuuluva vakuutus palauttaa `404`, ei `403`.
+
+### Paketit [#packages]
+
+| HTTP | Viesti |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

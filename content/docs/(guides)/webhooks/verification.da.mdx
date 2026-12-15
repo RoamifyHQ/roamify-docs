@@ -1,0 +1,102 @@
+---
+title: "Verificering af webhooks"
+sidebarTitle: "Verificering"
+description: "Tjek headeren X-Roamify-Signature på hver Roamify-webhook, og overhold kravene om HTTPS og svar inden for 3 sekunder."
+---
+
+Alle, der kender din webhook-URL, kan sende en anmodning til den. Verificér headeren `X-Roamify-Signature` på hver anmodning, så du kun handler på hændelser, der faktisk kommer fra Roamify og ikke er blevet ændret undervejs. Denne side viser, hvad dit endpoint skal gøre, og hvordan du tjekker signaturen.
+
+## Krav til endpointet [#pre-requisites]
+
+1. **HTTPS.** Dit webhook-endpoint skal kunne nås via HTTPS, så dataene er krypteret under overførslen.
+2. **Gyldigt SSL-certifikat.** Certifikatet skal være gyldigt og betroet.
+3. **Hurtigt svar.** Svar med `200 OK` inden for 3 sekunder for at kvittere for webhooken. Hvis dit endpoint ikke svarer inden for den tid, prøver Roamify at sende webhooken igen op til 3 gange med stigende intervaller.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Dit endpoint
+    R->>E: POST hændelse
+    alt 200 OK inden for 3 sekunder
+        E-->>R: 200 OK
+        Note over R: Leveret, intet nyt forsøg
+    else Intet svar i tide
+        loop Op til 3 nye forsøg med stigende intervaller
+            R->>E: POST den samme hændelse igen
+        end
+    end
+```
+
+På grund af de nye forsøg kan den samme hændelse nå dig mere end én gang. Gør din behandling idempotent.
+
+## Verificeringsproces [#verification-process]
+
+`X-Roamify-Signature` er den hex-kodede HMAC-SHA256 af den rå anmodnings-body, beregnet med din hemmelige webhook-nøgle. Så snart en anmodning når dit endpoint:
+
+1. Læs den rå anmodnings-body som bytes, før JSON-parsing.
+2. Læs headeren `X-Roamify-Signature`.
+3. Beregn HMAC-SHA256 af den rå body med din hemmelige webhook-nøgle som en hex-streng.
+4. Sammenlign den med headeren ved hjælp af en sammenligning i konstant tid.
+5. Hvis de ikke matcher, skal du afvise anmodningen, for eksempel med `401`. Hvis de matcher, skal du returnere `200 OK` og behandle hændelsen.
+
+<Callout type="warn">
+Beregn signaturen ud fra præcis de bytes, du modtog. Hvis du parser JSON'en og serialiserer den igen, kan mellemrum eller nøglernes rækkefølge ændre sig, og signaturen vil ikke længere matche.
+</Callout>
+
+### Eksempel på verificeringskode [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Se [eksemplet på en handler](/webhooks/overview#sample-webhook-flow) for en komplet handler, der verificerer, kvitterer for og sætter hændelsen i kø.
