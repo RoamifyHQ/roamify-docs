@@ -24,6 +24,24 @@ async function structuredDataOf(page: {
 }
 
 /**
+ * An `<Accordion title id>` has no heading, so its title would not be searchable: add each one as
+ * a heading of the page, so a search for an FAQ question finds it and opens /faq/#its-id.
+ */
+async function withAccordionTitles(
+  page: { data: { getText?: (type: 'raw') => Promise<string> } },
+  data: StructuredData,
+): Promise<StructuredData> {
+  if (typeof page.data.getText !== 'function') return data;
+  const raw = await page.data.getText('raw');
+  const headings = [...raw.matchAll(/<Accordion\s([^>]*)>/g)].flatMap(([, attrs]) => {
+    const title = attrs.match(/title=["']([^"']+)["']/)?.[1];
+    const id = attrs.match(/\bid=["']([^"']+)["']/)?.[1];
+    return title && id ? [{ id, content: title }] : [];
+  });
+  return headings.length ? { ...data, headings: [...data.headings, ...headings] } : data;
+}
+
+/**
  * One Orama index, shared by the search dialog (/api/search/), Ask AI and the docs MCP server.
  * Each page is tagged Guides or API reference, so search can filter by either.
  */
@@ -37,7 +55,10 @@ export const searchServer = createFromSource(source, {
       title: page.data.title ?? page.url,
       description,
       url: page.url,
-      structuredData: await structuredDataOf(page as Parameters<typeof structuredDataOf>[0]),
+      structuredData: await withAccordionTitles(
+        page as Parameters<typeof withAccordionTitles>[0],
+        await structuredDataOf(page as Parameters<typeof structuredDataOf>[0]),
+      ),
       tag: pageSearchTag(page),
     };
   },

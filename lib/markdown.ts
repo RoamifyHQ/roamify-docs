@@ -1,6 +1,7 @@
 // Turns the MDX source of a page into clean Markdown for AI agents: the `.md` copy of every page,
 // llms-full.txt and "Copy page". Components become plain Markdown: a Callout becomes a quote, a group
-// of code-block tabs becomes labelled code blocks, an ImageZoom becomes an image.
+// of code-block tabs becomes labelled code blocks, an ImageZoom becomes an image, an Accordion becomes a
+// `###` question with its answer under it, and a Card becomes a list link.
 
 import { siteUrl } from './shared';
 
@@ -80,7 +81,26 @@ export function mdxToMarkdown(source: string): string {
       continue;
     }
 
-    out.push(rewriteInline(line));
+    // <Accordions> and <Cards> only group their children.
+    if (/^\s*<\/?(Accordions|Cards)(\s[^>]*)?>\s*$/.test(line) || /^\s*<\/Accordion>\s*$/.test(line)) continue;
+    // <Accordion title="Question?" id="question"> becomes the `### Question?` heading of the FAQ.
+    const accordion = line.match(/^\s*<Accordion\s[^>]*?title=["']([^"']+)["'][^>]*>\s*$/);
+    if (accordion) {
+      out.push('', `### ${accordion[1]}`, '');
+      continue;
+    }
+    // <Card title="Title" href="/path">Description</Card> becomes `- [Title](url): Description`.
+    const card = line.match(/^\s*<Card\s([^>]*)>(.*)<\/Card>\s*$/);
+    if (card) {
+      const title = card[1].match(/title=["']([^"']+)["']/)?.[1] ?? '';
+      const href = card[1].match(/href=["']([^"']+)["']/)?.[1];
+      const link = href ? `[${title}](${href})` : title;
+      out.push(rewriteInline(`- ${link}${card[2].trim() ? `: ${card[2].trim()}` : ''}`));
+      continue;
+    }
+
+    // A custom heading id, `## 1. Title [#1-title]`, is Fumadocs syntax: drop it.
+    out.push(rewriteInline(line.replace(/^(#{1,6}\s.*?)\s*\[#[^\]\s]+\]\s*$/, '$1')));
   }
   return dropTableOfContents(out.join('\n')).replace(/\n{3,}/g, '\n\n').trim();
 }

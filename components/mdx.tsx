@@ -1,4 +1,5 @@
 import defaultMdxComponents from 'fumadocs-ui/mdx';
+import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
 import { ImageZoom } from 'fumadocs-ui/components/image-zoom';
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 import type { ComponentProps } from 'react';
@@ -12,6 +13,8 @@ export function getMDXComponents(components?: MDXComponents) {
     img: (props: ComponentProps<'img'>) => (
       <ImageZoom {...(props as ComponentProps<typeof ImageZoom>)} />
     ),
+    Accordion,
+    Accordions,
     ImageZoom,
     Mermaid,
     Tab,

@@ -85,6 +85,18 @@ Then open http://localhost:3000
 | `npm run lint` | ESLint |
 | `npm run check:links -- http://localhost:3000` | Checks every internal link and anchor against a running site |
 | `npm run verify:ai -- http://localhost:3000` | Checks llms.txt, llms-full.txt, sitemap and the `.md` copies cover every page |
+| `ROAMIFY_SPEC_SOURCE=<path or URL> npm run sync:spec` | Replaces `public/openapi.json` with a newer spec and lists the endpoints it adds or removes |
+
+### Environment variables
+
+The site builds and runs with none of these. Each one turns on a feature; set them in Vercel for the production build.
+
+| Variable | What it turns on |
+| --- | --- |
+| `AI_GATEWAY_API_KEY` | Ask AI, the docs chat (`app/api/chat/route.ts`), through Vercel AI Gateway. Each question is billed to the gateway account. Without it the Ask AI button is hidden. |
+| `AI_GATEWAY_MODEL` | Optional. The gateway model for Ask AI, `anthropic/claude-sonnet-5.5` by default. |
+| `POSTHOG_PROJECT_API_KEY` | "Was this page helpful?" at the end of every page, sent to PostHog as `docs_feedback` events. Without it the question is hidden. |
+| `POSTHOG_HOST` | Optional. The PostHog ingest host, `https://us.i.posthog.com` by default. |
 
 ## Project layout
 
@@ -92,17 +104,19 @@ The site is built with [Fumadocs](https://fumadocs.dev) on Next.js, following th
 
 | Path | What it holds |
 | --- | --- |
-| `content/docs/` | Every docs page as `.mdx`, with `meta.json` files for sidebar order |
-| `content/docs/api-reference/` | Folder titles and the overview of the API reference; its endpoint pages are generated from `public/openapi.json` |
-| `app/` | Next.js routes: the docs pages, search, OG images and the AI files |
-| `components/` | MDX components (tabs, image zoom, Mermaid), search dialog, footer, WebMCP tools |
+| `content/docs/(guides)/` | The Guides tab: every guide page as `.mdx`, with `meta.json` files for sidebar order. The `(guides)` folder adds nothing to URLs. |
+| `content/docs/api-reference/` | The API reference tab: folder titles and the overview; its endpoint pages are generated from `public/openapi.json` |
+| `app/` | Next.js routes: the docs pages, search, Ask AI, the MCP server, page feedback, the changelog feed, OG images and the AI files |
+| `components/` | MDX components (tabs, image zoom, Mermaid, accordions, cards), search dialog, Ask AI, page feedback, footer, WebMCP tools |
 | `lib/` | Content source, shared config, markdown conversion and AI file builders |
 | `site.config.mjs` | Site-level facts used by metadata, JSON-LD and the AI files |
 | `public/` | Images, `openapi.json` and other static files |
 
 The API reference (`/api-reference/`) is generated from `public/openapi.json` with fumadocs-openapi: one page per endpoint and webhook event, each with a playground that sends live requests with the reader's own token through `app/api/proxy/route.ts`. Edit the spec to change it.
 
-Adding a page: create the `.mdx` file under `content/docs` with `title` (and optionally `description` and `sidebarTitle`) frontmatter, then add its name to the folder's `meta.json`.
+Each guide page that covers endpoints links to their reference pages in a callout at its top, so `check:links` catches a link that a spec change breaks. Numbered headings such as `## 1. Find the package` render as steps.
+
+Adding a page: create the `.mdx` file under `content/docs/(guides)` with `title` (and optionally `description` and `sidebarTitle`) frontmatter, then add its name to the folder's `meta.json`.
 
 ## Environments (API)
 
@@ -136,5 +150,7 @@ AI agents and answer engines get machine-readable versions of the docs. All of i
 | `/ai.txt` | AI usage policy |
 | `/robots.txt`, `/sitemap.xml` | All AI crawlers allowed; sitemap with git-based `lastmod` |
 | `/.well-known/api-catalog`, `/.well-known/ai-catalog.json`, `/.well-known/agent-skills/` | API catalog, AI catalog and the agent skill |
+| `/api/mcp/` | MCP server with `search`, `list_pages` and `get_page` tools, for Claude Code, Cursor and other MCP clients |
+| `/changelog/rss.xml` | RSS feed of the changelog, one item per entry |
 
 Adding a page needs no extra step for any of these. Site-level facts (name, coverage, contact, crawler list) live in `site.config.mjs`. Run `npm run verify:ai` against a running site to check every page is covered.

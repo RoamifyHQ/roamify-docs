@@ -1,6 +1,6 @@
 import { loader, type LoaderPlugin } from 'fumadocs-core/source';
 import { lucideIconsPlugin } from 'fumadocs-core/source/lucide-icons';
-import { remarkMdxMermaid } from 'fumadocs-core/mdx-plugins';
+import { remarkMdxMermaid, remarkSteps } from 'fumadocs-core/mdx-plugins';
 import { metaSchema, pageSchema } from 'fumadocs-core/source/schema';
 import { applyMdxPreset } from 'fumadocs-mdx/config';
 import { defineDocs } from 'fumadocs-mdx/macro';
@@ -24,8 +24,9 @@ const docs = defineDocs({
       includeProcessedMarkdown: true,
     },
     mdxOptions: applyMdxPreset({
-      // ```mermaid code blocks render as diagrams with the <Mermaid /> component.
-      remarkPlugins: (plugins) => [remarkMdxMermaid, ...plugins],
+      // ```mermaid code blocks render as diagrams with the <Mermaid /> component. Numbered headings,
+      // such as `## 1. Find the package`, render as numbered steps.
+      remarkPlugins: (plugins) => [remarkMdxMermaid, remarkSteps, ...plugins],
       // Index code blocks for search too, as the Nextra site did (`search.codeblocks`).
       remarkStructureOptions: {
         types: ['heading', 'paragraph', 'blockquote', 'table', 'mdxJsxFlowElement', 'code'],

@@ -58,7 +58,7 @@ for (const route of routes) {
   // A fence indented 4+ spaces at the top level renders as indented code, not a fenced block.
   if (/^( {4,}|\t)```/m.test(md.replace(/^[-*+\d.]+ .*(\n( {2,}.*|))*$/gm, ''))) errors.push(`${mdPath} has an indented code fence`);
   const prose = md.replace(/^\s*```[\s\S]*?^\s*```/gm, '');
-  if (/<(Callout|Tabs|Tab|Image|ImageZoom)\b|^import /m.test(prose)) errors.push(`${mdPath} still contains JSX or imports`);
+  if (/<(Callout|Tabs|Tab|Image|ImageZoom|Accordions?|Cards?)\b|^import /m.test(prose)) errors.push(`${mdPath} still contains JSX or imports`);
 
   const negotiated = await fetch(base + (route === '' ? '/' : `/${route}/`), { headers: { Accept: 'text/markdown' } });
   if (!negotiated.headers.get('content-type')?.startsWith('text/markdown')) {
