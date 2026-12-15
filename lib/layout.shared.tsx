@@ -1,5 +1,7 @@
 import type { BaseLayoutProps } from 'fumadocs-ui/layouts/shared';
 import { site } from '../site.config.mjs';
+import { localePath } from './i18n';
+import { uiOf } from './i18n/ui';
 import { appName } from './shared';
 
 function XIcon() {
@@ -13,8 +15,12 @@ function XIcon() {
   );
 }
 
-/** Shared chrome: logo, the GitHub link, X and the partner sign-up ("Contact" in the old navbar). */
-export function baseOptions(): BaseLayoutProps {
+/**
+ * Shared chrome: logo, the GitHub link, X and the partner sign-up ("Contact" in the old navbar), with
+ * the language switcher. Labels are in `lang`.
+ */
+export function baseOptions(lang = 'en'): BaseLayoutProps {
+  const strings = uiOf(lang);
   return {
     nav: {
       title: (
@@ -24,20 +30,20 @@ export function baseOptions(): BaseLayoutProps {
           <span className="font-semibold">{appName}</span>
         </>
       ),
-      url: '/',
+      url: localePath(lang, '/'),
     },
     githubUrl: site.repo,
     links: [
       {
         type: 'icon',
-        label: 'Roamify on X',
+        label: strings['site.xLabel'],
         text: 'X',
         icon: <XIcon />,
         url: 'https://twitter.com/roamifyhq',
         external: true,
       },
       {
-        text: 'Contact',
+        text: strings['site.contact'],
         url: site.signUp,
         external: true,
       },

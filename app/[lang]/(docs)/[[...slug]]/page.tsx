@@ -9,12 +9,15 @@ import {
   PageLastUpdate,
   ViewOptionsPopover,
 } from 'fumadocs-ui/layouts/docs/page';
+import { Callout } from 'fumadocs-ui/components/callout';
 import { createRelativeLink } from 'fumadocs-ui/mdx';
 import { OpenAPIPage } from '@/components/api-page';
 import { getMDXComponents } from '@/components/mdx';
 import { getAiPage } from '@/lib/ai';
-import { appName, gitConfig, getPageImageUrl } from '@/lib/shared';
-import { source } from '@/lib/source';
+import { defaultLanguage, htmlLangOf, localePath } from '@/lib/i18n';
+import { uiOf } from '@/lib/i18n/ui';
+import { appName, gitConfig, getPageImageUrl, siteUrl } from '@/lib/shared';
+import { isTranslated, source, translationsOf } from '@/lib/source';
 import { structuredData } from '@/lib/structured-data';
 
 /** The heading id GitHub (and Nextra before) gives a heading: lowercase, punctuation dropped, spaces to dashes. */
@@ -25,15 +28,23 @@ function headingId(text: string): string {
     .replace(/ /g, '-');
 }
 
-type Props = { params: Promise<{ slug?: string[] }> };
+type Props = { params: Promise<{ lang: string; slug?: string[] }> };
+
+/** The absolute URL of a page in `lang`, with the trailing slash the site uses. */
+function pageUrl(lang: string, slugs: string[]): string {
+  const route = slugs.join('/');
+  return `${siteUrl}${localePath(lang, route === '' ? '/' : `/${route}/`)}`;
+}
 
 export default async function Page(props: Props) {
-  const params = await props.params;
-  const page = source.getPage(params.slug);
+  const { lang, slug } = await props.params;
+  const page = source.getPage(slug, lang);
   if (!page) notFound();
+  const english = lang === defaultLanguage;
+  // The Markdown copy, JSON-LD and dates are of the English page (lib/ai.ts).
   const ai = await getAiPage(page.slugs);
   const markdownUrl = `/${ai?.mdPath ?? 'index.md'}`;
-  const jsonLd = ai && (
+  const jsonLd = ai && english && (
     <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData(ai) }} />
   );
 
@@ -60,6 +71,12 @@ export default async function Page(props: Props) {
   }
 
   const MDX = page.data.body;
+  // A page with no translation yet is the English page, with a notice.
+  const notice = !isTranslated(page) ? (
+    <Callout type="info" className="mt-0">
+      {uiOf(lang)['site.untranslated']}
+    </Callout>
+  ) : null;
   const githubUrl = `https://github.com/${gitConfig.user}/${gitConfig.repo}/blob/${gitConfig.branch}/content/docs/${page.path}`;
 
   return (
@@ -80,30 +97,50 @@ export default async function Page(props: Props) {
       <DocsTitle id={headingId(page.data.title)}>{page.data.title}</DocsTitle>
       {page.data.description ? <DocsDescription className="mb-0">{page.data.description}</DocsDescription> : null}
       <DocsBody>
-        <MDX components={getMDXComponents({ a: createRelativeLink(source, page) })} />
+        {notice}
+        <MDX components={getMDXComponents({ a: createRelativeLink(source, page) }, lang)} />
       </DocsBody>
-      {ai?.lastmod ? <PageLastUpdate date={new Date(ai.lastmod)} /> : null}
+      {ai?.lastmod && english ? <PageLastUpdate date={new Date(ai.lastmod)} /> : null}
     </DocsPage>
   );
 }
 
-export function generateStaticParams() {
-  return source.generateParams();
+// Built ahead: every English page and every real translation. A page with no translation in a language
+// is rendered on its first visit, then cached.
+export async function generateStaticParams({ params }: { params: { lang: string } }) {
+  return source
+    .getPages(params.lang)
+    .filter(isTranslated)
+    .map((page) => ({ slug: page.slugs }));
 }
 
+export const dynamicParams = true;
+
 export async function generateMetadata(props: Props): Promise<Metadata> {
-  const params = await props.params;
-  const page = source.getPage(params.slug);
+  const { lang, slug } = await props.params;
+  const page = source.getPage(slug, lang);
   if (!page) notFound();
   const ai = await getAiPage(page.slugs);
   // API reference descriptions can run to paragraphs: use the short one from lib/ai.ts there.
   const description = page.type === 'openapi' ? ai?.description : (page.data.description ?? ai?.description);
+  // A translation is its own page; an English stand-in points search engines at the English page.
+  const translated = lang === defaultLanguage || isTranslated(page);
+  const url = translated ? pageUrl(lang, page.slugs) : ai?.url;
+  const translations = translated ? translationsOf(page.slugs) : [];
+  const languages =
+    translations.length > 1
+      ? {
+          ...Object.fromEntries(translations.map((code) => [htmlLangOf(code), pageUrl(code, page.slugs)])),
+          'x-default': pageUrl(defaultLanguage, page.slugs),
+        }
+      : undefined;
 
   return {
     title: page.data.title,
     description,
     alternates: {
-      canonical: ai?.url,
+      canonical: url,
+      ...(languages ? { languages } : {}),
       types: {
         ...(ai ? { 'text/markdown': ai.mdUrl } : {}),
         // Feed readers find the changelog feed from any page.
@@ -112,7 +149,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     },
     openGraph: {
       type: 'website',
-      url: ai?.url,
+      url,
       siteName: appName,
       title: page.data.title,
       description,

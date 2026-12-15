@@ -26,13 +26,21 @@ async function get(path) {
   return { text: await response.text(), headers: response.headers };
 }
 
+// Translations sit beside the English file as page.<lang>.mdx (lib/i18n.ts). They are not part of the
+// English files for AI agents; they are checked below against the sitemap and their own URL.
+const translatedFile = /\.([a-z]{2,3}(?:-[A-Za-z]+)?)\.mdx$/;
+const translations = []; // { route, lang }
 const routes = [];
 const walk = (dir) => {
   for (const entry of readdirSync(join(ROOT, 'content/docs', dir), { withFileTypes: true })) {
     const rel = dir ? `${dir}/${entry.name}` : entry.name;
     if (entry.isDirectory()) walk(rel);
     // A folder in parentheses, like (guides), groups pages without adding to their URL.
-    else if (entry.name.endsWith('.mdx'))
+    else if (translatedFile.test(entry.name)) {
+      const lang = entry.name.match(translatedFile)[1];
+      const route = rel.replace(translatedFile, '').replace(/(^|\/)\([^/]+\)(?=\/|$)/g, '').replace(/^\//, '').replace(/(^|\/)index$/, '');
+      translations.push({ route, lang });
+    } else if (entry.name.endsWith('.mdx'))
       routes.push(rel.replace(/(^|\/)\([^/]+\)(?=\/|$)/g, '').replace(/^\//, '').replace(/\.mdx$/, '').replace(/(^|\/)index$/, ''));
   }
 };
@@ -101,6 +109,13 @@ for (const route of routes) {
   }
 }
 
+for (const { route, lang } of translations) {
+  const path = route === '' ? `/${lang}/` : `/${lang}/${route}/`;
+  if (!sitemap.includes(`<loc>${site.url}${path}</loc>`)) errors.push(`sitemap.xml does not list the translation ${path}`);
+  const { text: html } = await get(path);
+  if (html && !html.includes(`<html lang="${lang}"`)) errors.push(`${path} is not served with lang="${lang}"`);
+}
+
 if (existsSync(join(ROOT, 'public/openapi.json'))) {
   try {
     const spec = JSON.parse(readFileSync(join(ROOT, 'public/openapi.json'), 'utf8'));
@@ -136,4 +151,4 @@ if (errors.length) {
   console.error(`[verify-ai] ${errors.length} problem(s):\n- ${errors.join('\n- ')}`);
   process.exit(1);
 }
-console.log(`[verify-ai] OK: ${routes.length} pages (${generated.length} generated from openapi.json) present in .md, llms.txt, llms-full.txt and sitemap.xml`);
+console.log(`[verify-ai] OK: ${routes.length} pages (${generated.length} generated from openapi.json) present in .md, llms.txt, llms-full.txt and sitemap.xml; ${translations.length} translated page(s) in sitemap.xml`);
