@@ -40,6 +40,52 @@ const specLastmod = (() => {
   }
 })();
 
+type Change = { status: string; path: string; from?: string };
+
+/**
+ * Git history of the docs pages, newest commit first. It covers src/content too, where the pages
+ * lived before Fumadocs, so a page's date can follow it across moves.
+ */
+const pageHistory = (() => {
+  if (!hasGitHistory) return [];
+  try {
+    const out = execFileSync(
+      'git',
+      ['-c', 'core.quotepath=off', 'log', '-M', '--format=commit:%cs', '--name-status', '--', 'content/docs', 'src/content'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 },
+    );
+    const commits: { date: string; changes: Change[] }[] = [];
+    for (const line of out.split('\n')) {
+      if (line.startsWith('commit:')) commits.push({ date: line.slice(7), changes: [] });
+      else if (line && commits.length) {
+        const [status, a, b] = line.split('\t');
+        commits.at(-1)!.changes.push(b ? { status, path: b, from: a } : { status, path: a });
+      }
+    }
+    return commits;
+  } catch {
+    return [];
+  }
+})();
+
+/**
+ * When a page's text last changed. A pure move (git's R100) is not a change, so moving pages into a
+ * new folder keeps their dates; the search goes on under the old path.
+ */
+function pageLastmod(file: string): string | null {
+  let path = file;
+  for (const commit of pageHistory) {
+    const change = commit.changes.find((c) => c.path === path);
+    if (!change) continue;
+    if (change.status === 'R100' && change.from) {
+      path = change.from;
+      continue;
+    }
+    return change.status === 'D' ? null : commit.date;
+  }
+  return null;
+}
+
 /** The first sentence of a description, on one line, for API reference pages. */
 function shortDescription(description: unknown): string {
   if (typeof description !== 'string') return '';
@@ -92,12 +138,6 @@ function ordered(): { page: DocsPage; parents: Folder[] }[] {
   return out;
 }
 
-const isoDate = (value: unknown) => {
-  if (!hasGitHistory || !value) return null;
-  const date = value instanceof Date ? value : new Date(String(value));
-  return Number.isNaN(date.getTime()) ? null : date.toISOString().slice(0, 10);
-};
-
 async function build(): Promise<AiPage[]> {
   return Promise.all(
     ordered().map(async ({ page, parents }) => {
@@ -112,7 +152,7 @@ async function build(): Promise<AiPage[]> {
           ? shortDescription(page.data.description) || describe(content, title, site.name)
           : page.data.description || describe(content, title, site.name);
       const lastmod =
-        page.type === 'openapi' ? specLastmod : isoDate((page.data as { lastModified?: unknown }).lastModified);
+        page.type === 'openapi' ? specLastmod : pageLastmod(`content/docs/${page.path}`);
       const url = canonicalUrl(page.slugs);
 
       const breadcrumbs: Breadcrumb[] = [{ name: 'Home', url: `${siteUrl}/` }];

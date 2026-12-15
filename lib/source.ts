@@ -20,9 +20,6 @@ const docs = defineDocs({
       // A shorter label for the sidebar, such as "Orders" for "eSIM API - Orders".
       sidebarTitle: z.string().optional(),
     }),
-    // Git last-modified dates, for the sitemap, JSON-LD and "Last updated". lib/ai.ts ignores them in a
-    // shallow clone, where every file would get the checkout date.
-    lastModified: true,
     postprocess: {
       includeProcessedMarkdown: true,
     },

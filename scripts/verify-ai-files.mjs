@@ -31,7 +31,9 @@ const walk = (dir) => {
   for (const entry of readdirSync(join(ROOT, 'content/docs', dir), { withFileTypes: true })) {
     const rel = dir ? `${dir}/${entry.name}` : entry.name;
     if (entry.isDirectory()) walk(rel);
-    else if (entry.name.endsWith('.mdx')) routes.push(rel.replace(/\.mdx$/, '').replace(/(^|\/)index$/, ''));
+    // A folder in parentheses, like (guides), groups pages without adding to their URL.
+    else if (entry.name.endsWith('.mdx'))
+      routes.push(rel.replace(/(^|\/)\([^/]+\)(?=\/|$)/g, '').replace(/^\//, '').replace(/\.mdx$/, '').replace(/(^|\/)index$/, ''));
   }
 };
 walk('');
