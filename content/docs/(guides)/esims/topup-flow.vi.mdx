@@ -1,0 +1,119 @@
+---
+title: "Quy trình nạp thêm"
+sidebarTitle: "Quy trình nạp thêm"
+description: "Thêm dữ liệu vào eSIM mà khách hàng đã có: kiểm tra eSIM hỗ trợ nạp thêm, chọn gói tương thích, đặt đơn hàng nạp thêm và xác nhận."
+---
+
+<Callout type="idea">
+Thử các request này trực tiếp trong tài liệu tham chiếu API, với access token của riêng bạn:
+
+- [Lấy các gói nạp thêm tương thích với eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Tạo đơn hàng nạp thêm](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Hãy làm theo quy trình này khi khách hàng đã có eSIM Roamify và cần thêm dữ liệu hoặc thêm ngày sử dụng. Nạp thêm sẽ bổ sung một gói vào eSIM hiện có, và eSIM vẫn giữ nguyên ICCID.
+
+## Khi nào dùng quy trình này [#when-to-use-this-flow]
+Hãy dùng quy trình này khi tất cả các điều kiện sau đều đúng:
+
+- Hồ sơ eSIM đã được tạo. Nếu chưa, hãy gọi [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) trước.
+- eSIM hỗ trợ nạp thêm: `withTopUp` là `true`. Bạn có thể thấy thông tin này trên gói trước khi bán, và trên eSIM sau khi bán.
+- Bạn biết `iccid` của eSIM. Giá trị này có trong response của `/apply` và của [`GET /api/esim`](/esims/esims).
+
+Nếu eSIM không hỗ trợ nạp thêm, hãy bán cho khách hàng một eSIM mới.
+
+## Tổng quan quy trình [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp là true?"}
+    B -- Không --> X["Đề xuất eSIM mới"]
+    B -- Có --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Có gói nào không?"}
+    D -- Không --> X
+    D -- Có --> E["POST /api/esim/order/topup"]
+    E --> F{"status là COMPLETED?"}
+    F -- Chưa --> G["Chờ, sau đó GET /api/esim/order"]
+    G --> F
+    F -- Có --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Từng bước [#step-by-step-flow]
+
+### 1. Kiểm tra eSIM có hỗ trợ nạp thêm [#step-1-verify-esim-eligibility]
+Gọi `GET /api/esim?iccid=...` và kiểm tra response có `withTopUp` được đặt là `true`. Nếu là `false`, hãy dừng lại: đơn hàng nạp thêm cho eSIM này sẽ thất bại.
+
+### 2. Tìm các gói nạp thêm tương thích [#step-2-find-compatible-top-up-packages]
+Gọi `GET /api/esim/topup/packages?iccid=...`. Endpoint chỉ trả về các gói có thể thêm vào eSIM này, dưới dạng một mảng trong `data`. Mảng rỗng nghĩa là không có gói nạp thêm nào cho eSIM đó.
+
+| Tham số query | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `iccid` | string | Có | ICCID của eSIM. |
+| `days` | number | Không | Chỉ các gói có hiệu lực đúng bằng số ngày này. |
+| `gbs` | number | Không | Chỉ các gói có đúng dung lượng dữ liệu này, tính bằng GB. |
+| `isUnlimited` | boolean | Không | Gửi `true` để chỉ trả về các gói dữ liệu không giới hạn. |
+| `packageId` | string | Không | Chỉ gói có ID này. |
+
+Hiển thị các lựa chọn cho khách hàng và lưu `packageId` họ chọn. Các trường của response được mô tả trong [Lấy các gói nạp thêm tương thích với eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Đặt đơn hàng nạp thêm [#step-3-create-top-up-order]
+Gọi `POST /api/esim/order/topup` với:
+
+| Trường body | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `iccid` | string | Có | ICCID của eSIM cần nạp thêm. |
+| `packageId` | string | Có | `packageId` bạn đã chọn ở bước 2. |
+| `referenceId` | string | Không | ID duy nhất do bạn tự đặt cho đơn hàng này. Rất nên dùng. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Đơn hàng được thanh toán từ [số dư tài khoản](/esims/balance) của bạn. Xem [Tạo đơn hàng nạp thêm](/esims/orders#create-top-up-order) để biết response đầy đủ.
+
+### 4. Xác nhận trạng thái đơn hàng [#step-4-confirm-order-status]
+Kiểm tra `status` trong response của đơn hàng. Nếu là `COMPLETED`, hãy chuyển sang bước 5. Nếu không, hãy chờ và gọi `GET /api/esim/order?orderId=...` (hoặc `?referenceId=...`) cho đến khi trạng thái là `COMPLETED`, giãn cách giữa các lần gọi. Các [trạng thái đơn hàng](/esims/orders#order-statuses) được liệt kê trên trang Đơn hàng.
+
+### 5. Xác nhận hạn mức mới [#step-5-confirm-updated-usage]
+Gọi `GET /api/esim/usage?iccid=...` để kiểm tra dữ liệu của eSIM sau khi nạp thêm, và thông báo cho khách hàng rằng eSIM đã sẵn sàng. Bỏ qua bước này với các gói có `withUsageCheck` là `false`, vì không có thông tin mức sử dụng cho các gói đó.
+
+## Xử lý lỗi [#error-handling]
+| HTTP | Khi nào | Cách xử lý |
+| --- | --- | --- |
+| `400` | Thiếu một trường bắt buộc như `iccid` hoặc `packageId`. | Sửa request. |
+| `401`, `403`, `404` | Access token bị thiếu, bị vô hiệu hóa, không được phép thực hiện lời gọi này, hoặc không được nhận dạng. | Xem [Xác thực](/authentication#response-and-error-handling). |
+| `404` | Không có eSIM nào với ICCID này trong tài khoản của bạn (thông báo: "eSIM not found..."). | Kiểm tra ICCID. |
+| `409` | `referenceId` đã được dùng, hoặc số dư của bạn không đủ cho đơn hàng. | Nếu `referenceId` đã được dùng, đơn hàng đã tồn tại: hãy tra cứu thay vì đặt lại. Nếu số dư thấp, hãy nạp thêm tiền. |
+| `500` | eSIM không hỗ trợ nạp thêm (thông báo: "eSIM topup is unavailable for this eSIM..."). | Không thử lại. Đề xuất eSIM mới. |
+| `500` | Bất kỳ lỗi nội bộ nào khác. | Trước khi thử lại đơn hàng, hãy tra cứu theo `referenceId` để không mua gói nạp thêm hai lần. Sau đó thử lại với backoff. |
+
+Xem [Lỗi API](/errors) và [Thử lại và tính idempotent](/guides/retries-and-idempotency).
+
+## Endpoint liên quan [#related-endpoints]
+- [Quản lý eSIM](/esims/esims): tra cứu eSIM, kiểm tra mức sử dụng và liệt kê các gói nạp thêm tương thích.
+- [Đơn hàng](/esims/orders): đặt và tra cứu đơn hàng nạp thêm.
+- [Tổng quan eSIM API](/esims/overview): toàn bộ quy trình tích hợp.

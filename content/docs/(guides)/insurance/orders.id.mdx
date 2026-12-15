@@ -1,0 +1,344 @@
+---
+title: "Pesanan asuransi"
+sidebarTitle: "Pesanan"
+description: "Buat pesanan asuransi untuk memesan polis dengan saldo partner Anda, lalu cari satu pesanan atau tampilkan daftar pesanan asuransi Anda."
+---
+
+Gunakan endpoint ini untuk membeli asuransi dan mencari apa yang telah Anda beli. Sebuah pesanan memesan polis dan menagih saldo partner Anda. Selanjutnya Anda menerbitkan setiap polis yang telah dipesan untuk pelancong yang bernama di halaman [Polis](/insurance/policies).
+
+<Callout type="idea">
+Coba permintaan ini secara langsung di referensi API, dengan token akses Anda sendiri:
+
+- [Membuat pesanan asuransi](/api-reference/insurance/create-insurance-order/)
+- [Mengambil pesanan asuransi](/api-reference/insurance/get-insurance-order/)
+- [Mengambil daftar pesanan asuransi](/api-reference/insurance/list-insurance-orders/)
+</Callout>
+
+<Callout type="warn">
+**Kelayakan: hanya untuk warga negara dan penduduk Arab Saudi.** Anda hanya boleh menjual paket asuransi kepada pelancong yang merupakan warga negara atau penduduk Arab Saudi.
+</Callout>
+
+## Cara kerja pesanan asuransi [#how-an-insurance-order-works]
+
+Pemesanan dan penerbitan adalah dua langkah terpisah. Pesanan memesan satu polis untuk setiap unit `quantity` dan mengembalikan `policyId` untuk masing-masing polis. Tidak ada yang diterbitkan sampai Anda mengirim data pelancong untuk `policyId` tersebut.
+
+```mermaid
+sequenceDiagram
+    participant App as Aplikasi Anda
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: Menagih saldo partner Anda dan memesan satu polis per unit
+    R-->>App: Pesanan dengan satu policyId per polis yang dipesan
+    loop Untuk setiap policyId
+        App->>R: POST /api/insurance/apply dengan data pelancong
+        R-->>App: Polis yang diterbitkan beserta tautan dokumen polisnya
+    end
+```
+
+## Membuat pesanan asuransi [#create-insurance-order]
+
+Pesan satu atau beberapa polis asuransi dan tagihkan ke saldo partner Anda.
+
+`POST /api/insurance/order`
+
+**Autentikasi:** token akses di header `Authorization: Bearer`. Lihat [Autentikasi](/authentication).
+
+### Parameter [#parameters]
+
+Kirim body JSON.
+
+| Nama | Jenis | Wajib | Deskripsi |
+| --- | --- | --- | --- |
+| `items` | object[] | Ya | Paket yang akan dipesan. Minimal satu item. |
+| `items[].packageId` | string | Ya | ID paket dari [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages). Harus diawali dengan `insurance-`. |
+| `items[].quantity` | integer | Ya | Jumlah polis yang akan dipesan untuk paket ini. Minimal `1`. |
+| `referenceId` | string | Tidak | Referensi Anda sendiri untuk pesanan. Harus unik di seluruh pesanan Anda, termasuk pesanan eSIM. |
+
+Batasan:
+
+- Total `quantity` dari semua item dalam satu pesanan tidak boleh melebihi `5`.
+- Setiap `packageId` harus diawali dengan `insurance-`. Pesan paket eSIM dengan `POST /api/esim/order`. Hal sebaliknya juga berlaku: endpoint pesanan eSIM menolak paket asuransi.
+
+<Callout type="info">
+Kirim `referenceId` pada setiap pesanan. Menggunakan ulang `referenceId` akan mengembalikan `409`, sehingga permintaan yang diulang ditolak alih-alih membuat pesanan kedua. Jika permintaan mengalami timeout, cari pesanan berdasarkan `referenceId`-nya sebelum Anda mengirimnya lagi. Lihat [Percobaan ulang dan idempotensi](/guides/retries-and-idempotency).
+</Callout>
+
+### Contoh permintaan [#usage---create-an-insurance-order]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+        {
+            "packageId": "insurance-saudi-arabia-individual-7days",
+            "quantity": 1
+        }
+    ],
+    "referenceId": "ref-123456"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'insurance-saudi-arabia-individual-7days',
+            quantity: 1
+        }
+    ],
+    referenceId: 'ref-123456'
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Contoh respons [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### Field respons [#response-fields]
+
+Ketiga endpoint di halaman ini mengembalikan pesanan dalam bentuk ini.
+
+| Field | Jenis | Deskripsi |
+| --- | --- | --- |
+| `id` | string | ID pesanan. |
+| `referenceId` | string | Referensi yang Anda kirim, atau string kosong. |
+| `orderType` | string | Cara pesanan dibuat. Selalu `api` untuk pesanan yang dibuat melalui endpoint ini. |
+| `status` | string | Status pesanan, misalnya `COMPLETED`. |
+| `total` | number | Total yang ditagihkan untuk pesanan. |
+| `currency` | string | Mata uang `total`. |
+| `createdAt` | number | Unix timestamp saat pesanan dibuat. |
+| `updatedAt` | number | Unix timestamp saat pesanan terakhir diperbarui. |
+| `items` | object[] | Satu entri per polis yang dipesan. |
+| `items[].policyId` | string | ID polis yang dipesan. Kirim ke [`POST /api/insurance/apply`](/insurance/policies#apply-insurance). |
+| `items[].packageId` | string | ID paket yang dipesan. |
+| `items[].package` | string | Nama tampilan paket. |
+| `items[].type` | string | Jenis layanan. Selalu `insurance`. |
+| `items[].price` | number | Harga paket. |
+| `items[].currency` | string | Mata uang `price`. Selalu `USD`. |
+| `items[].createdAt` | number | Unix timestamp saat pesanan dibuat. |
+| `items[].updatedAt` | number | Unix timestamp saat pesanan terakhir diperbarui. |
+
+<Callout type="info">
+`items` memiliki satu entri per polis, bukan per paket. `quantity` sebesar `2` menghasilkan dua entri dengan `packageId` yang sama, masing-masing dengan `policyId` sendiri. Terbitkan masing-masing secara terpisah.
+</Callout>
+
+### Error [#errors]
+
+| Status HTTP | Pesan |
+| --- | --- |
+| `400` | Pesan validasi permintaan di field `error`, misalnya `"items" is required` atau `"quantity" must be greater than or equal to 1` |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Error autentikasi (`401`, `403`) tercantum di [Error API](/errors#authentication-errors).
+
+## Mengambil pesanan asuransi [#get-insurance-order]
+
+Ambil satu pesanan asuransi berdasarkan ID-nya atau `referenceId` Anda, misalnya untuk memulihkan nilai `policyId` setelah timeout.
+
+`GET /api/insurance/order`
+
+**Autentikasi:** token akses di header `Authorization: Bearer`. Lihat [Autentikasi](/authentication).
+
+### Parameter [#parameters-1]
+
+Kirim tepat satu dari parameter query berikut. Mengirim keduanya, atau tidak keduanya, akan mengembalikan `400`.
+
+| Nama | Jenis | Wajib | Deskripsi |
+| --- | --- | --- | --- |
+| `orderId` | string | Salah satu dari keduanya | ID pesanan yang dikembalikan saat Anda membuat pesanan. |
+| `referenceId` | string | Salah satu dari keduanya | `referenceId` yang Anda kirim saat membuat pesanan. |
+
+### Contoh permintaan [#usage---fetch-an-insurance-order]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Contoh respons [#sample-response-1]
+
+Field-nya sama dengan yang ada di [Field respons](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### Error [#errors-1]
+
+| Status HTTP | Pesan |
+| --- | --- |
+| `400` | Pesan validasi permintaan di field `error`, misalnya saat Anda mengirim `orderId` dan `referenceId` sekaligus |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+<Callout type="info">
+Endpoint ini hanya menemukan pesanan asuransi. ID pesanan eSIM mengembalikan `404` di sini, meskipun pesanan tersebut ada. Gunakan `GET /api/esim/order` untuk pesanan eSIM.
+</Callout>
+
+## Mengambil daftar pesanan asuransi [#get-insurance-orders]
+
+Tampilkan daftar pesanan asuransi Anda, yang terbaru lebih dulu.
+
+`GET /api/insurance/orders`
+
+**Autentikasi:** token akses di header `Authorization: Bearer`. Lihat [Autentikasi](/authentication).
+
+### Parameter [#parameters-2]
+
+Semua parameter adalah parameter query opsional.
+
+| Nama | Jenis | Wajib | Deskripsi |
+| --- | --- | --- | --- |
+| `status` | string | Tidak | Hanya kembalikan pesanan dengan status ini, misalnya `COMPLETED`. Harus sama persis dan peka huruf besar-kecil. |
+| `limit` | number | Tidak | Jumlah maksimum pesanan yang dikembalikan. Default `50`. |
+
+Pesanan diurutkan berdasarkan `createdAt`, yang terbaru lebih dulu. Daftar ini hanya mencakup pesanan yang Anda buat melalui API.
+
+### Contoh permintaan [#usage---fetch-a-list-of-insurance-orders]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Contoh respons [#sample-response-2]
+
+`data.orders` adalah daftar pesanan dengan field yang ada di [Field respons](#response-fields). Nilainya berupa array kosong jika tidak ada yang cocok.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"orders": [
+			{
+				"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"referenceId": "ref-123456",
+				"orderType": "api",
+				"status": "COMPLETED",
+				"total": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539,
+				"items": [
+					{
+						"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+						"packageId": "insurance-saudi-arabia-individual-7days",
+						"package": "Individual - 7 Days",
+						"type": "insurance",
+						"price": 12,
+						"currency": "USD",
+						"createdAt": 1731837535,
+						"updatedAt": 1731837539
+					}
+				]
+			}
+		]
+	}
+}
+```

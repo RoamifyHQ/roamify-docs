@@ -1,0 +1,102 @@
+---
+title: "Verifikasi webhook"
+sidebarTitle: "Verifikasi"
+description: "Periksa header X-Roamify-Signature di setiap webhook Roamify serta penuhi persyaratan HTTPS dan respons dalam 3 detik."
+---
+
+Siapa pun yang mengetahui URL webhook Anda dapat mengirim permintaan ke URL tersebut. Verifikasi header `X-Roamify-Signature` di setiap permintaan agar Anda hanya menindaklanjuti event yang benar-benar berasal dari Roamify dan tidak diubah dalam perjalanan. Halaman ini mencantumkan apa yang harus dilakukan endpoint Anda dan menunjukkan cara memeriksa tanda tangan.
+
+## Persyaratan endpoint [#pre-requisites]
+
+1. **HTTPS.** Endpoint webhook Anda harus dapat dijangkau melalui HTTPS, agar data terenkripsi selama transit.
+2. **Sertifikat SSL yang valid.** Sertifikat harus valid dan tepercaya.
+3. **Respons cepat.** Respons dengan `200 OK` dalam 3 detik untuk menerima webhook. Jika endpoint Anda tidak merespons dalam waktu tersebut, Roamify mencoba ulang webhook hingga 3 kali dengan interval yang makin panjang.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Endpoint Anda
+    R->>E: POST event
+    alt 200 OK dalam 3 detik
+        E-->>R: 200 OK
+        Note over R: Terkirim, tanpa retry
+    else Tidak ada respons tepat waktu
+        loop Hingga 3 retry, dengan interval yang makin panjang
+            R->>E: POST event yang sama lagi
+        end
+    end
+```
+
+Karena adanya retry, event yang sama dapat sampai kepada Anda lebih dari sekali. Buat pemrosesan Anda idempoten.
+
+## Proses verifikasi [#verification-process]
+
+`X-Roamify-Signature` adalah HMAC-SHA256 berenkode hex dari body permintaan mentah, yang dihitung dengan secret key webhook Anda. Begitu permintaan sampai di endpoint Anda:
+
+1. Baca body permintaan mentah sebagai byte, sebelum parsing JSON apa pun.
+2. Baca header `X-Roamify-Signature`.
+3. Hitung HMAC-SHA256 dari body mentah dengan secret key webhook Anda, sebagai string hex.
+4. Bandingkan dengan header menggunakan perbandingan constant-time.
+5. Jika tidak cocok, tolak permintaan, misalnya dengan `401`. Jika cocok, kembalikan `200 OK` dan proses event-nya.
+
+<Callout type="warn">
+Hitung tanda tangan dari byte persis yang Anda terima. Mem-parsing JSON lalu menserialisasinya lagi dapat mengubah spasi atau urutan key, dan tanda tangan tidak akan cocok lagi.
+</Callout>
+
+### Contoh kode verifikasi [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Untuk handler lengkap yang memverifikasi, menerima, dan memasukkan event ke antrean, lihat [contoh handler](/webhooks/overview#sample-webhook-flow).

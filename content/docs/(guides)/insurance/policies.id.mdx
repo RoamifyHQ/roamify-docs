@@ -1,0 +1,455 @@
+---
+title: "Polis asuransi"
+sidebarTitle: "Polis"
+description: "Terbitkan polis asuransi yang telah dipesan untuk pelancong yang bernama, lalu baca satu polis atau tampilkan daftar polis Anda beserta statusnya."
+---
+
+Gunakan endpoint ini setelah Anda [membuat pesanan asuransi](/insurance/orders#create-insurance-order). Pesanan memberi Anda satu `policyId` per polis yang dipesan. Ajukan masing-masing dengan data pelancong untuk menerbitkannya, lalu baca polis tersebut untuk mendapatkan dokumen polis bagi pelanggan Anda.
+
+<Callout type="idea">
+Coba permintaan ini secara langsung di referensi API, dengan token akses Anda sendiri:
+
+- [Mengajukan asuransi](/api-reference/insurance/apply-insurance/)
+- [Mengambil polis asuransi](/api-reference/insurance/get-insurance-policy/)
+- [Mengambil daftar polis asuransi](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Kelayakan: hanya untuk warga negara dan penduduk Arab Saudi.** Anda hanya boleh menjual paket asuransi kepada pelancong yang merupakan warga negara atau penduduk Arab Saudi. Validasi Roamify sengaja dibuat lebih longgar daripada aturan penyedia mana pun, sehingga pelancong yang tidak memenuhi syarat dapat lolos validasi di sini namun tetap ditolak oleh penyedia saat polis diterbitkan.
+</Callout>
+
+## Mengajukan asuransi [#apply-insurance]
+
+Terbitkan polis yang telah dipesan untuk pelancong yang bernama. Inilah langkah yang membuat polis asuransi yang sebenarnya.
+
+`POST /api/insurance/apply`
+
+**Autentikasi:** token akses di header `Authorization: Bearer`. Lihat [Autentikasi](/authentication).
+
+### Parameter [#parameters]
+
+Kirim body JSON. Semua tanggal menggunakan format `DD/MM/YYYY`.
+
+| Nama | Jenis | Wajib | Deskripsi |
+| --- | --- | --- | --- |
+| `policyId` | string | Ya | ID polis yang dipesan, dari `items` pada [`POST /api/insurance/order`](/insurance/orders#create-insurance-order). |
+| `startDate` | string | Ya | Hari pertama perlindungan. |
+| `endDate` | string | Ya | Hari terakhir perlindungan. |
+| `mobile` | string | Ya | Nomor ponsel pelancong. |
+| `email` | string | Ya | Alamat email pelancong. |
+| `insurer` | object | Ya | Pelancong yang diasuransikan. |
+| `insurer.firstName` | string | Ya | Nama depan pelancong. |
+| `insurer.lastName` | string | Ya | Nama belakang pelancong. |
+| `insurer.nationality` | string | Ya | Kewarganegaraan pelancong. |
+| `insurer.dateOfBirth` | string | Jika diwajibkan oleh paket | Tanggal lahir pelancong. |
+| `insurer.idNumber` | string | Jika diwajibkan oleh paket | Nomor identitas pelancong. |
+| `insurer.passportNumber` | string | Jika diwajibkan oleh paket | Nomor paspor pelancong. |
+
+### Field pelancong mana yang wajib [#which-traveller-fields-are-required]
+
+Paket yang Anda pesan menentukan apakah `dateOfBirth`, `idNumber`, `passportNumber` dan `mobile` wajib diisi, melalui flag `requirements`-nya. Flag tersebut disalin ke polis saat Anda membuat pesanan. Baca flag tersebut dari [`GET /api/insurance/packages`](/insurance/packages#requirements) sebelum Anda membuat formulir checkout, atau dari [`GET /api/insurance/policy`](#get-insurance-policy) untuk polis yang sudah Anda miliki.
+
+| Flag `requirements` | Field yang diatur | Jika `true` |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | Wajib dikirim |
+| `idNumber` | `insurer.idNumber` | Wajib dikirim |
+| `passportNumber` | `insurer.passportNumber` | Wajib dikirim |
+| `phoneNumber` | `mobile` | Wajib dikirim |
+
+Field yang tidak diminta oleh paket akan diabaikan. Field yang diminta harus ada dan formatnya benar.
+
+<Callout type="warn">
+`mobile` dan `email` wajib pada **setiap** panggilan apply, apa pun nilai flag `requirements`. Penyedia memerlukan cara untuk menghubungi pelancong agar dapat menerbitkan polis.
+</Callout>
+
+### Aturan validasi [#validation-rules]
+
+| Field | Aturan |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, minimal 1 hari ke depan. Perlindungan tidak dapat dimulai hari ini. Tanggal dibandingkan dalam UTC. |
+| `endDate` | `DD/MM/YYYY`, harus setelah `startDate`, dan dalam batas `day` paket yang dipesan. |
+| `mobile` | 8 hingga 15 digit dalam format internasional, tanpa awalan `+`. Misalnya `966512345678`. |
+| `email` | Alamat email yang valid. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, di masa lalu dan tidak lebih dari 120 tahun yang lalu. |
+| `insurer.idNumber` | 5 hingga 20 huruf atau digit. |
+| `insurer.passportNumber` | 5 hingga 20 huruf atau digit. |
+
+API berhenti pada masalah pertama yang ditemukannya, sehingga permintaan dengan beberapa kesalahan melaporkannya satu per satu.
+
+<Callout type="info">
+Aturan ini sengaja dibuat lebih luas daripada yang diterima oleh penyedia mana pun. Misalnya, penyedia Arab Saudi saat ini hanya menerima ID Saudi 10 digit dan nomor ponsel berawalan `966`, dan memeriksanya sendiri saat penerbitan. Lolos validasi Roamify tidak menjamin bahwa penyedia akan menerbitkan polis.
+</Callout>
+
+### Contoh permintaan [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Contoh respons [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+Respons polis tidak pernah mengembalikan data pribadi pelancong. Nomor identitas, nomor paspor, tanggal lahir, kewarganegaraan, nomor ponsel, dan email yang Anda kirim tidak dikembalikan. Anda hanya mendapatkan `insurerName` dan dokumen polis yang diterbitkan.
+</Callout>
+
+### Field respons [#response-fields]
+
+Ketiga endpoint di halaman ini mengembalikan polis dalam bentuk ini.
+
+| Field | Jenis | Deskripsi |
+| --- | --- | --- |
+| `policyId` | string | ID polis. |
+| `orderId` | string | ID pesanan yang memesan polis. |
+| `packageId` | string | ID paket asuransi. |
+| `package` | string | Nama tampilan paket. |
+| `countryName` | string | Negara tujuan polis. |
+| `type` | string | Jenis layanan. Selalu `insurance`. |
+| `status` | string | Status polis. Lihat [Status polis](#policy-statuses). |
+| `startDate` | string | Tanggal mulai perlindungan, `DD/MM/YYYY`. Kosong sampai Anda mengajukan. |
+| `endDate` | string | Tanggal akhir perlindungan, `DD/MM/YYYY`. Kosong sampai Anda mengajukan. |
+| `insurerName` | string | Nama lengkap pelancong yang diasuransikan. Kosong sampai Anda mengajukan. |
+| `requirements` | object | Field pelancong yang diwajibkan oleh paket polis ini. Lihat [Field pelancong mana yang wajib](#which-traveller-fields-are-required). |
+| `coverage` | object | Ringkasan perlindungan: `insuredType`, `day` dan `benefits`. |
+| `policy` | object atau null | Dokumen polis yang diterbitkan, atau `null` sampai penyedia menerbitkannya. |
+| `policy.policyNo` | string | Nomor polis dari penyedia. |
+| `policy.policyIssuanceDate` | string | Tanggal penyedia menerbitkan polis. |
+| `policy.policyLink` | string | Tautan ke dokumen polis. Berikan tautan ini kepada pelanggan Anda. |
+| `createdAt` | number | Unix timestamp saat polis dipesan. |
+| `updatedAt` | number | Unix timestamp saat polis terakhir diperbarui. |
+| `expiredAt` | number | Unix timestamp saat perlindungan berakhir, atau `-1` jika belum ditetapkan. |
+
+### Error [#errors]
+
+| Status HTTP | Pesan |
+| --- | --- |
+| `400` | Pesan validasi permintaan di field `error`, misalnya `"mobile" is required` atau `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Error autentikasi (`401`, `403`) tercantum di [Error API](/errors#authentication-errors).
+
+### Jika panggilan apply gagal [#when-an-apply-call-fails]
+
+Penerbitan polis tidak bersifat idempoten, jadi jangan pernah mengulang `POST /api/insurance/apply` begitu saja. Polis yang sudah berstatus `ISSUED`, `ACTIVE` atau `EXPIRED` mengembalikan `409`. Baca kode status dan pesannya, lalu periksa polis dengan [`GET /api/insurance/policy`](#get-insurance-policy) sebelum Anda mencoba lagi.
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Kode status}
+    B -->|200| C["Berikan policy.policyLink kepada pelanggan Anda"]
+    B -->|400| D[Perbaiki data pelancong dan ajukan lagi]
+    B -->|"409: sedang diterbitkan"| E["Lakukan polling GET /api/insurance/policy"]
+    E -->|policy sudah terisi| C
+    B -->|"409: sudah diterbitkan"| F["Baca dengan GET /api/insurance/policy"]
+    B -->|502| G["Periksa GET /api/insurance/policy, lalu coba lagi atau hubungi dukungan"]
+```
+
+Lihat [Percobaan ulang dan idempotensi](/guides/retries-and-idempotency) untuk mengetahui bagaimana hal ini sesuai dengan bagian API lainnya.
+
+## Mengambil polis asuransi [#get-insurance-policy]
+
+Baca satu polis: statusnya, `requirements`-nya, dan dokumen polis setelah diterbitkan.
+
+`GET /api/insurance/policy`
+
+**Autentikasi:** token akses di header `Authorization: Bearer`. Lihat [Autentikasi](/authentication).
+
+### Parameter [#parameters-1]
+
+| Nama | Jenis | Wajib | Deskripsi |
+| --- | --- | --- | --- |
+| `policyId` | string | Ya | ID polis. |
+
+Gunakan endpoint ini untuk membaca `requirements` dari polis yang sudah Anda miliki, dan untuk melakukan polling dokumen polis setelah respons `409` yang menyatakan bahwa penerbitan sedang berlangsung.
+
+### Contoh permintaan [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Contoh respons [#sample-response-1]
+
+Polis ini sudah dipesan tetapi belum diajukan, sehingga field pelancongnya kosong dan `policy` bernilai `null`. Field-nya sama dengan yang ada di [Field respons](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Error [#errors-1]
+
+| Status HTTP | Pesan |
+| --- | --- |
+| `400` | Pesan validasi permintaan di field `error`, misalnya `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+Polis milik partner lain mengembalikan `404`, bukan `403`.
+</Callout>
+
+## Mengambil daftar polis asuransi [#get-insurance-policies]
+
+Tampilkan daftar polis asuransi Anda, yang terbaru lebih dulu, dengan opsi untuk satu pesanan atau satu status.
+
+`GET /api/insurance/policies`
+
+**Autentikasi:** token akses di header `Authorization: Bearer`. Lihat [Autentikasi](/authentication).
+
+### Parameter [#parameters-2]
+
+Semua parameter adalah parameter query opsional.
+
+| Nama | Jenis | Wajib | Deskripsi |
+| --- | --- | --- | --- |
+| `orderId` | string | Tidak | Hanya kembalikan polis yang dipesan oleh pesanan ini. |
+| `status` | string | Tidak | Hanya kembalikan polis dengan status ini, misalnya `ISSUED`. Harus sama persis dan peka huruf besar-kecil. Lihat [Status polis](#policy-statuses). |
+| `limit` | number | Tidak | Jumlah maksimum polis yang dikembalikan. Default `50`. |
+
+Polis diurutkan berdasarkan `createdAt`, yang terbaru lebih dulu.
+
+### Contoh permintaan [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Contoh respons [#sample-response-2]
+
+`data.policies` adalah daftar polis dengan field yang ada di [Field respons](#response-fields). Nilainya berupa array kosong jika tidak ada yang cocok.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Status polis [#policy-statuses]
+
+`status` sebuah polis adalah salah satu dari nilai berikut.
+
+| Status | Arti |
+| --- | --- |
+| `NEW` | Dipesan oleh sebuah pesanan dan belum diterbitkan. Siap untuk `POST /api/insurance/apply`. |
+| `PENDING` | Penerbitan sedang berlangsung. |
+| `ISSUED` | Penyedia telah menerbitkan polis, dan objek `policy` sudah terisi. |
+| `ACTIVE` | Perlindungan sedang berlaku. |
+| `EXPIRED` | Perlindungan telah berakhir. |
+| `CANCELLED` | Polis telah dibatalkan. |
+| `REQUIRE_ACTION` | Polis memerlukan tindakan sebelum dapat dilanjutkan. |
+| `UNKNOWN` | Status tidak dapat ditentukan. |
+
+`POST /api/insurance/apply` mengembalikan `409` untuk polis yang berstatus `ISSUED`, `ACTIVE` atau `EXPIRED`.

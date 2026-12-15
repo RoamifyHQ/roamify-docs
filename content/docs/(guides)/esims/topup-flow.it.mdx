@@ -1,0 +1,119 @@
+---
+title: "Flusso di ricarica"
+sidebarTitle: "Flusso di ricarica"
+description: "Aggiungi dati a una eSIM che il tuo cliente possiede già: verifica che supporti le ricariche, scegli un pacchetto compatibile, effettua l'ordine di ricarica e confermalo."
+---
+
+<Callout type="idea">
+Prova queste richieste in tempo reale nel riferimento API, con il tuo access token:
+
+- [Ottenere le ricariche compatibili con la eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Creare un ordine di ricarica](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Segui questo flusso quando un cliente ha già una eSIM Roamify e ha bisogno di più dati o di più giorni. Una ricarica aggiunge un pacchetto alla eSIM esistente, che mantiene il proprio ICCID.
+
+## Quando usare questo flusso [#when-to-use-this-flow]
+Usalo quando sono vere tutte queste condizioni:
+
+- Il profilo eSIM è stato generato. In caso contrario, chiama prima [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- La eSIM supporta le ricariche: `withTopUp` è `true`. Puoi verificarlo sul pacchetto prima di venderlo e sulla eSIM dopo la vendita.
+- Conosci l'`iccid` della eSIM. Si trova nella risposta di `/apply` e di [`GET /api/esim`](/esims/esims).
+
+Se la eSIM non supporta le ricariche, vendi al tuo cliente una nuova eSIM.
+
+## Il flusso in sintesi [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp è true?"}
+    B -- No --> X["Offri una nuova eSIM"]
+    B -- Sì --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Ci sono pacchetti?"}
+    D -- No --> X
+    D -- Sì --> E["POST /api/esim/order/topup"]
+    E --> F{"status è COMPLETED?"}
+    F -- Non ancora --> G["Attendi, poi GET /api/esim/order"]
+    G --> F
+    F -- Sì --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Passo dopo passo [#step-by-step-flow]
+
+### 1. Verificare che la eSIM supporti le ricariche [#step-1-verify-esim-eligibility]
+Chiama `GET /api/esim?iccid=...` e verifica che la risposta abbia `withTopUp` impostato su `true`. Se è `false`, fermati qui: un ordine di ricarica per questa eSIM non andrà a buon fine.
+
+### 2. Trovare i pacchetti di ricarica compatibili [#step-2-find-compatible-top-up-packages]
+Chiama `GET /api/esim/topup/packages?iccid=...`. Restituisce solo i pacchetti che possono essere aggiunti a questa eSIM, come array in `data`. Un array vuoto significa che non è disponibile alcuna ricarica.
+
+| Parametro di query | Tipo | Obbligatorio | Descrizione |
+| --- | --- | --- | --- |
+| `iccid` | string | Sì | L'ICCID della eSIM. |
+| `days` | number | No | Solo i pacchetti validi esattamente per questo numero di giorni. |
+| `gbs` | number | No | Solo i pacchetti con esattamente questa quantità di dati, in GB. |
+| `isUnlimited` | boolean | No | Invia `true` per ottenere solo i pacchetti con dati illimitati. |
+| `packageId` | string | No | Solo il pacchetto con questo ID. |
+
+Mostra le opzioni al tuo cliente e conserva il `packageId` scelto. I campi della risposta sono descritti in [Ottenere le ricariche compatibili con la eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Effettuare l'ordine di ricarica [#step-3-create-top-up-order]
+Chiama `POST /api/esim/order/topup` con:
+
+| Campo del corpo | Tipo | Obbligatorio | Descrizione |
+| --- | --- | --- | --- |
+| `iccid` | string | Sì | L'ICCID della eSIM da ricaricare. |
+| `packageId` | string | Sì | Il `packageId` scelto al passaggio 2. |
+| `referenceId` | string | No | Un tuo ID univoco per questo ordine. Fortemente consigliato. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+L'ordine viene pagato con il [saldo del tuo account](/esims/balance). Vedi [Creare un ordine di ricarica](/esims/orders#create-top-up-order) per la risposta completa.
+
+### 4. Confermare lo stato dell'ordine [#step-4-confirm-order-status]
+Controlla `status` nella risposta dell'ordine. Se è `COMPLETED`, vai al passaggio 5. Altrimenti attendi e chiama `GET /api/esim/order?orderId=...` (oppure `?referenceId=...`) finché non lo diventa, aumentando l'intervallo tra le chiamate. Gli [stati degli ordini](/esims/orders#order-statuses) sono elencati nella pagina Ordini.
+
+### 5. Confermare il nuovo traffico disponibile [#step-5-confirm-updated-usage]
+Chiama `GET /api/esim/usage?iccid=...` per controllare i dati della eSIM dopo la ricarica e comunica al tuo cliente che è pronta. Salta questo passaggio per i pacchetti in cui `withUsageCheck` è `false`, perché per questi il consumo non è disponibile.
+
+## Gestione degli errori [#error-handling]
+| HTTP | Quando | Cosa fare |
+| --- | --- | --- |
+| `400` | Manca un campo obbligatorio come `iccid` o `packageId`. | Correggi la richiesta. |
+| `401`, `403`, `404` | L'access token manca, è disattivato, non è autorizzato a questa chiamata o non è riconosciuto. | Vedi [Autenticazione](/authentication#response-and-error-handling). |
+| `404` | Nel tuo account non esiste alcuna eSIM con questo ICCID (messaggio: "eSIM not found..."). | Controlla l'ICCID. |
+| `409` | Il `referenceId` è già stato usato, oppure il tuo saldo non copre l'ordine. | Se il `referenceId` è già stato usato, l'ordine esiste già: cercalo invece di ordinare di nuovo. Se il saldo è basso, aggiungi fondi. |
+| `500` | La eSIM non supporta le ricariche (messaggio: "eSIM topup is unavailable for this eSIM..."). | Non ritentare. Offri una nuova eSIM. |
+| `500` | Qualsiasi altro errore interno. | Prima di ritentare l'ordine, cercalo per `referenceId` per non acquistare due volte la ricarica. Poi ritenta con backoff. |
+
+Vedi [Errori dell'API](/errors) e [Retry e idempotenza](/guides/retries-and-idempotency).
+
+## Endpoint correlati [#related-endpoints]
+- [Gestire le eSIM](/esims/esims): cerca una eSIM, controlla il consumo ed elenca le ricariche compatibili.
+- [Ordini](/esims/orders): effettua e cerca ordini di ricarica.
+- [Panoramica dell'eSIM API](/esims/overview): il flusso di integrazione completo.

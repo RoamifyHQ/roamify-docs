@@ -1,0 +1,153 @@
+---
+title: "Error API"
+description: "Error Roamify API berdasarkan status HTTP dan modul: format respons, error autentikasi, pesanan eSIM, pengembalian dana, voucher, dan asuransi, serta error mana yang perlu dicoba ulang."
+---
+
+Halaman ini mengumpulkan error Roamify API di satu tempat, dikelompokkan per modul. Gunakan halaman ini untuk mencari error yang Anda terima dan menentukan langkah selanjutnya. Setiap halaman modul juga mencantumkan error-nya di samping endpoint-nya.
+
+## Membaca error [#reading-an-error]
+
+Setiap error memiliki kode status HTTP dalam rentang `4xx` atau `5xx`. Tentukan alur penanganan berdasarkan status terlebih dahulu, dan perlakukan pesannya sebagai teks yang dapat dibaca manusia. Body-nya berbentuk salah satu dari tiga format berikut:
+
+| Format | Kapan | Contoh |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Sebagian besar error. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Semua error pada [endpoint pengembalian dana](/esims/refunds#errors). Tentukan penanganan berdasarkan `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Parameter kueri atau field body gagal validasi sebelum endpoint dijalankan (`400`), atau terjadi error server yang tidak terduga (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Pesan di tabel-tabel berikut dikutip persis seperti yang dikirim API, termasuk salah ketiknya.
+
+## Error mana yang perlu dicoba ulang [#which-errors-to-retry]
+
+| HTTP | Artinya | Yang perlu dilakukan |
+| --- | --- | --- |
+| `400`, `404`, `422` | Ada yang salah pada permintaan itu sendiri. | Perbaiki permintaan. Mengirimnya lagi tanpa perubahan akan menghasilkan error yang sama. |
+| `401`, `403` | Token tidak ada, tidak valid, atau tidak diizinkan melakukan tindakan ini. | Perbaiki token atau minta tim dukungan mengaktifkan fitur tersebut. Lihat [Error autentikasi](#authentication-errors). |
+| `409` | Resource berada dalam status yang bertentangan dengan permintaan, misalnya `referenceId` yang sudah digunakan. | Baca pesannya sebelum mencoba ulang. Error ini sering berarti percobaan sebelumnya sudah berhasil. |
+| `429` | Anda mencapai batas penggunaan atau rate limit. | Tunggu, lalu coba ulang dengan backoff. |
+| `500`, `503` | Kegagalan sementara di sisi Roamify. | Coba ulang dengan backoff, dan hubungi tim dukungan jika masalah berlanjut. |
+| `502` | Hanya pada `POST /api/insurance/apply`: penerbitan polis gagal. | Pesannya menyebutkan apakah Anda perlu mencoba lagi nanti atau memverifikasi data pelancong. Periksa polis sebelum mencoba ulang. |
+
+Mencoba ulang permintaan yang membuat sesuatu dapat membuatnya dua kali. Baca [Retry dan idempotensi](/guides/retries-and-idempotency) sebelum mencoba ulang pesanan, batch voucher, atau polis asuransi.
+
+## Error autentikasi [#authentication-errors]
+
+Error ini dapat berasal dari endpoint mana pun yang memerlukan autentikasi. Lihat [Autentikasi](/authentication#response-and-error-handling).
+
+| HTTP | Pesan | Yang perlu dilakukan |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Kirim `Authorization: Bearer <token>`. Header tidak ada atau formatnya salah, atau token dinonaktifkan. |
+| `404` | API key not found, please make sure you have provided a valid API key | Token tidak dikenali. Periksa salah ketik, dan gunakan token saat ini: token yang sudah dirotasi langsung berhenti berfungsi. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Token valid tetapi tidak diizinkan menggunakan endpoint ini. Hubungi tim dukungan jika seharusnya diizinkan. |
+| `429` | API key usage exceeded or rate limited, please try again later | Tunggu, lalu coba ulang dengan backoff. |
+
+## Error pesanan eSIM [#esim-order-errors]
+
+Dari [Pesanan](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup`, dan `GET /api/esim/order`.
+
+| HTTP | Pesan |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Error tanggal mulai perjalanan berasal dari pesanan instan, yang tidak dapat menerima `startDate`. Pada saat itu pesanan sudah dibuat, sehingga respons juga membawa objek `recovery` berisi `orderId`, `referenceId`, dan petunjuk. Buat eSIM dengan [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) dan `startDate`, alih-alih memesan lagi.
+
+## Error pengembalian dana [#refund-errors]
+
+Dari [Pengembalian dana](/esims/refunds#errors). Tentukan penanganan berdasarkan `code`.
+
+| HTTP | `code` | Arti |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parameter tidak ada atau tidak valid. Misalnya `iccid` dan `esimId` keduanya diisi atau keduanya kosong, lebih dari 20 entri massal, atau `limit` tidak valid. |
+| `400` | `REFUND_INVALID_REASON` | `reason` bukan salah satu alasan yang didukung. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` bernilai `OTHER` tanpa `notes` minimal 10 karakter. |
+| `404` | `ESIM_NOT_FOUND` | Tidak ada eSIM di akun Anda dengan `iccid` atau `esimId` tersebut. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Tidak ada permintaan yang cocok dengan `refundId`, `esimId`, atau `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM sudah memiliki permintaan yang masih terbuka. Body membawa `refundId`-nya. |
+| `409` | `REFUND_INVALID_STATUS` | Hanya permintaan `PENDING` yang dapat dibatalkan. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM tidak dapat dikembalikan dananya. `reasons` mencantumkan alasannya, misalnya `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Hanya `esim` yang didukung. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Kegagalan sementara. Coba lagi nanti. |
+
+Error autentikasi pada endpoint pengembalian dana juga membawa `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN`, atau `API_KEY_USAGE_EXCEEDED`.
+
+## Error voucher [#voucher-errors]
+
+Dari [Voucher](/esims/vouchers). Endpoint voucher diaktifkan per token akses untuk partner tertentu.
+
+| HTTP | Pesan | Endpoint |
+| --- | --- | --- |
+| `400` | "packageId" is required | Buat voucher |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Buat voucher |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Buat voucher |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Daftar voucher |
+| `400` | "limit" must be greater than or equal to 1 | Daftar voucher |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Semua endpoint voucher |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Semua endpoint voucher |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Buat voucher |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Ambil, ambil berdasarkan kode, cabut |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Buat voucher |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Cabut |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Cabut |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Semua endpoint voucher |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Buat voucher |
+
+Pesan `400` yang berada dalam tanda kutip adalah error validasi, sehingga dikirim di field `error`. Voucher milik partner lain mengembalikan `404`, bukan `403`.
+
+## Error asuransi [#insurance-errors]
+
+Dari [pesanan asuransi](/insurance/orders#errors), [polis](/insurance/policies#errors), dan [paket](/insurance/packages#errors). Asuransi tersedia untuk pelancong yang merupakan warga negara atau penduduk Arab Saudi.
+
+### Pesanan [#orders]
+
+| HTTP | Pesan |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+ID pesanan eSIM mengembalikan `404` pada endpoint pesanan asuransi, meskipun pesanannya ada.
+
+### Menerapkan dan membaca polis [#applying-and-reading-policies]
+
+| HTTP | Pesan |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Polis milik partner lain mengembalikan `404`, bukan `403`.
+
+### Paket [#packages]
+
+| HTTP | Pesan |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

@@ -1,0 +1,283 @@
+---
+title: "Panoramica dell'eSIM API"
+sidebarTitle: "Panoramica"
+description: "Cosa copre la Roamify eSIM API e l'integrazione tipica: trovare un pacchetto, ordinare, generare la eSIM, monitorare il consumo e ricaricare."
+---
+
+L'eSIM API ti permette di vendere eSIM da viaggio dal tuo prodotto. Sfogli il catalogo, acquisti eSIM con il tuo saldo prepagato, consegni ogni eSIM al tuo cliente e la ricarichi quando ha bisogno di più dati. Questa pagina descrive gli endpoint e illustra un'integrazione tipica. Per una versione più breve e orientata alle attività, vedi [Come vendere eSIM nella tua app](/guides/sell-esims-in-your-app).
+
+## Cosa copre l'eSIM API [#roamify-esim-overview]
+<Cards>
+<Card title="Paesi" href="/esims/countries">Elenca le destinazioni e i valori con cui filtrare i pacchetti.</Card>
+<Card title="Pacchetti" href="/esims/packages">Sfoglia il catalogo e scegli un pacchetto da vendere.</Card>
+<Card title="Ordini" href="/esims/orders">Acquista eSIM e ricariche e cerca i tuoi ordini.</Card>
+<Card title="eSIM" href="/esims/esims">Genera profili eSIM, cerca eSIM e controlla il consumo.</Card>
+<Card title="Flusso di ricarica" href="/esims/topup-flow">Aggiungi dati a una eSIM che il tuo cliente possiede già.</Card>
+<Card title="eSIMs Link" href="/esims/esims-link">Offri al tuo cliente una pagina ospitata per installare la propria eSIM.</Card>
+<Card title="Eventi eSIM" href="/esims/events">Consulta la cronologia del ciclo di vita di una eSIM.</Card>
+<Card title="Rimborsi" href="/esims/refunds">Richiedi rimborsi per le eSIM che hai acquistato.</Card>
+<Card title="Voucher" href="/esims/vouchers">Genera codici eSIM riscattabili. Solo per partner selezionati.</Card>
+<Card title="Dispositivi compatibili" href="/esims/compatible-devices">Verifica quali dispositivi supportano le eSIM.</Card>
+<Card title="Saldo" href="/esims/balance">Controlla i fondi con cui vengono pagati i tuoi ordini.</Card>
+</Cards>
+
+## Flusso di integrazione [#recommended-steps-to-use-esim-api]
+Ogni richiesta va a uno dei due ambienti. Sviluppa e testa su development, poi cambia l'host per la produzione:
+
+| Ambiente | URL di base |
+| --- | --- |
+| Development | `https://api-dev.getroamify.com` |
+| Production | `https://api.getroamify.com` |
+
+### Come si collegano le chiamate [#step-0-flow-diagram]
+```mermaid
+sequenceDiagram
+    participant App as La tua app
+    participant API as Roamify API
+    participant C as Cliente
+    App->>API: GET /api/esim/packages
+    API-->>App: Pacchetti, ciascuno con un packageId
+    App->>API: POST /api/esim/order
+    API-->>App: Ordine con un esimId per ogni eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Profilo eSIM con ICCID e codice QR
+    App->>C: Codice QR o link di installazione
+    Note over C: Installa la eSIM e parte
+    App->>API: GET /api/esim/usage?iccid=...
+    API-->>App: Dati consumati e rimanenti
+    App->>API: GET /api/esim/topup/packages?iccid=...
+    API-->>App: Pacchetti di ricarica compatibili
+    App->>API: POST /api/esim/order/topup
+    API-->>App: Ordine di ricarica
+```
+
+I passaggi seguenti seguono lo stesso ordine. Ognuno rimanda alla pagina di riferimento con tutti i campi e gli errori.
+
+### 1. Ottenere un access token [#step-1-authentication]
+Copia il tuo access token dal [Roamify Partner Portal](https://partner.getroamify.com/sign-in), dove si chiama API Key. Se non hai un account, [registrati](https://partner.getroamify.com/sign-up) oppure contatta [support@getroamify.com](mailto:support@getroamify.com).
+
+Invia il token come token Bearer nell'header `Authorization` di ogni richiesta. Gli esempi in questa pagina lo leggono dalla variabile d'ambiente `ROAMIFY_API_KEY`. Vedi [Autenticazione](/authentication).
+
+### 2. Trovare un pacchetto [#step-2-get-esim-packages]
+Chiama `GET /api/esim/packages` per sfogliare il catalogo e conserva il `packageId` del pacchetto scelto dal tuo cliente.
+
+- I risultati sono paginati. Passa `page` e `pageSize` e continua a richiedere pagine finché `pagination.hasNextPage` è `true`.
+- Per filtrare per destinazione, chiama prima [`GET /api/esim/countries`](/esims/countries). Passa il suo valore `name` come `country` oppure il suo valore `code` come `countryCode`.
+- Puoi anche filtrare per `geography`, `days`, `gbs` e `isUnlimited`.
+
+#### Esempio di richiesta [#usage---how-to-get-esim-packages]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/packages?countryCode=US&page=1&pageSize=50' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/packages', {
+    params: { countryCode: 'US', page: 1, pageSize: 50 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Riferimento completo: [Pacchetti](/esims/packages).
+
+### 3. Controllare il saldo [#step-8-get-balance]
+Gli ordini vengono pagati con il saldo prepagato del tuo account, e un ordine non va a buon fine con `409` se il saldo non è sufficiente. Chiama `GET /api/balance` prima degli ordini consistenti oppure iscriviti al [webhook del saldo partner](/webhooks/types/partner-balance).
+
+#### Esempio di richiesta [#usage---how-to-check-your-balance]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/balance' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/balance', {
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Riferimento completo: [Saldo](/esims/balance).
+
+### 4. Effettuare l'ordine [#step-3-submit-an-esim-order]
+Chiama `POST /api/esim/order` con un array `items` di `packageId` e `quantity`. Aggiungi un tuo `referenceId`: deve essere univoco e ti permette di ritrovare l'ordine dopo un timeout invece di acquistare due volte. La risposta contiene un `esimId` per ogni eSIM.
+
+Per ordinare e generare le eSIM in un'unica chiamata, usa invece l'[ordine istantaneo](/esims/orders#create-instant-esim-order) e salta il passaggio 5.
+
+#### Esempio di richiesta [#usage---how-to-create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Riferimento completo: [Ordini](/esims/orders).
+
+### 5. Generare il profilo eSIM [#step-4-generate-esim]
+Chiama `POST /api/esim/apply` per trasformare una eSIM ordinata in un profilo che il tuo cliente può installare. Invia esattamente uno tra:
+
+- `esimId`, dalla risposta dell'ordine, per generare una eSIM.
+- `referenceId`, dal tuo ordine, per generare tutte le eSIM di quell'ordine.
+
+La risposta contiene l'`iccid` della eSIM, il suo codice QR e il suo codice di attivazione LPA. Forniscili al tuo cliente oppure crea per lui un [eSIMs Link](/esims/esims-link).
+
+<Callout type="warn">
+Se il valore `requirements.travelDate` del pacchetto è `true`, devi inviare anche `startDate`, il primo giorno di viaggio, nel formato `YYYY-MM-DD` (ad esempio `2026-07-01`). Vedi [Generare il profilo eSIM](/esims/esims#generate-esim-profile).
+</Callout>
+
+#### Esempio di richiesta [#usage---how-to-generate-an-esim-profile]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/apply',
+    { esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Riferimento completo: [eSIM](/esims/esims#generate-esim-profile).
+
+### 6. Monitorare il consumo [#step-5-get-esim-usage]
+Chiama `GET /api/esim/usage` con l'`iccid` della eSIM per vedere quanti dati ha consumato il tuo cliente. Il consumo non è disponibile per i pacchetti in cui `withUsageCheck` è `false`. Per ricevere notifiche invece di interrogare periodicamente l'API, iscriviti al [webhook del consumo eSIM](/webhooks/types/esim-usage).
+
+#### Esempio di richiesta [#usage---how-to-check-esim-usage]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/usage', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Riferimento completo: [eSIM](/esims/esims#get-esim-usage).
+
+### 7. Trovare le ricariche compatibili [#step-6-get-compatible-top-up-packages-for-an-esim]
+Quando il tuo cliente ha bisogno di più dati, chiama `GET /api/esim/topup/packages` con l'`iccid` della eSIM. Restituisce solo i pacchetti che possono essere aggiunti a quella eSIM. Solo le eSIM con `withTopUp` impostato su `true` possono essere ricaricate.
+
+| Parametro di query | Tipo | Obbligatorio | Descrizione |
+| --- | --- | --- | --- |
+| `iccid` | string | Sì | L'ICCID della eSIM. |
+| `days` | number | No | Solo i pacchetti validi esattamente per questo numero di giorni. |
+| `gbs` | number | No | Solo i pacchetti con esattamente questa quantità di dati, in GB. |
+| `isUnlimited` | boolean | No | Invia `true` per ottenere solo i pacchetti con dati illimitati. |
+| `packageId` | string | No | Solo il pacchetto con questo ID. |
+
+#### Esempio di richiesta [#usage---fetch-compatible-top-ups]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/topup/packages', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Il [flusso di ricarica](/esims/topup-flow) descrive punti decisionali ed errori dall'inizio alla fine.
+
+### 8. Ricaricare la eSIM [#step-7-top-up-an-esim]
+Chiama `POST /api/esim/order/topup` con l'`iccid` e il `packageId` di una ricarica compatibile. Aggiungi un `referenceId` univoco, come per qualsiasi ordine.
+
+#### Esempio di richiesta [#usage---how-to-create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Riferimento completo: [Ordini](/esims/orders#create-top-up-order).
+
+## Prossimi passi [#the-end]
+- Sostituisci il polling con i [webhook](/webhooks/overview) per i cambi di stato, consumo e saldo delle eSIM.
+- Leggi [Retry e idempotenza](/guides/retries-and-idempotency) prima di andare live.
+- Cerca qualsiasi messaggio di errore in [Errori dell'API](/errors).
+
+Domande? Contatta [support@getroamify.com](mailto:support@getroamify.com).

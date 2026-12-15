@@ -1,0 +1,119 @@
+---
+title: "ขั้นตอนการท็อปอัพ"
+sidebarTitle: "ขั้นตอนการท็อปอัพ"
+description: "เพิ่มดาต้าให้กับ eSIM ที่ลูกค้ามีอยู่แล้ว: ตรวจสอบว่ารองรับการท็อปอัพ เลือกแพ็กเกจที่ใช้ร่วมกันได้ สั่งซื้อท็อปอัพ และยืนยันคำสั่งซื้อ"
+---
+
+<Callout type="idea">
+ลองส่งคำขอเหล่านี้แบบสดได้ในเอกสารอ้างอิง API ด้วย access token ของคุณเอง:
+
+- [ดึงแพ็กเกจท็อปอัพที่ใช้กับ eSIM ได้](/api-reference/esims/get-compatible-top-up-packages/)
+- [สร้างคำสั่งซื้อท็อปอัพ](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+ใช้ขั้นตอนนี้เมื่อลูกค้ามี eSIM ของ Roamify อยู่แล้วและต้องการดาต้าหรือจำนวนวันเพิ่ม การท็อปอัพจะเพิ่มแพ็กเกจให้กับ eSIM เดิม ซึ่งยังคงใช้ ICCID เดิม
+
+## เมื่อใดควรใช้ขั้นตอนนี้ [#when-to-use-this-flow]
+ใช้ขั้นตอนนี้เมื่อเงื่อนไขทั้งหมดต่อไปนี้เป็นจริง:
+
+- สร้างโปรไฟล์ eSIM แล้ว หากยังไม่ได้สร้าง ให้เรียก [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) ก่อน
+- eSIM รองรับการท็อปอัพ: `withTopUp` เป็น `true` คุณดูค่านี้ได้ที่แพ็กเกจก่อนขาย และที่ eSIM หลังขาย
+- คุณทราบ `iccid` ของ eSIM ค่านี้อยู่ในการตอบกลับของ `/apply` และของ [`GET /api/esim`](/esims/esims)
+
+หาก eSIM ไม่รองรับการท็อปอัพ ให้ขาย eSIM ใหม่ให้ลูกค้าแทน
+
+## ภาพรวมของขั้นตอน [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp is true?"}
+    B -- No --> X["Offer a new eSIM"]
+    B -- Yes --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Any packages?"}
+    D -- No --> X
+    D -- Yes --> E["POST /api/esim/order/topup"]
+    E --> F{"status is COMPLETED?"}
+    F -- Not yet --> G["Wait, then GET /api/esim/order"]
+    G --> F
+    F -- Yes --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## ทีละขั้นตอน [#step-by-step-flow]
+
+### 1. ตรวจสอบว่า eSIM รองรับการท็อปอัพ [#step-1-verify-esim-eligibility]
+เรียก `GET /api/esim?iccid=...` และตรวจสอบว่าการตอบกลับมี `withTopUp` เป็น `true` หากเป็น `false` ให้หยุดที่นี่: คำสั่งซื้อท็อปอัพสำหรับ eSIM นี้จะล้มเหลว
+
+### 2. ค้นหาแพ็กเกจท็อปอัพที่ใช้ร่วมกันได้ [#step-2-find-compatible-top-up-packages]
+เรียก `GET /api/esim/topup/packages?iccid=...` ซึ่งจะส่งกลับเฉพาะแพ็กเกจที่เพิ่มให้กับ eSIM นี้ได้ เป็นอาร์เรย์ใน `data` อาร์เรย์ว่างหมายความว่าไม่มีท็อปอัพสำหรับ eSIM นี้
+
+| Query parameter | ประเภท | จำเป็น | คำอธิบาย |
+| --- | --- | --- | --- |
+| `iccid` | string | ใช่ | ICCID ของ eSIM |
+| `days` | number | ไม่ | เฉพาะแพ็กเกจที่ใช้ได้ตรงตามจำนวนวันนี้ |
+| `gbs` | number | ไม่ | เฉพาะแพ็กเกจที่มีปริมาณดาต้าตรงตามจำนวนนี้ หน่วยเป็น GB |
+| `isUnlimited` | boolean | ไม่ | ส่ง `true` เพื่อส่งกลับเฉพาะแพ็กเกจดาต้าไม่จำกัด |
+| `packageId` | string | ไม่ | เฉพาะแพ็กเกจที่มี ID นี้ |
+
+แสดงตัวเลือกให้ลูกค้าและเก็บ `packageId` ที่ลูกค้าเลือกไว้ ฟิลด์ในการตอบกลับอธิบายไว้ใน [ดึงแพ็กเกจท็อปอัพที่ใช้กับ eSIM ได้](/esims/esims#get-esim-compatible-top-ups)
+
+### 3. สั่งซื้อท็อปอัพ [#step-3-create-top-up-order]
+เรียก `POST /api/esim/order/topup` พร้อม:
+
+| ฟิลด์ใน body | ประเภท | จำเป็น | คำอธิบาย |
+| --- | --- | --- | --- |
+| `iccid` | string | ใช่ | ICCID ของ eSIM ที่จะท็อปอัพ |
+| `packageId` | string | ใช่ | `packageId` ที่คุณเลือกในขั้นตอนที่ 2 |
+| `referenceId` | string | ไม่ | ID เฉพาะของคุณเองสำหรับคำสั่งซื้อนี้ แนะนำอย่างยิ่ง |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+คำสั่งซื้อจะชำระจาก [ยอดเงินคงเหลือในบัญชี](/esims/balance) ของคุณ ดูการตอบกลับฉบับเต็มได้ที่ [สร้างคำสั่งซื้อท็อปอัพ](/esims/orders#create-top-up-order)
+
+### 4. ยืนยันสถานะคำสั่งซื้อ [#step-4-confirm-order-status]
+ตรวจสอบ `status` ในการตอบกลับของคำสั่งซื้อ หากเป็น `COMPLETED` ให้ไปที่ขั้นตอนที่ 5 มิฉะนั้นให้รอแล้วเรียก `GET /api/esim/order?orderId=...` (หรือ `?referenceId=...`) จนกว่าจะเป็นสถานะนั้น โดยเว้นระยะห่างระหว่างการเรียกให้เพิ่มขึ้น [สถานะคำสั่งซื้อ](/esims/orders#order-statuses) แสดงไว้ในหน้าคำสั่งซื้อ
+
+### 5. ยืนยันปริมาณดาต้าใหม่ [#step-5-confirm-updated-usage]
+เรียก `GET /api/esim/usage?iccid=...` เพื่อตรวจสอบดาต้าของ eSIM หลังการท็อปอัพ แล้วแจ้งลูกค้าว่าพร้อมใช้งาน ข้ามขั้นตอนนี้สำหรับแพ็กเกจที่ `withUsageCheck` เป็น `false` เพราะดูข้อมูลการใช้งานของแพ็กเกจเหล่านั้นไม่ได้
+
+## การจัดการข้อผิดพลาด [#error-handling]
+| HTTP | เมื่อ | สิ่งที่ต้องทำ |
+| --- | --- | --- |
+| `400` | ไม่มีฟิลด์ที่จำเป็น เช่น `iccid` หรือ `packageId` | แก้ไขคำขอ |
+| `401`, `403`, `404` | ไม่มี access token, token ถูกปิดใช้งาน, ไม่ได้รับอนุญาตให้เรียกใช้ หรือระบบไม่รู้จัก token | ดู [การยืนยันตัวตน](/authentication#response-and-error-handling) |
+| `404` | ไม่มี eSIM ที่มี ICCID นี้ในบัญชีของคุณ (ข้อความ: "eSIM not found...") | ตรวจสอบ ICCID |
+| `409` | `referenceId` ถูกใช้ไปแล้ว หรือยอดเงินคงเหลือไม่พอสำหรับคำสั่งซื้อ | หาก `referenceId` ถูกใช้แล้ว แสดงว่ามีคำสั่งซื้ออยู่แล้ว: ให้ค้นหาคำสั่งซื้อแทนการสั่งซื้อซ้ำ หากยอดเงินคงเหลือต่ำ ให้เติมเงิน |
+| `500` | eSIM ไม่รองรับการท็อปอัพ (ข้อความ: "eSIM topup is unavailable for this eSIM...") | อย่าลองใหม่ ให้เสนอ eSIM ใหม่ |
+| `500` | ข้อผิดพลาดภายในอื่น ๆ | ก่อนลองสั่งซื้อใหม่ ให้ค้นหาคำสั่งซื้อด้วย `referenceId` เพื่อไม่ให้ซื้อท็อปอัพซ้ำสองครั้ง จากนั้นลองใหม่โดยใช้ backoff |
+
+ดู [ข้อผิดพลาดของ API](/errors) และ [การลองใหม่และ idempotency](/guides/retries-and-idempotency)
+
+## Endpoint ที่เกี่ยวข้อง [#related-endpoints]
+- [จัดการ eSIM](/esims/esims): ค้นหา eSIM ตรวจสอบการใช้งาน และแสดงรายการท็อปอัพที่ใช้ร่วมกันได้
+- [คำสั่งซื้อ](/esims/orders): สั่งซื้อและค้นหาคำสั่งซื้อท็อปอัพ
+- [ภาพรวม eSIM API](/esims/overview): ขั้นตอนการเชื่อมต่อทั้งหมด

@@ -1,0 +1,338 @@
+---
+title: "المبالغ المستردة"
+sidebarTitle: "المبالغ المستردة"
+description: "أنشئ طلبات استرداد لشرائح eSIM في طلباتك، أو أنشئها دفعةً واحدة، واسترجعها واعرض قائمتها وألغِها. لا يتم الاسترداد إلا بعد موافقة فريق دعم Roamify على الطلب."
+---
+
+استخدم طلبات الاسترداد لتطلب من Roamify إعادة أموالك مقابل شريحة eSIM، على سبيل المثال عندما يتعذّر على عميلك تثبيتها أو عند إلغاء الرحلة. تُرسل الطلب عبر API أو Partner Portal، ويبتّ فريق دعم Roamify فيه.
+
+<Callout type="idea">
+جرّب هذه الطلبات مباشرةً في مرجع API باستخدام رمز الوصول الخاص بك:
+
+- [إنشاء طلب استرداد](/api-reference/refunds/create-refund-request/)
+- [إنشاء طلبات استرداد دفعةً واحدة](/api-reference/refunds/create-bulk-refund-requests/)
+- [استرجاع طلب استرداد](/api-reference/refunds/get-refund-request/)
+- [عرض قائمة طلبات الاسترداد](/api-reference/refunds/list-refund-requests/)
+- [إلغاء طلب استرداد](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## آلية عمل طلبات الاسترداد [#how-refund-requests-work]
+يطلب طلب الاسترداد من فريق دعم Roamify استرداد مبلغ شريحة eSIM واحدة من أحد طلباتك. **ترسل الطلب، فيراجعه فريق دعم Roamify، ولا يتم الاسترداد إلا بعد موافقة الدعم عليه.** إرسال الطلب لا يحرّك أي أموال بحد ذاته، ولا يُلغي شريحة eSIM.
+
+```mermaid
+flowchart LR
+    S["ترسل طلبًا"] --> P[PENDING]
+    P -->|تلغيه أنت| C[CANCELLED]
+    P -->|يوافق الدعم| PR[PROCESSING]
+    PR --> R["REFUNDED: تعطيل eSIM وإعادة الأموال"]
+    P -->|يرفض الدعم| RJ["REJECTED، مع ذكر السبب"]
+```
+
+- يبتّ فريق دعم Roamify في كل طلب. يُقبل الطلب الخاص بشريحة eSIM سبق تثبيتها أو استُهلكت بياناتها للمراجعة، ولا يُرفض مسبقًا.
+- الطلب الوحيد الذي يُرفض فورًا هو طلب لشريحة eSIM **سبق استرداد مبلغها** (`422`).
+- لا يمكن أن يكون لشريحة eSIM سوى **طلب مفتوح واحد في كل مرة**. يُرفض الطلب الثاني أثناء وجود طلب بالحالة `PENDING` أو `PROCESSING` مع الرمز `409` و`refundId` الخاص بالطلب المفتوح.
+- يُعاد المبلغ بالطريقة نفسها التي دُفع بها الطلب. بالنسبة إلى الطلب المدفوع من رصيدك، يُضاف المبلغ مجددًا إلى رصيدك.
+- في Partner Portal، لا يستطيع إرسال الطلبات وإلغاءها إلا أعضاء الفريق الذين لديهم الدور **ADMIN** أو **OPERATION**. أما الأدوار الأخرى فيمكنها تتبّعها فقط.
+
+تتطلب كل نقطة نهاية أدناه رمز الوصول الخاص بك في الترويسة `Authorization: Bearer <token>`. راجع [المصادقة](/authentication).
+
+<Callout type="info">
+تتبّع الطلب باستخدام [استرجاع طلب استرداد](#get-a-refund-request)، أو اضبط عنوان URL لخطاف الويب لتلقّي [حدث الاسترداد](/webhooks/types/refund) عند استرداد المبلغ أو رفض الطلب.
+</Callout>
+
+## طلب الاسترداد في Partner Portal [#request-a-refund-in-the-partner-portal]
+يمكنك أيضًا إرسال الطلبات وتتبّعها في Roamify Partner Portal، الذي يطبّق القواعد نفسها المطبّقة في API.
+
+- **Inventory** (شرائح eSIM غير المخصّصة بعد): اختر **Request refund** على شريحة eSIM. تُفتح لوحة جانبية يكون معرّف eSIM معبّأً فيها. اختر سببًا، وأضف ملاحظات إن شئت، ثم أرسل الطلب.
+- **eSIMs**: افتح **View eSIM** على شريحة eSIM واختر **Request refund**. تُفتح اللوحة ويكون رقم ICCID معبّأً فيها. اختر سببًا ثم أرسل الطلب.
+- **Refund Requests**: تعرض كل الطلبات مع حالاتها. ابحث برقم ICCID، أو ألغِ طلبًا معلّقًا، أو افتح تفاصيله. يُرسل الخيار **New refund request** ما يصل إلى 50 رقم ICCID دفعةً واحدة، أو معرّف eSIM واحدًا لشريحة eSIM ليس لها رقم ICCID بعد.
+
+السبب مطلوب. وعندما يكون السبب `OTHER`، تكون الملاحظات المكوّنة من 10 أحرف على الأقل مطلوبة أيضًا.
+
+## إنشاء طلب استرداد [#create-a-refund-request]
+اطلب استرداد مبلغ شريحة eSIM واحدة.
+
+`POST /api/refund`
+
+| الاسم | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `productType` | string | نعم | ما يُسترد مبلغه. القيمة `esim` هي الوحيدة المدعومة حاليًا؛ وأي قيمة أخرى تُرجع `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | أحد `iccid` و`esimId` | رقم ICCID لشريحة eSIM. استخدمه بمجرد أن يصبح لشريحة eSIM رقم ICCID. |
+| `esimId` | string | أحد `iccid` و`esimId` | معرّف شريحة eSIM. استخدمه لشريحة eSIM ليس لها رقم ICCID بعد، مثل شريحة لم تُخصَّص قط. |
+| `reason` | string | نعم | سبب طلبك للاسترداد. راجع [أسباب الاسترداد](#refund-reasons). |
+| `notes` | string | فقط عندما يكون `reason` هو `OTHER` | نص حر لفريق الدعم، بحد أقصى 1000 حرف. ومع `OTHER`، بحد أدنى 10 أحرف. |
+
+أرسل **واحدًا فقط** من `iccid` و`esimId`.
+
+### مثال على الطلب [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### الاستجابة [#response]
+يُرجع الطلب الجديد `201`. ويكون `data` هو [كائن طلب الاسترداد](#the-refund-request-object)، بالإضافة إلى كائن `tracking` يحدد لك مكان الاستعلام عنه دوريًا.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## إنشاء طلبات استرداد دفعةً واحدة [#create-refund-requests-in-bulk]
+اطلب استرداد مبالغ ما يصل إلى 20 شريحة eSIM في استدعاء واحد.
+
+`POST /api/refund/bulk`
+
+| الاسم | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `productType` | string | نعم | كما في الطلب الفردي. ينطبق على كل إدخال. |
+| `refunds` | array | نعم | بين `1` و`20` إدخالًا. يحتوي كل إدخال على واحد فقط من `iccid` و`esimId`، إضافةً إلى `reason` و`notes`، وفق قواعد [الطلب الفردي](#create-a-refund-request) نفسها. |
+
+<Callout type="warn">
+يؤدي أي إدخال غير صالح إلى فشل **الاستدعاء بأكمله** مع `400`، ولا يُنشأ أي شيء. صحّح الإدخال وأرسل الاستدعاء مجددًا. أما الإدخالات الصالحة التي تُرفض كلٌّ على حدة (مثل شريحة eSIM لديها طلب مفتوح بالفعل) فتُذكر في النتائج بدلًا من ذلك.
+</Callout>
+
+### مثال على الطلب [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### مثال على الاستجابة [#bulk-response]
+يُرجع الاستدعاء `200` مع `summary` ونتيجة واحدة لكل إدخال، بالترتيب الذي أرسلتها به. كائن `refund` مختصر هنا؛ وهو [كائن طلب الاسترداد](#the-refund-request-object) الكامل.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+تحمل كل نتيجة قيمة `status` من القيم التالية:
+
+| الحالة | المعنى |
+| --- | --- |
+| `CREATED` | أُنشئ الطلب. ويحتويه `refund`. |
+| `FAILED` | رُفض الطلب. يحتوي `error` على `code` و`message`، إضافةً إلى `reasons` (في حالة `REFUND_NOT_ELIGIBLE`) أو `refundId` المفتوح (في حالة `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | ظهرت قيمة `iccid` أو `esimId` نفسها في موضع سابق من الاستدعاء. يُنشأ الأول فقط، ويكون `duplicateOf` هو فهرس الإدخال الذي تم الاحتفاظ به. |
+
+## استرجاع طلب استرداد [#get-a-refund-request]
+استرجع طلبًا واحدًا، بمعرّفه أو بشريحة eSIM الخاصة به.
+
+`GET /api/refund`
+
+أرسل **واحدًا فقط** من معاملات الاستعلام التالية:
+
+| الاسم | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `refundId` | string | أحد الثلاثة | يُرجع هذا الطلب. |
+| `esimId` | string | أحد الثلاثة | يُرجع أحدث طلب لشريحة eSIM هذه. |
+| `iccid` | string | أحد الثلاثة | يُرجع أحدث طلب لرقم ICCID هذا. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+يُرجع `200` مع `{ "status": "success", "data": { ... } }`، حيث يكون `data` هو [كائن طلب الاسترداد](#the-refund-request-object). وإذا لم يطابق أي طلب، يُرجع `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## عرض قائمة طلبات الاسترداد [#list-refund-requests]
+اعرض قائمة طلباتك، بدءًا من الأحدث.
+
+`GET /api/refunds`
+
+جميع معاملات الاستعلام اختيارية:
+
+| الاسم | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `status` | string | لا | الطلبات ذات هذه [الحالة](#refund-statuses) فقط. |
+| `iccid` | string | لا | الطلبات الخاصة بشريحة eSIM هذه فقط. أرسل واحدًا على الأكثر من `iccid` و`esimId`. |
+| `esimId` | string | لا | الطلبات الخاصة بشريحة eSIM هذه فقط. |
+| `limit` | number | لا | حجم الصفحة، من `1` إلى `100`. |
+| `cursor` | string | لا | قيمة `nextCursor` من الصفحة السابقة. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+يحتوي `items` على [كائنات طلبات الاسترداد](#the-refund-request-object)، مختصرةً هنا:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+عندما لا تكون قيمة `nextCursor` هي `null`، أعِد إرسالها بوصفها `cursor` للحصول على الصفحة التالية.
+
+## إلغاء طلب استرداد [#cancel-a-refund-request]
+اسحب طلبًا لم يتخذ فريق الدعم أي إجراء بشأنه بعد.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| الاسم | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | نعم | الطلب المراد إلغاؤه. |
+
+لا يمكن إلغاء إلا الطلب بالحالة `PENDING`. وبمجرد أن يتخذ الدعم إجراءً بشأنه، يُرجع الاستدعاء `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+يُرجع `200` مع `{ "status": "success", "data": { ... } }`، حيث يكون `data` هو الطلب الملغى بالحالة `status` `CANCELLED`. يمكنك إرسال طلب جديد لشريحة eSIM نفسها بعد ذلك.
+
+## كائن طلب الاسترداد [#the-refund-request-object]
+| الحقل | النوع | الوصف |
+| --- | --- | --- |
+| `refundId` | string | معرّف الطلب. |
+| `status` | string | راجع [حالات الاسترداد](#refund-statuses). |
+| `productType` | string | دائمًا `esim` حاليًا. |
+| `item` | object | شريحة eSIM: `esimId` و`orderId`، إضافةً إلى `iccid` (بمجرد أن يكون لشريحة eSIM رقم) و`referenceId` و`countryName` و`optionName` عند توفرها. |
+| `reason` | string | راجع [أسباب الاسترداد](#refund-reasons). |
+| `notes` | string | ملاحظاتك. |
+| `amount` | number \| null | المبلغ المسترد بعملة `currency`. تكون القيمة `null` إلى أن يصبح الطلب `REFUNDED`. |
+| `currency` | string \| null | عملة `amount`. |
+| `balanceCreditUsd` | number \| null | المبلغ المُضاف إلى رصيدك بالدولار الأمريكي، للطلبات المدفوعة من رصيدك. |
+| `transaction` | object \| null | استرداد الدفعة: `id` و`paymentMethod` و`paymentStatus` و`refundedAt`. |
+| `rejectionReason` | string \| null | سبب رفض الدعم للطلب: `DATA_USED` أو `ESIM_ACTIVATED` أو `OUTSIDE_REFUND_WINDOW` أو `ESIM_EXPIRED` أو `NETWORK_CONDITIONS_ONLY` أو `INSUFFICIENT_INFORMATION` أو `DUPLICATE_REQUEST` أو `OTHER`. |
+| `rejectionNote` | string \| null | توضيح فريق الدعم، إن وُجد. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | طوابع زمنية بتنسيق Unix بالثواني. |
+| `history` | array | كل حالة مرّ بها الطلب، على شكل `{ status, at }`. |
+
+## أسباب الاسترداد [#refund-reasons]
+| السبب | استخدمه عندما |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | تعذّر تثبيت شريحة eSIM أو تفعيلها على الجهاز. |
+| `NO_CONNECTIVITY` | شريحة eSIM مثبّتة لكن لا يوجد اتصال بيانات في الوجهة. |
+| `WRONG_PACKAGE` | شُريت وجهة أو خطة بيانات خاطئة. |
+| `DUPLICATE_PURCHASE` | شُريت شريحة eSIM أكثر من مرة عن طريق الخطأ. |
+| `TRIP_CANCELLED` | أُلغيت الرحلة أو تغيّرت. |
+| `DEVICE_NOT_COMPATIBLE` | جهاز العميل لا يدعم eSIM أو مقفل. |
+| `CUSTOMER_REQUEST` | غيّر العميل رأيه. |
+| `OTHER` | أي سبب آخر. تكون `notes` المكوّنة من 10 أحرف على الأقل مطلوبة. |
+
+## حالات الاسترداد [#refund-statuses]
+| الحالة | المعنى |
+| --- | --- |
+| `PENDING` | تم الإرسال. لم يتخذ فريق دعم Roamify أي إجراء بشأنه بعد. يمكنك إلغاؤه. |
+| `PROCESSING` | تمت الموافقة. تجري معالجة الاسترداد. |
+| `REFUNDED` | اكتمل الاسترداد وتم تعطيل شريحة eSIM. |
+| `REJECTED` | رفض فريق الدعم الطلب. راجع `rejectionReason` و`rejectionNote`. |
+| `CANCELLED` | ألغيت الطلب قبل المراجعة. |
+
+## الأخطاء [#errors]
+يأتي كل خطأ استرداد بالشكل `{ "message": "...", "status": "failed", "code": "..." }`، بحيث يمكنك التفرّع بناءً على `code`.
+
+| HTTP | `code` | المعنى |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | معامل مفقود أو غير صالح، أو أن النص الأساسي ليس JSON صالحًا. على سبيل المثال إرسال كلٍّ من `iccid` و`esimId` أو عدم إرسال أيٍّ منهما، أو أكثر من 20 إدخالًا في الطلب المجمّع، أو قيمة `limit` غير صالحة. |
+| `400` | `REFUND_INVALID_REASON` | `reason` ليس من [الأسباب المدعومة](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` هو `OTHER` دون `notes` مكوّنة من 10 أحرف على الأقل. |
+| `404` | `ESIM_NOT_FOUND` | لا توجد شريحة eSIM في حسابك تحمل قيمة `iccid` أو `esimId` هذه. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | لا يوجد طلب يطابق `refundId` أو `esimId` أو `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | لشريحة eSIM طلب مفتوح بالفعل. يحمل النص الأساسي قيمة `refundId` الخاصة به. |
+| `409` | `REFUND_INVALID_STATUS` | لا يمكن إلغاء إلا الطلب بالحالة `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | لا يمكن استرداد مبلغ شريحة eSIM. يسرد `reasons` الأسباب، على سبيل المثال `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | القيمة `esim` هي الوحيدة المدعومة. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | إخفاق مؤقت. أعِد المحاولة لاحقًا. |
+
+تحمل أخطاء المصادقة قيمة `code` أيضًا: `401` `UNAUTHORIZED`، و`403` `API_KEY_FORBIDDEN`، و`404` `API_KEY_NOT_FOUND`، و`429` `API_KEY_USAGE_EXCEEDED`. راجع [المصادقة](/authentication).

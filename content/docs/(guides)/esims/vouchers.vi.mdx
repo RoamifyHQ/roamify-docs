@@ -1,0 +1,520 @@
+---
+title: "eSIM API: voucher"
+sidebarTitle: "Voucher"
+description: "Tạo hàng loạt mã voucher có thể đổi, mỗi mã trao một eSIM cho người đổi mã. Chỉ dành cho một số đối tác được chọn, được bật theo từng access token."
+---
+
+Dùng voucher khi bạn muốn tặng eSIM mà không cần biết ai sẽ sử dụng chúng. Bạn tạo một lô mã, phân phát chúng theo bất kỳ cách nào bạn muốn, và mỗi mã sẽ trở thành một eSIM cho người đổi mã đó.
+
+<Callout type="idea">
+Thử các request này trực tiếp trong tài liệu tham chiếu API, với access token của riêng bạn:
+
+- [Tạo voucher](/api-reference/vouchers/create-vouchers/)
+- [Lấy danh sách voucher](/api-reference/vouchers/list-vouchers/)
+- [Lấy voucher](/api-reference/vouchers/get-voucher/)
+- [Lấy voucher theo mã](/api-reference/vouchers/get-voucher-by-code/)
+- [Thu hồi voucher](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Chỉ dành cho các đối tác được chọn.** Các endpoint voucher không thuộc partner API tiêu chuẩn. Roamify bật chúng theo từng access token (Partner Portal gọi là API Key), kèm theo một danh sách cho phép gồm chính xác các gói mà token đó được phép tạo voucher. Nếu tính năng này chưa được bật trên token của bạn, mọi endpoint trên trang này đều trả về `403`. Liên hệ [support@getroamify.com](mailto:support@getroamify.com) để được bật tính năng.
+</Callout>
+
+## Cách voucher hoạt động [#how-vouchers-work]
+Voucher là một mã có thể đổi, có giá trị bằng một eSIM. Khác với [đơn hàng](/esims/orders), voucher không gắn với một khách du lịch khi bạn tạo nó. Bạn tạo một lô, phân phát các mã (thẻ quà tặng, chiến dịch, nhận phòng khách sạn, thiện chí hỗ trợ khách hàng), và người đổi mã sẽ nhận eSIM.
+
+Roamify tạo eSIM đằng sau mỗi voucher ngay khi bạn tạo voucher, vì vậy mỗi lô bị giới hạn ở 10 voucher. Mỗi voucher có một `code` và một `redeemUrl` theo dạng `https://www.getroamify.com/voucher/{code}`. Hãy đưa mã cho khách hàng nếu họ sẽ tự nhập, hoặc đưa URL nếu bạn gửi liên kết.
+
+```mermaid
+sequenceDiagram
+    participant App as Ứng dụng của bạn
+    participant R as Roamify
+    participant C as Khách hàng
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Voucher kèm code và redeemUrl
+    App->>C: Gửi code hoặc redeemUrl
+    C->>R: Đổi mã trên website Roamify
+    Note over R: Trạng thái voucher chuyển thành REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Voucher kèm trạng thái hiện tại
+```
+
+## Yêu cầu truy cập [#access-requirements]
+Hai bước kiểm tra được thực hiện trên các request voucher, cả hai đều gắn với access token của bạn:
+
+| Kiểm tra | Áp dụng cho | Lỗi khi không đạt |
+| --- | --- | --- |
+| Tính năng voucher được bật trên token của bạn | Mọi endpoint voucher | `403` Voucher creation is not enabled for this API key |
+| `packageId` nằm trong danh sách cho phép của token | Chỉ [Tạo voucher](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+Danh sách cho phép dùng để cấp quyền, không dùng để lọc. Một token không có gói nào trong danh sách sẽ không thể tạo voucher nào. Bạn thống nhất các gói được phép với Roamify khi tính năng được bật. API không trả về danh sách này, vì vậy hãy lưu một bản sao ở phía bạn.
+
+## Tạo voucher [#create-vouchers]
+Tạo một lô voucher cho một gói.
+
+`POST /api/esim/vouchers`. Yêu cầu access token của bạn.
+
+| Trường trong body | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Có | Gói eSIM cần tạo voucher. Phải nằm trong danh sách cho phép của token. |
+| `quantity` | `integer` | Không | Số voucher cần tạo, từ `1` đến `10`. Mặc định là `1`. |
+| `referenceId` | `string` | Không | Mã định danh riêng của bạn cho lô. Không được để trống và không được trùng với một lô trước đó. |
+| `notes` | `string` | Không | Ghi chú dạng văn bản tự do được lưu trên mọi voucher trong lô. Có thể là chuỗi rỗng. |
+
+<Callout type="warn">
+**Luôn gửi `referenceId`.** Bản thân việc tạo voucher không có tính idempotent: một request được thử lại mà không có `referenceId` sẽ tạo thêm một lô thứ hai. Khi có `referenceId`, việc gửi lại một lô đã thành công sẽ trả về `409`, và bạn có thể lấy các voucher đã được tạo bằng [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Ví dụ request [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Ví dụ response [#sample-response]
+Một request thành công trả về `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Các trường trong response [#response-fields]
+
+| Trường | Kiểu | Mô tả |
+| --- | --- | --- |
+| `referenceId` | `string` | `referenceId` bạn đã gửi, hoặc chuỗi rỗng nếu bạn không gửi. |
+| `requestedQuantity` | `integer` | Số voucher bạn đã yêu cầu. |
+| `quantity` | `integer` | Số voucher thực sự được tạo. |
+| `vouchers` | `array` | Các voucher đã được tạo. Xem [đối tượng voucher](#the-voucher-object). |
+
+<Callout type="warn">
+Một lô trải qua nhiều đơn hàng eSIM, vì vậy `quantity` có thể thấp hơn `requestedQuantity` nếu lô dừng giữa chừng. Hãy so sánh hai giá trị này trên mọi response. Đừng thử lại cùng một request để bù phần thiếu: các voucher đã được tạo đã thuộc về bạn, và bạn có thể lấy chúng theo `referenceId`. Hãy tạo phần còn thiếu thành một lô mới với `referenceId` mới.
+</Callout>
+
+### Lỗi [#errors]
+
+| Mã trạng thái HTTP | Thông báo |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Lấy danh sách voucher [#get-vouchers]
+Liệt kê các voucher của bạn, mới nhất trước, với các bộ lọc tùy chọn.
+
+`GET /api/esim/vouchers`. Yêu cầu access token của bạn.
+
+| Tham số query | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Không | Chỉ trả về các voucher được tạo theo `referenceId` này. |
+| `status` | `string` | Không | Chỉ trả về các voucher ở trạng thái này: `ACTIVE`, `REDEEMED` hoặc `CANCELLED`, viết hoa. Xem [trạng thái voucher](#voucher-statuses). |
+| `packageId` | `string` | Không | Chỉ trả về các voucher của gói này. |
+| `limit` | `integer` | Không | Số voucher tối đa được trả về, tối thiểu là `1`. |
+
+Kết quả được sắp xếp theo `createdAt`, mới nhất trước. `limit` được áp dụng sau khi sắp xếp, vì vậy nó trả về các voucher gần đây nhất. Nếu không có `limit`, bạn sẽ nhận được mọi voucher khớp điều kiện.
+
+<Callout type="info">
+Endpoint này không phân trang. Nếu bạn tạo số lượng lớn, hãy lọc theo `referenceId` để đọc từng lô một.
+</Callout>
+
+### Ví dụ request [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Ví dụ response [#sample-response-1]
+`data.referenceId` lặp lại `referenceId` bạn đã dùng để lọc, hoặc là chuỗi rỗng nếu bạn không lọc theo nó.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Lỗi [#errors-1]
+
+| Mã trạng thái HTTP | Thông báo |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Lấy voucher [#get-voucher]
+Trả về một voucher theo ID.
+
+`GET /api/esim/voucher/{voucherId}`. Yêu cầu access token của bạn.
+
+| Tham số đường dẫn | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Có | `id` của voucher. |
+
+### Ví dụ request [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Ví dụ response [#sample-response-2]
+Voucher này đã được đổi, nên `redeemedAt` đã được thiết lập.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Lỗi [#errors-2]
+Một voucher thuộc về đối tác khác sẽ trả về `404`, không phải `403`.
+
+| Mã trạng thái HTTP | Thông báo |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Lấy voucher theo mã [#get-voucher-by-code]
+Trả về một voucher theo mã bạn đã phát ra. Dùng endpoint này khi khách hàng liên hệ với bạn và chỉ có mã.
+
+`GET /api/esim/voucher/code/{code}`. Yêu cầu access token của bạn.
+
+| Tham số đường dẫn | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `code` | `string` | Có | Mã voucher. |
+
+Roamify chuẩn hóa mã trước khi so khớp: loại bỏ khoảng trắng ở hai đầu, chuyển thành chữ hoa và xóa mọi ký tự không phải chữ cái hoặc chữ số. Vì vậy `r7k2-m9qx-4b1d` và `R7K2M9QX4B1D` sẽ tìm ra cùng một voucher. Sau khi chuẩn hóa, mã phải có đúng **12 chữ cái và chữ số**; mọi trường hợp khác đều trả về `404`.
+
+### Ví dụ request [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Ví dụ response [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Lỗi [#errors-3]
+
+| Mã trạng thái HTTP | Thông báo |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Thu hồi voucher [#revoke-voucher]
+Hủy một voucher và eSIM đằng sau nó. Dùng endpoint này cho mã đã bị gửi nhầm, bị lộ, hoặc không còn cần dùng.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Yêu cầu access token của bạn. Không có request body.
+
+| Tham số đường dẫn | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Có | `id` của voucher cần thu hồi. |
+
+<Callout type="warn">
+Việc thu hồi là vĩnh viễn: nó hủy cả mã lẫn eSIM đằng sau mã. Bạn chỉ có thể thu hồi voucher ở trạng thái `ACTIVE`. Một voucher mà khách hàng đã đổi thì không thể lấy lại và sẽ trả về `409`.
+</Callout>
+
+### Ví dụ request [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Ví dụ response [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Lỗi [#errors-4]
+
+| Mã trạng thái HTTP | Thông báo |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Đối tượng voucher [#the-voucher-object]
+Các endpoint tạo voucher, lấy danh sách voucher, lấy voucher và lấy voucher theo mã đều trả về voucher theo cấu trúc này.
+
+| Trường | Kiểu | Mô tả |
+| --- | --- | --- |
+| `id` | `string` | ID của voucher. Dùng với [lấy voucher](#get-voucher) và [thu hồi voucher](#revoke-voucher). |
+| `code` | `string` | Mã gồm 12 ký tự bạn đưa cho khách hàng. |
+| `redeemUrl` | `string` | Liên kết đổi mã, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Trạng thái voucher. Xem [trạng thái voucher](#voucher-statuses). |
+| `referenceId` | `string` | `referenceId` của lô, hoặc chuỗi rỗng. |
+| `packageId` | `string` | Gói eSIM mà voucher có giá trị tương ứng. |
+| `package` | `string` | Tên hiển thị của gói, ví dụ `1 GB - 365 Days`. |
+| `destination` | `string` | Quốc gia hoặc khu vực mà gói áp dụng. |
+| `price` | `number` | Giá của gói. |
+| `currency` | `string` | Đơn vị tiền tệ của `price`. Luôn là `USD`. |
+| `esimId` | `string` | ID của eSIM đằng sau voucher. |
+| `orderId` | `string` | ID của đơn hàng mà eSIM được tạo theo. |
+| `notes` | `string` | Ghi chú bạn đã lưu trên lô, hoặc chuỗi rỗng. |
+| `redeemedAt` | `number \| null` | Unix timestamp thời điểm đổi mã, hoặc `null` nếu chưa được đổi. |
+| `createdAt` | `number` | Unix timestamp thời điểm voucher được tạo. |
+| `updatedAt` | `number` | Unix timestamp lần thay đổi gần nhất của voucher. |
+
+## Trạng thái voucher [#voucher-statuses]
+
+| Trạng thái | Ý nghĩa |
+| --- | --- |
+| `ACTIVE` | Đã được tạo và chưa được nhận. Mã có thể được đổi, và bạn có thể thu hồi voucher. |
+| `REDEEMED` | Khách hàng đã nhận voucher. `redeemedAt` đã được thiết lập, và bạn không thể thu hồi voucher nữa. |
+| `CANCELLED` | Bạn đã thu hồi voucher. Mã và eSIM đằng sau nó không còn hoạt động. |

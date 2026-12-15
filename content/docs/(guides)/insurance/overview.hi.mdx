@@ -1,0 +1,276 @@
+---
+title: "Insurance API का अवलोकन"
+sidebarTitle: "अवलोकन"
+description: "Roamify Insurance API कैसे काम करता है: इंश्योरेंस प्रोडक्ट देखें, ऑर्डर के साथ पॉलिसी रिज़र्व करें, फिर हर पॉलिसी किसी नामित यात्री के लिए जारी करें।"
+---
+
+Insurance API की मदद से आप eSIM के साथ ट्रैवल इंश्योरेंस बेच सकते हैं। पहले यह पेज पढ़ें: यह बताता है कि इंश्योरेंस eSIM से कैसे अलग है और पैकेज खोजने से लेकर ग्राहक को उसकी पॉलिसी भेजने तक, पूरे इंटीग्रेशन के बारे में बताता है।
+
+<Callout type="warn">
+**पात्रता: केवल सऊदी अरब के नागरिक और निवासी।** आप इंश्योरेंस पैकेज केवल उन यात्रियों को बेच सकते हैं जो सऊदी अरब के नागरिक या निवासी हैं। Roamify के अनुरोध की जाँचें बीमाकर्ता की जाँचों से कम सख्त हैं, इसलिए एक अपात्र यात्री `POST /api/insurance/apply` पर वैलिडेशन पास कर सकता है और फिर भी पॉलिसी जारी होते समय अस्वीकार हो सकता है।
+</Callout>
+
+## Insurance API में क्या शामिल है [#roamify-insurance-overview]
+
+<Cards>
+<Card title="देश" href="/insurance/countries">उन देशों की सूची देखें जिन्हें इंश्योरेंस कैटलॉग कवर करता है।</Card>
+<Card title="पैकेज" href="/insurance/packages">इंश्योरेंस प्रोडक्ट देखें और यह भी कि हर प्रोडक्ट के लिए यात्री के कौन-से विवरण चाहिए।</Card>
+<Card title="ऑर्डर" href="/insurance/orders">पॉलिसी रिज़र्व करें और अपने इंश्योरेंस ऑर्डर ट्रैक करें।</Card>
+<Card title="पॉलिसी" href="/insurance/policies">किसी यात्री के लिए रिज़र्व की गई पॉलिसी जारी करें और उसकी स्थिति जाँचें।</Card>
+</Cards>
+
+## इंश्योरेंस eSIM से कैसे अलग है [#how-insurance-differs-from-esims]
+अगर आपने पहले से eSIM API इंटीग्रेट किया है, तो तीन चीज़ें अलग तरह से काम करती हैं:
+
+1. **ऑर्डर करना और जारी करना अलग-अलग चरण हैं।** `POST /api/insurance/order` हर `quantity` यूनिट के लिए एक पॉलिसी रिज़र्व करता है और हर एक के लिए एक `policyId` लौटाता है। पॉलिसी केवल तब जारी होती है जब आप यात्री के विवरण के साथ `POST /api/insurance/apply` कॉल करते हैं।
+2. **जारी करने से पहले आप यात्री के विवरण इकट्ठा करते हैं।** हर पैकेज में एक `requirements` ऑब्जेक्ट होता है जो यात्री के उन फ़ील्ड की सूची देता है जो आपको इकट्ठा करने हैं। [पॉलिसी](/insurance/policies) देखें।
+3. **दोनों कैटलॉग आपस में नहीं मिलते।** हर इंश्योरेंस `packageId` `insurance-` से शुरू होता है। आप इंश्योरेंस पैकेज `POST /api/esim/order` से, या eSIM पैकेज `POST /api/insurance/order` से ऑर्डर नहीं कर सकते।
+
+## फ़्लो एक नज़र में [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as आपका ऐप
+    participant R as Roamify
+    participant T as यात्री
+    App->>R: GET /api/insurance/packages
+    R-->>App: पैकेज, हर एक अपने requirements के साथ
+    App->>T: यात्री के आवश्यक विवरण इकट्ठा करें
+    App->>R: POST /api/insurance/order
+    R-->>App: हर पॉलिसी के लिए एक policyId वाला ऑर्डर
+    App->>R: POST /api/insurance/apply
+    R-->>App: policyLink के साथ जारी पॉलिसी
+    App->>T: policyLink भेजें
+```
+
+## इंटीग्रेशन के चरण [#recommended-steps-to-use-insurance-api]
+हर चरण अपने संदर्भ पेज से लिंक है, जिसमें पूरे अनुरोध और रिस्पॉन्स स्कीमा हैं।
+
+### 1. एक्सेस टोकन प्राप्त करें [#step-1-authentication]
+देशों की सूची को छोड़कर हर अनुरोध के लिए आपका एक्सेस टोकन ज़रूरी है। इसे [Partner Portal](https://partner.getroamify.com/sign-in) से प्राप्त करें, जहाँ इसे API Key कहा जाता है। अगर आपका खाता नहीं है, तो [साइन अप करें](https://partner.getroamify.com/sign-up) या [support@getroamify.com](mailto:support@getroamify.com) से संपर्क करें।
+
+टोकन को `Authorization` हेडर में Bearer टोकन के रूप में भेजें। [ऑथेंटिकेशन](/authentication) देखें।
+
+### 2. समर्थित देशों की सूची देखें [#step-2-get-supported-countries]
+यह देखने के लिए कि इंश्योरेंस कैटलॉग किन देशों को कवर करता है, `GET /api/insurance/countries` कॉल करें। इस एंडपॉइंट के लिए एक्सेस टोकन ज़रूरी नहीं है।
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+पूरे संदर्भ के लिए [देश](/insurance/countries) देखें।
+
+### 3. पैकेज खोजें [#step-3-get-insurance-packages]
+इंश्योरेंस पैकेज की सूची देखने के लिए `GET /api/insurance/packages` कॉल करें। देश के अनुसार फ़िल्टर करने के लिए, चरण 2 का कोई मान उपयोग करें: देश का `name` `country` के रूप में, या उसका `code` `countryCode` के रूप में। आप `geography`, `day` और `packageId` से भी फ़िल्टर कर सकते हैं।
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+जिस पैकेज को आप बेचना चाहते हैं, उसका `requirements` ऑब्जेक्ट पढ़ें। यह बताता है कि चरण 5 में पॉलिसी जारी करने से पहले आपको यात्री के कौन-से विवरण इकट्ठा करने हैं।
+</Callout>
+
+पूरे संदर्भ के लिए [पैकेज](/insurance/packages) देखें।
+
+### 4. ऑर्डर के साथ पॉलिसी रिज़र्व करें [#step-4-submit-an-insurance-order]
+पॉलिसी रिज़र्व करने के लिए `POST /api/insurance/order` कॉल करें। ऑर्डर का शुल्क आपके पार्टनर बैलेंस से लिया जाता है।
+
+| बॉडी फ़ील्ड | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `items` | `array` | हाँ | ऑर्डर किए जाने वाले पैकेज, कम से कम एक आइटम। |
+| `items[].packageId` | `string` | हाँ | इंश्योरेंस पैकेज ID। यह `insurance-` से शुरू होनी चाहिए। |
+| `items[].quantity` | `integer` | हाँ | इस पैकेज के लिए कितनी पॉलिसी रिज़र्व करनी हैं, कम से कम `1`। एक ऑर्डर में कुल मिलाकर 5 तक पॉलिसी हो सकती हैं। |
+| `referenceId` | `string` | नहीं | ऑर्डर के लिए आपका अपना रेफ़रेंस। यह आपके किसी पिछले ऑर्डर से मेल नहीं खाना चाहिए। |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+रिस्पॉन्स में हर रिज़र्व की गई पॉलिसी के लिए एक आइटम होता है, हर एक की अपनी `policyId` के साथ। `2` की `quantity` दो अलग-अलग `policyId` मानों के साथ दो आइटम लौटाती है। पूरे संदर्भ के लिए [ऑर्डर](/insurance/orders) देखें।
+
+### 5. हर पॉलिसी जारी करें [#step-5-apply-insurance]
+रिज़र्व की गई पॉलिसी में अभी कोई यात्री नहीं होता। इसे जारी करने के लिए, चरण 4 की किसी `policyId` और यात्री के विवरण के साथ `POST /api/insurance/apply` कॉल करें।
+
+| बॉडी फ़ील्ड | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `policyId` | `string` | हाँ | रिज़र्व की गई पॉलिसी की ID। |
+| `startDate` | `string` | हाँ | कवरेज शुरू होने की तारीख, `DD/MM/YYYY`। |
+| `endDate` | `string` | हाँ | कवरेज खत्म होने की तारीख, `DD/MM/YYYY`। |
+| `mobile` | `string` | हाँ | यात्री का मोबाइल नंबर: अंतरराष्ट्रीय फ़ॉर्मैट में 8 से 15 अंक, शुरुआती `+` के बिना। |
+| `email` | `string` | हाँ | यात्री का ईमेल पता। |
+| `insurer` | `object` | हाँ | मुख्य बीमित यात्री। `firstName`, `lastName` और `nationality` हमेशा आवश्यक हैं। `dateOfBirth`, `idNumber` और `passportNumber` तब आवश्यक हैं जब पैकेज के `requirements` उन्हें माँगते हैं। |
+
+<Callout type="warn">
+कवरेज आज शुरू नहीं हो सकता। `startDate` भविष्य में कम से कम 1 दिन बाद की होनी चाहिए, `endDate` `startDate` के बाद की होनी चाहिए, और यह अवधि पैकेज द्वारा कवर किए गए दिनों के भीतर होनी चाहिए।
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+सफल होने पर, रिस्पॉन्स जारी की गई पॉलिसी होती है। इसके `policy` ऑब्जेक्ट में बीमाकर्ता का पॉलिसी नंबर, `policyNo`, और एक `policyLink` होता है जो आप अपने ग्राहक को भेज सकते हैं। पूरे संदर्भ के लिए [पॉलिसी](/insurance/policies) देखें, जिसमें [यात्री के कौन-से फ़ील्ड आवश्यक हैं](/insurance/policies#which-traveller-fields-are-required) भी शामिल है।
+
+### 6. पॉलिसी जाँचें [#step-6-get-policy]
+किसी पॉलिसी की मौजूदा स्थिति पढ़ने के लिए `policyId` के साथ `GET /api/insurance/policy` कॉल करें।
+
+<Callout type="info">
+अगर `POST /api/insurance/apply` यह कहते हुए `409` लौटाता है कि पॉलिसी अभी जारी की जा रही है, तो apply दोबारा कॉल न करें। `GET /api/insurance/policy?policyId=...` को तब तक पोल करें जब तक `status` `ISSUED` न हो जाए।
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+पूरे संदर्भ और [पॉलिसी की स्थितियों](/insurance/policies#policy-statuses) की सूची के लिए [पॉलिसी](/insurance/policies) देखें।
+
+## मदद प्राप्त करें [#the-end]
+इसके साथ इंटीग्रेशन पूरा हो जाता है। अगर आपके कोई प्रश्न हैं, तो [support@getroamify.com](mailto:support@getroamify.com) से संपर्क करें।

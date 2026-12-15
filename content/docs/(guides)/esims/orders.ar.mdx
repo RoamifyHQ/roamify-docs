@@ -1,0 +1,477 @@
+---
+title: "الطلبات"
+sidebarTitle: "الطلبات"
+description: "اشترِ شرائح eSIM وعمليات إعادة الشحن باستخدام رصيد حسابك في Roamify، وابحث عن الطلبات التي قدّمتها حسب معرّف الطلب أو حسب المعرّف المرجعي الخاص بك."
+---
+
+<Callout type="idea">
+جرّب هذه الطلبات مباشرةً في مرجع API باستخدام رمز الوصول الخاص بك:
+
+- [إنشاء طلب eSIM](/api-reference/orders/create-esim-order/)
+- [إنشاء طلب eSIM فوري](/api-reference/orders/create-instant-esim-order/)
+- [إنشاء طلب إعادة شحن](/api-reference/orders/create-top-up-order/)
+- [الحصول على طلب eSIM](/api-reference/orders/get-esim-order/)
+- [الحصول على طلبات eSIM](/api-reference/orders/list-esim-orders/)
+</Callout>
+
+استخدم نقاط نهاية الطلبات لشراء شرائح eSIM جديدة وعمليات إعادة شحن، وللبحث عن الطلبات التي قدّمتها. يُدفع كل طلب من [رصيد حسابك](/esims/balance) بسعر الباقة `price` الذي تراه في [الكتالوج](/esims/packages).
+
+## اختر طريقة الطلب [#choose-how-to-order]
+| تريد أن | استخدم | ما تحصل عليه |
+| --- | --- | --- |
+| تشتري شرائح eSIM وتُنشئها عندما تكون جاهزًا | [`POST /api/esim/order`](#create-esim-order)، ثم [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) | قيمة `esimId` لكل شريحة eSIM. يأتي ملف التعريف من `/apply`. |
+| تشتري شرائح eSIM وتحصل على ملفات التعريف في استدعاء واحد | [`POST /api/esim/order/instant`](#create-instant-esim-order) | الطلب مع ملفات تعريف eSIM الجاهزة. |
+| تضيف بيانات إلى شريحة eSIM يملكها عميلك بالفعل | [`POST /api/esim/order/topup`](#create-top-up-order) | طلب إعادة الشحن. |
+
+تنطبق هذه القواعد على كل طلب:
+
+- **المعرّفات المرجعية.** `referenceId` هو معرّفك الخاص للطلب. وهو اختياري لكن يجب أن يكون فريدًا في حسابك: تؤدي إعادة استخدامه إلى الخطأ `409`. أرسله مع كل طلب، لتتمكن بعد انتهاء المهلة من البحث عن الطلب بدلًا من الشراء مرتين. راجع [إعادة المحاولة وعدم التكرار](/guides/retries-and-idempotency#use-a-referenceid).
+- **الكمية.** يحتاج كل عنصر إلى `quantity` لا تقل عن 1، ولا يمكن أن يتجاوز الإجمالي عبر جميع العناصر في طلب واحد 5.
+- **الرصيد.** إذا لم يكفِ رصيدك لتغطية الطلب، يفشل بالخطأ `409`.
+
+## إنشاء طلب eSIM [#create-esim-order]
+يشتري شريحة eSIM واحدة أو أكثر. تمنحك الاستجابة قيمة `esimId` لكل شريحة eSIM؛ أنشئ ملف التعريف باستخدام [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) عندما تكون جاهزًا لتسليمه لعميلك.
+
+**الطلب:** `POST /api/esim/order`، مع رمز الوصول الخاص بك في ترويسة `Authorization`.
+
+| حقل المحتوى | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `items` | array | نعم | شرائح eSIM المطلوب شراؤها. عنصر واحد على الأقل. |
+| `items[].packageId` | string | نعم | قيمة `packageId` من [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | نعم | عدد شرائح eSIM المطلوب شراؤها من هذه الباقة. |
+| `referenceId` | string | لا | معرّفك الفريد الخاص للطلب. |
+
+### مثال على الطلب [#usage---create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### نموذج الاستجابة [#sample-response]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+الحقول موضحة في [كائن الطلب](#the-order-object).
+
+### الأخطاء [#create-esim-order-errors]
+| HTTP | الرسالة |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+يُعيد المحتوى الذي يفشل في التحقق من الصحة، مثل محتوى بلا `items`، الخطأ `400` مع حقل `error` يحدد المشكلة.
+
+## إنشاء طلب eSIM فوري [#create-instant-esim-order]
+يشتري شرائح eSIM ويُنشئ ملفات تعريفها في الاستدعاء نفسه، فلا تحتاج إلى استدعاء `/apply`. محتوى الطلب هو نفسه الخاص بـ [إنشاء طلب eSIM](#create-esim-order).
+
+**الطلب:** `POST /api/esim/order/instant`، مع رمز الوصول الخاص بك في ترويسة `Authorization`.
+
+<Callout type="warn">
+اضبط مهلة الطلب على 60 ثانية على الأقل. يختلف وقت التنفيذ بحسب ما تطلبه. إذا انتهت مهلة الطلب، فابحث عن الطلب باستخدام `referenceId` قبل المحاولة مرة أخرى.
+</Callout>
+
+<Callout type="warn">
+لا تقبل نقطة النهاية هذه `startDate`. للباقات التي تكون فيها قيمة `requirements.travelDate` هي `true`، استخدم [إنشاء طلب eSIM](#create-esim-order) ثم `/apply` مع `startDate`. إذا طلبت مثل هذه الباقة هنا، فسيُنشأ الطلب مع ذلك لكن لن تُنشأ شرائح eSIM الخاصة به، وستكون الاستجابة `400`. أكملها باستخدام [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+</Callout>
+
+| حقل المحتوى | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `items` | array | نعم | شرائح eSIM المطلوب شراؤها. عنصر واحد على الأقل. |
+| `items[].packageId` | string | نعم | قيمة `packageId` من [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | نعم | عدد شرائح eSIM المطلوب شراؤها من هذه الباقة. |
+| `referenceId` | string | لا | معرّفك الفريد الخاص للطلب. |
+
+### مثال على الطلب [#usage---create-an-instant-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/instant' \
+  --max-time 60 \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/instant',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    {
+      headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+      timeout: 60000,
+    },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### نموذج الاستجابة [#sample-response-2]
+حقول الطلب هي نفسها الخاصة بالطلب العادي، لكن بدلًا من `items` تحتوي الاستجابة على `esims`: ملف تعريف جاهز واحد لكل شريحة eSIM، بالبنية نفسها الخاصة بـ [`GET /api/esim`](/esims/esims).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "esims": [
+      {
+        "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "iccid": "894000000000029365",
+        "status": "READY",
+        "activation": "first-use",
+        "withTopUp": true,
+        "withHotspot": true,
+        "withDataRoaming": true,
+        "withDestinationInstall": false,
+        "withUsageCheck": true,
+        "esim": {
+          "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+          "smdpAddress": "lpa.roamify.com",
+          "activationCode": "TEST",
+          "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+          "pin": "",
+          "puk": "",
+          "number": "",
+          "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+          "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+        },
+        "apn": {
+          "apnAutomatic": true,
+          "apnName": "",
+          "apnUsername": "",
+          "apnPassword": ""
+        },
+        "data": {
+          "isUnlimited": false
+        },
+        "call": {
+          "withCall": false,
+          "callType": "all"
+        },
+        "sms": {
+          "withSMS": false,
+          "smsType": "all"
+        },
+        "notes": [],
+        "createdAt": 1731837539,
+        "updatedAt": 1731837987,
+        "expiredAt": 1763373985
+      }
+    ]
+  }
+}
+```
+
+### الأخطاء [#create-instant-esim-order-errors]
+تنطبق أخطاء [إنشاء طلب eSIM](#create-esim-order-errors)، بالإضافة إلى:
+
+| HTTP | الرسالة |
+| --- | --- |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+
+## الحصول على طلب eSIM [#get-esim-order]
+تُعيد طلبًا واحدًا. استخدمها للتحقق من `status` الخاصة بطلب ما، أو للعثور على طلب بعد انتهاء المهلة باستخدام `referenceId` الذي أرسلته.
+
+**الطلب:** `GET /api/esim/order`، مع رمز الوصول الخاص بك في ترويسة `Authorization`.
+
+أرسل واحدًا فقط من معاملات الاستعلام هذه:
+
+| معامل الاستعلام | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `orderId` | string | أحدهما | قيمة `id` للطلب. |
+| `referenceId` | string | أحدهما | قيمة `referenceId` التي أرسلتها عند تقديم الطلب. |
+
+### مثال على الطلب [#usage---fetch-an-esim-order]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### نموذج الاستجابة [#sample-response-3]
+لا تتضمن الاستجابة `referenceId` إلا عند البحث عن الطلب باستخدام `referenceId`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+### الأخطاء [#get-esim-order-errors]
+| HTTP | الرسالة |
+| --- | --- |
+| `400` | رسالة تحقق من الصحة، عندما لا ترسل أيًّا من `orderId` و`referenceId` أو ترسلهما معًا |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+## الحصول على طلبات eSIM [#get-esim-orders]
+تُعيد الطلبات التي قدّمتها عبر الـ API، بدءًا من الأحدث.
+
+**الطلب:** `GET /api/esim/orders`، مع رمز الوصول الخاص بك في ترويسة `Authorization`.
+
+| معامل الاستعلام | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `status` | string | لا | فقط الطلبات ذات هذه [الحالة](#order-statuses). |
+| `limit` | number | لا | الحد الأقصى لعدد الطلبات المُعادة. القيمة الافتراضية: `50`. |
+
+للعثور على طلب باستخدام مرجعك الخاص، استخدم [الحصول على طلب eSIM](#get-esim-order) مع `referenceId`. لا تقبل نقطة النهاية هذه `referenceId`.
+
+### مثال على الطلب [#usage---fetch-a-list-of-esim-orders]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/orders?status=PENDING&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/orders', {
+    params: { status: 'PENDING', limit: 10 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### نموذج الاستجابة [#sample-response-4]
+```json
+{
+  "status": "success",
+  "data": {
+    "orders": [
+      {
+        "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+        "orderType": "api",
+        "status": "COMPLETED",
+        "total": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539,
+        "items": [
+          {
+            "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+            "packageId": "esim-cambodia-7days-1gb-all",
+            "package": "1 GB - 7 Days",
+            "type": "esim",
+            "price": 5,
+            "currency": "USD",
+            "createdAt": 1731837535,
+            "updatedAt": 1731837539
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+## إنشاء طلب إعادة شحن [#create-top-up-order]
+يضيف باقة إعادة شحن إلى شريحة eSIM يملكها عميلك بالفعل. يجب أن تدعم شريحة eSIM إعادة الشحن (قيمة `withTopUp` هي `true`)، ويجب أن تكون الباقة إحدى [باقات إعادة الشحن المتوافقة](/esims/esims#get-esim-compatible-top-ups) معها. يستعرض [مسار إعادة الشحن](/esims/topup-flow) العملية بأكملها.
+
+**الطلب:** `POST /api/esim/order/topup`، مع رمز الوصول الخاص بك في ترويسة `Authorization`.
+
+| حقل المحتوى | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `iccid` | string | نعم | قيمة ICCID لشريحة eSIM المطلوب إعادة شحنها. |
+| `packageId` | string | نعم | قيمة `packageId` لباقة إعادة شحن متوافقة. |
+| `referenceId` | string | لا | معرّفك الفريد الخاص للطلب. |
+
+### مثال على الطلب [#usage---create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### نموذج الاستجابة [#sample-response-1]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "0501aef3-7cf1-4b4c-a293-c03a6bd7a8ab",
+    "referenceId": "ref-topup-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731838277,
+    "updatedAt": 1731838280,
+    "items": [
+      {
+        "esimId": "22dcdb84-968b-415c-bb70-79e2f3ffc296",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731838277,
+        "updatedAt": 1731838280
+      }
+    ]
+  }
+}
+```
+
+### الأخطاء [#create-top-up-order-errors]
+| HTTP | الرسالة |
+| --- | --- |
+| `404` | eSIM not found, please make sure your have provided the correct ICCID or eSIM ID |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+| `500` | eSIM topup is unavailable for this eSIM, we are sorry for the inconvenience |
+
+يعني الخطأ الأخير أن شريحة eSIM لا تدعم إعادة الشحن. لا تُعِد المحاولة؛ واعرض على عميلك شريحة eSIM جديدة بدلًا من ذلك.
+
+## كائن الطلب [#the-order-object]
+| الحقل | النوع | الوصف |
+| --- | --- | --- |
+| `id` | string | معرّف الطلب. |
+| `referenceId` | string | معرّفك المرجعي، إن كنت قد أرسلته. |
+| `orderType` | string | `api` للطلبات المقدّمة عبر الـ API. |
+| `status` | string | [حالة الطلب](#order-statuses). |
+| `total` | number | إجمالي المبلغ المخصوم من رصيدك. |
+| `currency` | string | عملة `total`، على سبيل المثال `USD`. |
+| `createdAt`، `updatedAt` | number | طوابع زمنية Unix بالثواني. |
+| `items` | array | إدخال واحد لكل شريحة eSIM أو إعادة شحن في الطلب. |
+| `items[].esimId` | string | معرّف شريحة eSIM. استخدمه مع [`POST /api/esim/apply`](/esims/esims#generate-esim-profile). |
+| `items[].packageId` | string | الباقة المطلوبة. |
+| `items[].package` | string | اسم الباقة. |
+| `items[].type` | string | نوع العنصر، `esim`. |
+| `items[].price`، `items[].currency` | number، string | سعر العنصر. |
+
+## حالات الطلب [#order-statuses]
+| الحالة | المعنى |
+| --- | --- |
+| `PENDING` | الطلب قيد المعالجة. |
+| `COMPLETED` | اكتمل الطلب. |
+| `REQUIRE_ACTION` | يتطلب الطلب إجراءً قبل أن يكتمل. |
+| `CANCELLED` | أُلغي الطلب. |
+| `REFUNDED` | تم استرداد قيمة الطلب. |
+| `ARCHIVED` | أُرشف الطلب. |

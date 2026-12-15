@@ -1,0 +1,102 @@
+---
+title: "Webhookverificatie"
+sidebarTitle: "Verificatie"
+description: "Controleer de header X-Roamify-Signature bij elke Roamify-webhook en voldoe aan de vereisten voor HTTPS en een response binnen 3 seconden."
+---
+
+Iedereen die uw webhook-URL kent, kan er een request naartoe sturen. Verifieer de header `X-Roamify-Signature` bij elke request, zodat u alleen reageert op events die echt van Roamify komen en onderweg niet zijn gewijzigd. Op deze pagina staat wat uw endpoint moet doen en hoe u de handtekening controleert.
+
+## Vereisten voor het endpoint [#pre-requisites]
+
+1. **HTTPS.** Uw webhook-endpoint moet bereikbaar zijn via HTTPS, zodat de gegevens tijdens het transport versleuteld zijn.
+2. **Geldig SSL-certificaat.** Het certificaat moet geldig en vertrouwd zijn.
+3. **Snelle response.** Antwoord binnen 3 seconden met `200 OK` om de webhook te bevestigen. Als uw endpoint niet binnen die tijd antwoordt, probeert Roamify de webhook tot 3 keer opnieuw met toenemende intervallen.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Uw endpoint
+    R->>E: POST event
+    alt 200 OK binnen 3 seconden
+        E-->>R: 200 OK
+        Note over R: Afgeleverd, geen nieuwe poging
+    else Geen response op tijd
+        loop Tot 3 nieuwe pogingen, met toenemende intervallen
+            R->>E: POST hetzelfde event opnieuw
+        end
+    end
+```
+
+Door de nieuwe pogingen kan hetzelfde event u meer dan eens bereiken. Maak uw verwerking idempotent.
+
+## Verificatieproces [#verification-process]
+
+`X-Roamify-Signature` is de hex-gecodeerde HMAC-SHA256 van de ruwe request-body, berekend met uw geheime webhooksleutel. Zodra een request uw endpoint bereikt:
+
+1. Lees de ruwe request-body als bytes, vóór enige JSON-parsing.
+2. Lees de header `X-Roamify-Signature`.
+3. Bereken de HMAC-SHA256 van de ruwe body met uw geheime webhooksleutel, als hexstring.
+4. Vergelijk deze met de header via een vergelijking in constante tijd.
+5. Als ze niet overeenkomen, weigert u de request, bijvoorbeeld met `401`. Als ze wel overeenkomen, retourneert u `200 OK` en verwerkt u het event.
+
+<Callout type="warn">
+Bereken de handtekening over exact de bytes die u hebt ontvangen. Als u de JSON parset en opnieuw serialiseert, kunnen spaties of de volgorde van sleutels veranderen en komt de handtekening niet meer overeen.
+</Callout>
+
+### Voorbeeldcode voor verificatie [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Voor een volledige handler die het event verifieert, bevestigt en in de wachtrij zet, zie de [voorbeeldhandler](/webhooks/overview#sample-webhook-flow).

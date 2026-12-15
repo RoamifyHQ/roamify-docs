@@ -1,0 +1,87 @@
+---
+title: "كيفية بيع شرائح eSIM في تطبيقك"
+sidebarTitle: "بيع شرائح eSIM في تطبيقك"
+description: "دليل خطوة بخطوة لبيع شرائح eSIM الخاصة بالسفر في تطبيقك باستخدام Roamify API: ابحث عن باقة، واطلبها، وأنشئ ملف التعريف، وشاركه، وتتبّع الاستهلاك."
+---
+
+يرشدك هذا الدليل عبر أقصر مسار من رمز الوصول إلى شريحة eSIM يمكن لعميلك تثبيتها. يستخدم نقاط النهاية نفسها الموجودة في الصفحات المرجعية، لذا اتبع الروابط للاطلاع على كل حقل واستجابة.
+
+```mermaid
+sequenceDiagram
+    participant App as تطبيقك
+    participant API as Roamify API
+    participant C as العميل
+    App->>API: GET /api/esim/packages
+    API-->>App: الباقات
+    App->>API: POST /api/esim/order
+    API-->>App: طلب يتضمن esimId لكل شريحة eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: ملف تعريف eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: رابط التثبيت ورمز الوصول
+    App->>C: أرسل رابط التثبيت
+    API--)App: خطافات الويب للحالة والاستهلاك
+```
+
+## قبل أن تبدأ [#before-you-start]
+
+1. سجّل في [Roamify Partner Portal](https://partner.getroamify.com/sign-up) وانسخ رمز الوصول من **API Keys** (يُطلق عليه Partner Portal اسم API Key).
+2. ابنِ التكامل على بيئة التطوير، `https://api-dev.getroamify.com`. انتقل إلى `https://api.getroamify.com` عند الإطلاق.
+3. أرسل `Authorization: Bearer <token>` مع كل طلب. راجع [المصادقة](/authentication).
+
+## 1. ابحث عن الباقة [#1-find-the-package]
+
+استدعِ [`GET /api/esim/countries`](/esims/countries) لعرض الوجهات التي يمكنك البيع فيها. ثم استعلم عبر [`GET /api/esim/packages`](/esims/packages)، ممرِّرًا قيمة `name` المُعادة كـ `country` أو قيمة `code` المُعادة كـ `countryCode`.
+
+الباقات مقسّمة إلى صفحات: مرّر `page` و`pageSize`، وكرّر الاستدعاء عندما تحتاج إلى الكتالوج الكامل. يمكنك أيضًا التصفية حسب `geography` و`days` و`gbs` و`isUnlimited`. احتفظ بقيمة `packageId` للباقة التي يختارها عميلك.
+
+لعرض الأسعار بعملة عميلك، استخدم [API أسعار الصرف](/exchange-rates/overview).
+
+## 2. قدّم الطلب [#2-place-the-order]
+
+يمكنك تقديم الطلب بطريقتين. تأخذ كلتاهما مصفوفة `items` من `{ packageId, quantity }` وقيمة `referenceId` اختيارية خاصة بك.
+
+| | الطلب ثم التطبيق | الطلب الفوري |
+| --- | --- | --- |
+| نقطة النهاية | `POST /api/esim/order`، ثم `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| الاستدعاءات | اثنان | واحد: تحتوي الاستجابة على شرائح eSIM مباشرةً |
+| استخدمه عندما | تريد إنشاء شريحة eSIM لاحقًا، أو تحتاج الباقة إلى تاريخ سفر | تريد شريحة eSIM فورًا |
+| ملاحظات | يُعيد قيمة `esimId` لكل شريحة eSIM، والتي تمرّرها إلى `/apply` | اضبط مهلة العميل على 60 ثانية على الأقل، لأن وقت التنفيذ يختلف بحسب ما تطلبه |
+
+تُدفع الطلبات من رصيد الشريك. تحقّق منه باستخدام [`GET /api/balance`](/esims/balance)، أو اشترك في [خطافات الويب الخاصة برصيد الشريك](/webhooks/types/partner-balance).
+
+<Callout type="info">
+أرسل قيمة `referenceId` مع كل طلب. يجب أن تكون فريدة بين طلباتك (يُعيد التكرار الخطأ `409`)، ويمكنك البحث عن الطلب باستخدام `GET /api/esim/order?referenceId=...`. إذا انتهت مهلة طلب، فابحث عنه قبل إرساله مرة أخرى. راجع [إعادة المحاولة وعدم التكرار](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. أنشئ ملف تعريف eSIM [#3-generate-the-esim-profile]
+
+تخطَّ هذه الخطوة إذا استخدمت الطلب الفوري.
+
+بخلاف ذلك، استدعِ [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) مع قيمة `esimId` من عناصر الطلب، أو مع قيمة `referenceId` للطلب لإنشاء جميع شرائح eSIM الخاصة به دفعة واحدة. تحتوي الاستجابة على ملف تعريف eSIM.
+
+إذا كانت الباقة تتطلب تاريخ سفر (قيمة `requirements.travelDate` هي `true`)، فأرسل أيضًا `startDate` بالتنسيق `YYYY-MM-DD`. لا يقبل الطلب الفوري `startDate`، لذا استخدم أسلوب الطلب ثم التطبيق لهذه الباقات. إذا طلبت إحداها طلبًا فوريًا رغم ذلك، فسيُنشأ الطلب مع ذلك: تحمل استجابة `400` كائن `recovery` يتضمن `orderId` و`referenceId`، وتُكمل العملية باستخدام `POST /api/esim/apply`.
+
+## 4. سلّم شريحة eSIM للعميل [#4-give-the-customer-the-esim]
+
+أنشئ رابط تثبيت باستخدام [`POST /api/esim/link`](/esims/esims-link) وأرسله إلى عميلك. تتضمن الاستجابة الرابط ورمز وصول وعنوان URL جاهزًا للمشاركة عبر WhatsApp.
+
+للتحقق مما إذا كان هاتف عميلك يدعم eSIM، استخدم [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. تتبّع الاستهلاك وأعد الشحن [#5-track-usage-and-top-up]
+
+اقرأ البيانات المتبقية باستخدام `GET /api/esim/usage?iccid=...`، والتفصيل اليومي باستخدام `GET /api/esim/usage/details?iccid=...`. راجع [eSIM](/esims/esims).
+
+عندما يحتاج عميلك إلى مزيد من البيانات، اتبع [مسار إعادة الشحن](/esims/topup-flow). لا تعمل إعادة الشحن إلا مع شرائح eSIM التي تدعمها (قيمة `withTopUp` هي `true`).
+
+## 6. استمع إلى الأحداث [#6-listen-for-events]
+
+بدلًا من الاستعلام الدوري، اضبط عنوان URL لخطاف الويب ودع Roamify تُرسل إليك الإشعارات. ترسل Roamify أحداثًا موقَّعة لـ [حالة eSIM](/webhooks/types/esim-status) و[استهلاك eSIM](/webhooks/types/esim-usage) و[رصيد الشريك](/webhooks/types/partner-balance) و[طلبات التسويق بالعمولة](/webhooks/types/affiliate-orders) و[المبالغ المستردة](/webhooks/types/refund). راجع [خطافات الويب](/webhooks/overview).
+
+تحقّق من كل طلب باستخدام الترويسة `X-Roamify-Signature` (HMAC-SHA256)، وأجِب بـ `200 OK` خلال 3 ثوانٍ. راجع [التحقق من خطافات الويب](/webhooks/verification).
+
+## إذا حدث خطأ ما [#if-something-goes-wrong]
+
+- ابحث عن الحالة والرسالة في [أخطاء API](/errors).
+- إذا لم يتمكن عميلك من استخدام شريحة eSIM، فقدّم [طلب استرداد](/esims/refunds). يراجعه فريق دعم Roamify، ولا يتم الاسترداد إلا بعد الموافقة.
+- لأي أمر آخر، راسلنا على [support@getroamify.com](mailto:support@getroamify.com) أو راجع [الأسئلة الشائعة](/faq).

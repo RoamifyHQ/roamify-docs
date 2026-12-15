@@ -1,0 +1,102 @@
+---
+title: "Webhook doğrulama"
+sidebarTitle: "Doğrulama"
+description: "Her Roamify webhook'unda X-Roamify-Signature başlığını kontrol edin ve HTTPS ile 3 saniyelik yanıt gereksinimlerini karşılayın."
+---
+
+Webhook URL'nizi bilen herkes ona istek gönderebilir. Yalnızca gerçekten Roamify'dan gelen ve yolda değiştirilmemiş olaylara göre işlem yapmak için her istekte `X-Roamify-Signature` başlığını doğrulayın. Bu sayfa, uç noktanızın ne yapması gerektiğini listeler ve imzanın nasıl kontrol edileceğini gösterir.
+
+## Uç nokta gereksinimleri [#pre-requisites]
+
+1. **HTTPS.** Verilerin aktarım sırasında şifrelenmesi için webhook uç noktanıza HTTPS üzerinden erişilebilmelidir.
+2. **Geçerli SSL sertifikası.** Sertifika geçerli ve güvenilir olmalıdır.
+3. **Hızlı yanıt.** Webhook'un alındığını onaylamak için 3 saniye içinde `200 OK` ile yanıt verin. Uç noktanız bu süre içinde yanıt vermezse Roamify webhook'u artan aralıklarla en fazla 3 kez yeniden dener.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Uç noktanız
+    R->>E: Olayı POST eder
+    alt 3 saniye içinde 200 OK
+        E-->>R: 200 OK
+        Note over R: Teslim edildi, yeniden deneme yok
+    else Zamanında yanıt yok
+        loop Artan aralıklarla en fazla 3 yeniden deneme
+            R->>E: Aynı olayı yeniden POST eder
+        end
+    end
+```
+
+Yeniden denemeler nedeniyle aynı olay size birden fazla kez ulaşabilir. İşlemenizi idempotent yapın.
+
+## Doğrulama süreci [#verification-process]
+
+`X-Roamify-Signature`, webhook gizli anahtarınızla hesaplanmış, ham istek gövdesinin onaltılık (hex) kodlu HMAC-SHA256 değeridir. Bir istek uç noktanıza ulaşır ulaşmaz:
+
+1. Herhangi bir JSON ayrıştırmasından önce ham istek gövdesini bayt olarak okuyun.
+2. `X-Roamify-Signature` başlığını okuyun.
+3. Ham gövdenin HMAC-SHA256 değerini webhook gizli anahtarınızla onaltılık bir dize olarak hesaplayın.
+4. Sabit zamanlı bir karşılaştırma kullanarak başlıkla karşılaştırın.
+5. Eşleşmiyorlarsa isteği reddedin; örneğin `401` ile. Eşleşiyorlarsa `200 OK` döndürün ve olayı işleyin.
+
+<Callout type="warn">
+İmzayı aldığınız baytların tam olarak aynısı üzerinden hesaplayın. JSON'u ayrıştırıp yeniden serileştirmek boşlukları veya anahtar sırasını değiştirebilir ve imza artık eşleşmez.
+</Callout>
+
+### Örnek doğrulama kodu [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Olayı doğrulayan, onaylayan ve kuyruğa alan eksiksiz bir işleyici için [örnek işleyiciye](/webhooks/overview#sample-webhook-flow) bakın.

@@ -1,0 +1,102 @@
+---
+title: "Проверка вебхуков"
+sidebarTitle: "Проверка"
+description: "Проверяйте заголовок X-Roamify-Signature в каждом вебхуке Roamify и выполняйте требования к HTTPS и ответу в течение 3 секунд."
+---
+
+Любой, кто знает URL вашего вебхука, может отправить на него запрос. Проверяйте заголовок `X-Roamify-Signature` в каждом запросе, чтобы обрабатывать только события, которые действительно пришли от Roamify и не были изменены по пути. На этой странице перечислено, что должен делать ваш эндпоинт, и показано, как проверить подпись.
+
+## Требования к эндпоинту [#pre-requisites]
+
+1. **HTTPS.** Эндпоинт вебхука должен быть доступен по HTTPS, чтобы данные шифровались при передаче.
+2. **Действительный SSL-сертификат.** Сертификат должен быть действительным и доверенным.
+3. **Быстрый ответ.** Отвечайте `200 OK` в течение 3 секунд, чтобы подтвердить получение вебхука. Если эндпоинт не ответит за это время, Roamify повторит отправку вебхука до 3 раз с увеличивающимися интервалами.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Ваш эндпоинт
+    R->>E: POST события
+    alt 200 OK в течение 3 секунд
+        E-->>R: 200 OK
+        Note over R: Доставлено, без повтора
+    else Нет ответа вовремя
+        loop До 3 повторов с увеличивающимися интервалами
+            R->>E: Повторный POST того же события
+        end
+    end
+```
+
+Из-за повторов одно и то же событие может прийти к вам несколько раз. Сделайте обработку идемпотентной.
+
+## Процесс проверки [#verification-process]
+
+`X-Roamify-Signature` — это HMAC-SHA256 необработанного тела запроса в шестнадцатеричном виде, вычисленный с помощью вашего секретного ключа вебхука. Как только запрос поступает на ваш эндпоинт:
+
+1. Прочитайте необработанное тело запроса как байты, до разбора JSON.
+2. Прочитайте заголовок `X-Roamify-Signature`.
+3. Вычислите HMAC-SHA256 необработанного тела с помощью секретного ключа вебхука в виде шестнадцатеричной строки.
+4. Сравните результат с заголовком с помощью сравнения за постоянное время.
+5. Если значения не совпадают, отклоните запрос, например с кодом `401`. Если совпадают, верните `200 OK` и обработайте событие.
+
+<Callout type="warn">
+Вычисляйте подпись по тем байтам, которые вы получили. Разбор JSON и повторная сериализация могут изменить пробелы или порядок ключей, и подпись перестанет совпадать.
+</Callout>
+
+### Пример кода проверки [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Полный обработчик, который проверяет подпись, подтверждает получение и ставит событие в очередь, приведён в разделе [Пример обработчика](/webhooks/overview#sample-webhook-flow).
