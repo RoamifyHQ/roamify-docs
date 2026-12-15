@@ -4,7 +4,7 @@
 //   npm run sync:spec -- <path-or-url>
 //   npm run sync:spec -- -            (read the specification from standard input)
 //
-// The API reference (/api-reference/), the .md copies and Ask AI are all generated from this one
+// The API reference (/api-reference/) and the .md copies are both generated from this one
 // file, so updating it updates them all. It refuses anything that is not an OpenAPI 3 document with
 // paths, and lists the operations that were added or removed, so links to them can be checked.
 import { readFile, writeFile } from 'node:fs/promises';

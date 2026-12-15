@@ -42,7 +42,7 @@ async function withAccordionTitles(
 }
 
 /**
- * One Orama index, shared by the search dialog (/api/search/), Ask AI and the docs MCP server.
+ * One Orama index, shared by the search dialog (/api/search/) and the docs MCP server.
  * Each page is tagged Guides or API reference, so search can filter by either.
  */
 export const searchServer = createFromSource(source, {
