@@ -82,6 +82,11 @@ export type DocsPage = ReturnType<typeof source.getPages>[number];
  * True for an English page and for a real translation (`page.<lang>.mdx`). False for the English
  * copy that stands in for a page with no translation: the loader lists one in every language, with
  * the English file's path and data.
+ *
+ * The OpenAPI pages come in with the shared locale `$`, but the loader copies them into each
+ * language's storage and gives every page object that language as its `locale`, so `$` never
+ * reaches here. They count as English pages, and as stand-ins elsewhere, because the API
+ * reference is not translated.
  */
 export function isTranslated(page: { locale?: string; path: string }): boolean {
   if (!page.locale || page.locale === defaultLanguage) return true;

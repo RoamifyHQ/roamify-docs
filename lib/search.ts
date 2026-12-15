@@ -121,6 +121,10 @@ export function searchLanguages(): string[] {
 /**
  * The exported index of one language, in the shape the static search client reads. The full export
  * holds every language (about 2 MB each), so the dialog fetches only the ones it needs.
+ *
+ * For an i18n source, `export()` returns `{ type: 'i18n', data: { <locale>: <raw index> } }`, and
+ * `staticClient({ locale })` reads `data[locale]`, so keeping one locale in that same shape is
+ * enough for the client.
  */
 export async function searchIndexOf(lang: string): Promise<Response> {
   const exported = (await searchServer.export()) as { type: string; data: Record<string, unknown> };
