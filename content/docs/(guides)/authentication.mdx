@@ -1,63 +1,69 @@
 ---
 title: "Authentication"
+description: "Authenticate Roamify API requests with a Bearer access token from the Partner Portal, rotate it, and handle authentication errors."
 ---
 
-Roamify API uses Bearer token authentication. Send your access token in the `Authorization` header for every authenticated request.
+The Roamify API uses Bearer token authentication. Send your access token in the `Authorization` header of every request to an authenticated endpoint. This page shows how to get the token, how to send it, and what the API returns when authentication fails.
 
-## Table of Contents
-- [Authentication](#authentication)
-- [Authentication Flow](#authentication-flow)
-- [Access Token Policy](#access-token-policy)
-- [Token Rotation](#token-rotation)
-- [Usage - how to use your Access Token](#usage---how-to-use-your-access-token)
+## Get your access token [#authentication-flow]
 
-## Authentication Flow
-1. **Get Access Token**: Retrieve your Access Token (called API Key in the portal) from [Roamify Partner Portal](https://partner.getroamify.com/sign-in).
-2. **Choose environment**:
-    - Development: `https://api-dev.getroamify.com`
-    - Production: `https://api.getroamify.com`
-3. **Use Access Token**: Include the token in the `Authorization` header as `Bearer <token>`.
+1. Sign in to the [Roamify Partner Portal](https://partner.getroamify.com/sign-in).
+2. Open **API Keys** and copy your access token. The Partner Portal calls it an API Key.
+3. Choose the environment you want to call:
 
-## Access Token Policy
-Your Access Token is long-lived and does not expire automatically. It remains valid until you rotate it in the Partner Portal.
+| Environment | Base URL |
+| --- | --- |
+| Development | `https://api-dev.getroamify.com` |
+| Production | `https://api.getroamify.com` |
 
-## Token Rotation
-You can rotate your Access Token in the Roamify Partner Portal under `API Keys`. After rotation, the old token is immediately invalidated.
+Call the API from your server, and keep the token out of client-side code and source control.
 
-## Usage - how to use your Access Token
-Here is an example of how you can use your Access Token to make requests to Roamify eSIM API.
+## Send the token [#usage---how-to-use-your-access-token]
+
+Add the header `Authorization: Bearer <token>` to each request. This example reads your balance:
 
 ```bash tab="curl"
 curl --request GET \
---url 'https://api-dev.getroamify.com/api/esim/countries' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json' \
+  --url 'https://api-dev.getroamify.com/api/balance' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
 ```
 
-```javascript tab="javascript"
-const axios = require('axios');
-
-axios.get('https://api-dev.getroamify.com/api/esim/countries', {
-    headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
-    }
-})
-.then(response => {
-    console.log(response.data);
-})
-.catch(error => {
-    console.error(error);
+```javascript tab="JavaScript"
+const response = await fetch('https://api-dev.getroamify.com/api/balance', {
+  headers: {
+    Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+  },
 });
+
+console.log(await response.json());
 ```
 
-## Response and Error Handling
-Authentication itself is header-based, so response payloads depend on the endpoint you call.
+A few endpoints are public and need no token: [`GET /api/health`](/health), [`GET /api/esim/countries`](/esims/countries) and [`GET /api/insurance/countries`](/insurance/countries).
 
-Common status codes:
-- `200`: Request accepted.
-- `401`: Missing token, malformed `Authorization` header, or invalid/rotated token.
-- `403`: Token is valid but does not have permission for the requested action.
-- `500`: Internal server error. Retry the request with backoff or contact support if the issue persists.
+## Token lifetime [#access-token-policy]
 
-For exact response schema, check each endpoint reference page.
+Your access token is long-lived and does not expire on its own. It stays valid until you rotate it.
+
+## Token rotation
+
+To replace your token, rotate it in the Partner Portal under **API Keys**. The old token stops working immediately, so update every service that uses it at the same time.
+
+## Authentication errors [#response-and-error-handling]
+
+When authentication fails, the API answers before it runs the endpoint, with a body like this:
+
+```json
+{
+  "message": "Unauthorized, please make sure your have provided the correct api key",
+  "status": "failed"
+}
+```
+
+| HTTP | When | `message` |
+| --- | --- | --- |
+| `401` | The `Authorization` header is missing or malformed, or the token is disabled. | Unauthorized, please make sure your have provided the correct api key |
+| `404` | The token is not recognised, for example because it was mistyped or rotated. | API key not found, please make sure you have provided a valid API key |
+| `403` | The token is valid but is not allowed to use this endpoint. | API key does not have permission to access this resource, please make sure your API key has the correct permissions |
+| `429` | The token's usage limit or rate limit was reached. | API key usage exceeded or rate limited, please try again later |
+
+On the [refund endpoints](/esims/refunds#errors) these errors also carry a `code`. Each endpoint's own errors are listed on its page and collected in [API errors](/errors).

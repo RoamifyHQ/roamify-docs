@@ -1,8 +1,10 @@
 ---
-title: "eSIM API - Manage eSIMs"
+title: "Manage eSIMs"
 sidebarTitle: "eSIMs"
-description: "Manage eSIMs after ordering: use the esimId of each eSIM to generate an eSIM profile ready for your customer."
+description: "Generate eSIM profiles after you order, look up eSIMs, check data usage, find compatible top-ups, view package history and send SMS."
 ---
+
+Use these endpoints after you place an [eSIM order](/esims/orders#create-esim-order). They turn each ordered eSIM into an installable profile for your customer, then let you look the eSIM up, track its usage and find top-ups for it.
 
 <Callout type="idea">
 Try these requests live in the API reference, with your own access token:
@@ -16,743 +18,681 @@ Try these requests live in the API reference, with your own access token:
 - [Send SMS](/api-reference/esims/send-esim-sms/)
 </Callout>
 
-## Table of Contents
-- [Generate eSIM Profile](#generate-esim-profile)
-- [Get eSIM Usage](#get-esim-usage)
-- [Get eSIM Usage Details](#get-esim-usage-details)
-- [Get eSIM Compatible Top-ups](#get-esim-compatible-top-ups)
-- [Get eSIM Packages History](#get-esim-packages-history)
-- [Get eSIM By ICCID](#get-esim-by-iccid)
-- [Get eSIM By eSIMID](#get-esim-by-esimid)
-- [Send SMS](#send-sms)
-- [Get eSIMs List](#get-esims-list)
+## How eSIMs are identified
 
-## Generate eSIM Profile
-After you placed an order for eSIMs, you will get a dedicated ID called `esimId` for each eSIM.You can use this ID to generate a eSIM profile and ready to be used by your customers.
+Three IDs point to an eSIM. Each endpoint below says which one it takes.
 
-Alternatively, if you placed an order with `referenceId`, you can use this ID to bulk generate eSIM profiles for all eSIMs in the order.
+| ID | Where it comes from | Use it to |
+| --- | --- | --- |
+| `esimId` | Roamify returns one per eSIM when you place an order. | Generate the profile, and retrieve the eSIM if generation times out. |
+| `iccid` | Assigned when the profile is generated. | Look the eSIM up, check usage, find top-ups, view history and send SMS. |
+| `referenceId` | Your own ID, sent when you created the order. | Generate profiles for, or list, every eSIM in that order. |
 
-To apply an eSIM profile, you need to send a `POST` request to the `/api/esim/apply` endpoint.
+Every endpoint on this page needs your access token in the `Authorization: Bearer <token>` header. See [Authentication](/authentication). The examples call the development environment, `https://api-dev.getroamify.com`. In production, use `https://api.getroamify.com`.
+
+## Generate eSIM profile
+Generate the installable profile (QR code, LPA code and quick-install links) for an eSIM you ordered.
+
+`POST /api/esim/apply`
+
+Send **exactly one** of `esimId` and `referenceId`:
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `esimId` | string | One of the two | Generates the profile of one eSIM. |
+| `referenceId` | string | One of the two | Generates the profiles of every eSIM in the order you created with this `referenceId`. The response is then an array. |
+| `startDate` | string | When the package's `requirements.travelDate` is `true` | The customer's travel start date, as `YYYY-MM-DD` (for example `2026-07-01`). It must be at least two days after today. |
+
+Generating a profile can take a while. If it is not ready in time, the request fails and you fetch the eSIM again by its `esimId`:
+
+```mermaid
+sequenceDiagram
+    participant App as Your app
+    participant R as Roamify
+    App->>R: POST /api/esim/apply with esimId
+    alt Profile ready
+        R-->>App: 200 with the eSIM and its profile
+    else Still processing or timed out
+        R-->>App: "eSIM is still pending processing"
+        App->>R: GET /api/esim?esimId=...
+        R-->>App: 200 with the eSIM and its profile
+    end
+```
 
 <Callout type="warn">
-    If you created an order with `referenceId`, you can use the `referenceId` to generate eSIM profiles for all eSIMs in the order.
-    You can use the `esimId` to generate a single eSIM profile.
+Profile generation can take up to 90 seconds. Set your request timeout to at least 90 seconds.
 </Callout>
-<Callout type="warn">
-    Due to server load, the eSIM profile generation can take up to 90 seconds. Please make sure the timeout of your request is set to at least 90 seconds.
-</Callout>
-<Callout type="warn">
-    `startDate` is required for packages where `requirements.travelDate` is `true`. Use ISO 8601 format (for example, `2026-07-01`).
-    For full endpoint details, see [Generate eSIM Profile](https://roamify.apidog.io/generate-esim-profile-12947632e0).
-</Callout>
+
 <Callout type="error">
-    If your request times out or failed with a error message stating: "eSIM is still pending processing",
-    please send a follow up request to /esim?esimId=YOUR_ESIM_ID to retrieve the eSIM.
+If the request times out, or fails with the message "eSIM is still pending processing", do not order again. Retrieve the eSIM with [Get eSIM by eSIM ID](#get-esim-by-esimid).
 </Callout>
 
-The request body should contain the following parameters:
-- `esimId`: The ID of the eSIM. This is a required field of type `string`.
-- `referenceId`: The reference ID of the eSIM order. This is an optional field of type `string`. If you do not provide a reference ID, the API will generate a single eSIM profile for the provided `esimId`.
-- `startDate`: Travel start date in ISO 8601 format. This is a conditional field required only when `requirements.travelDate` is `true`.
-
-### Usage - generate eSIM profile
-Here is an example of how you can apply an eSIM profile using Roamify eSIM API.
+### Example request [#usage---generate-esim-profile]
 
 ```bash tab="curl"
 curl --request POST \
---url 'https://api-dev.getroamify.com/api/esim/apply' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json' \
---data '{
-    "esimId": "eSIM ID"
-}'
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
 ```
 
 ```javascript tab="javascript"
-const axios = require('axios');
-
-axios.post('https://api-dev.getroamify.com/api/esim/apply', {
-    esimId: 'eSIM ID'
-}, {
-    headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
-    }
-})
-.then(response => {
-    console.log(response.data);
-})
-.catch(error => {
-    console.error(error);
+const response = await fetch('https://api-dev.getroamify.com/api/esim/apply', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' }),
+  signal: AbortSignal.timeout(90_000),
 });
+const { data: esim } = await response.json();
 ```
 
-### Sample Response with esimId
+### Example response with esimId [#sample-response-with-esimid]
+`data` is the [eSIM object](#the-esim-object). Give your customer `esim.qrCodeUrl`, or the `esim.iosQuickInstall` and `esim.androidQuickInstall` links, to install it. To share it as a hosted page instead, use [eSIMs Link](/esims/esims-link).
+
 ```json
 {
-	"status": "success",
-	"data": {
-		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
-		"iccid": "894000000000029365",
-		"status": "READY",
-		"activation": "first-use",
-		"withTopUp": true,
-		"withHotspot": true,
-		"withDataRoaming": true,
-		"withDestinationInstall": false,
-		"withUsageCheck": true,
-		"esim": {
-			"lpaCode": "LPA:1$lpa.roamify.com$TEST",
-			"smdpAddress": "lpa.roamify.com",
-			"activationCode": "TEST",
-			"qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
-			"pin": "",
-			"puk": "",
-			"number": "",
-			"iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
-            "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
-		},
-		"apn": {
-			"apnAutomatic": true,
-			"apnName": "",
-			"apnUsername": "",
-			"apnPassword": ""
-		},
-		"data": {
-			"isUnlimited": false
-		},
-		"call": {
-			"withCall": false,
-			"callType": "all"
-		},
-		"sms": {
-			"withSMS": false,
-			"smsType": "all"
-		},
-		"notes": [],
-		"createdAt": 1731837539,
-		"updatedAt": 1731837987,
-		"expiredAt": 1763373985
-	}
+  "status": "success",
+  "data": {
+    "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "iccid": "894000000000029365",
+    "status": "READY",
+    "activation": "first-use",
+    "withTopUp": true,
+    "withHotspot": true,
+    "withDataRoaming": true,
+    "withDestinationInstall": false,
+    "withUsageCheck": true,
+    "esim": {
+      "status": "READY",
+      "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+      "smdpAddress": "lpa.roamify.com",
+      "activationCode": "TEST",
+      "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+      "pin": "",
+      "puk": "",
+      "number": "",
+      "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+      "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+    },
+    "apn": {
+      "apnAutomatic": true,
+      "apnName": "",
+      "apnUsername": "",
+      "apnPassword": ""
+    },
+    "data": {
+      "isUnlimited": false
+    },
+    "call": {
+      "withCall": false,
+      "callType": "all"
+    },
+    "sms": {
+      "withSMS": false,
+      "smsType": "all"
+    },
+    "requirements": {
+      "travelDate": false
+    },
+    "notes": [],
+    "createdAt": 1731837539,
+    "updatedAt": 1731837987,
+    "expiredAt": 1763373985
+  }
 }
 ```
-### Sample Response with referenceId (array of eSIMs)
+
+### Example response with referenceId [#sample-response-with-referenceid-array-of-esims]
+With `referenceId`, `data` is an array with one [eSIM object](#the-esim-object) per eSIM in the order. The object below is shortened; each one has every field shown above.
+
 ```json
 {
-	"status": "success",
-	"data": [
-      {
-        "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
-        "iccid": "894000000000029365",
+  "status": "success",
+  "data": [
+    { "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec", "iccid": "894000000000029365", "status": "READY" }
+  ]
+}
+```
+
+### Errors [#errors-generate-esim-profile]
+- `400` with `{ "error": "..." }`: you sent both `esimId` and `referenceId`, or neither.
+- `404`: no eSIM or order of your account matches the ID.
+- "eSIM is still pending processing": the profile is not ready yet. Retrieve it with [Get eSIM by eSIM ID](#get-esim-by-esimid).
+- "This eSIM requires a travel start date": the package needs `startDate`, and it is missing or not in `YYYY-MM-DD` format. A `startDate` less than two days after today is refused as well.
+
+## The eSIM object
+
+Generate eSIM profile, Get eSIM by ICCID, Get eSIM by eSIM ID and Get eSIMs list all return eSIMs in this shape.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | The `esimId`. |
+| `iccid` | string | The ICCID of the eSIM. |
+| `status` | string | `NEW`, `READY`, `INSTALLED`, `REVOKED`, `EXPIRED` or `UNKNOWN`. |
+| `activation` | string | When the validity period starts, for example `first-use`. |
+| `withTopUp` | boolean | Whether the eSIM can be topped up. |
+| `withHotspot`, `withDataRoaming`, `withDestinationInstall` | boolean | Package features. |
+| `withUsageCheck` | boolean | Whether [usage](#get-esim-usage) can be checked. If `false`, `notes` explains what to do instead. |
+| `esim` | object | The installable profile: `status` (`PENDING` while it is still being generated), `lpaCode`, `smdpAddress`, `activationCode`, `qrCodeUrl`, `pin`, `puk`, `number`, `iosQuickInstall` and `androidQuickInstall`. |
+| `apn` | object | APN settings: `apnAutomatic`, `apnName`, `apnUsername` and `apnPassword`. |
+| `data` | object | `isUnlimited`. |
+| `call`, `sms` | object | `withCall` and `callType`; `withSMS` and `smsType`. |
+| `requirements` | object | What the package needs when you generate the profile, for example `travelDate`. |
+| `notes` | array | Extra instructions for this eSIM. Show them to your customer. |
+| `createdAt`, `updatedAt`, `expiredAt` | number | Unix timestamps in seconds. |
+
+## Get eSIM by ICCID
+Retrieve one eSIM by its ICCID.
+
+`GET /api/esim`
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | string | Yes, unless you send `esimId` | The ICCID of the eSIM. |
+
+<Callout type="warn">
+`GET /api/esim` takes either `iccid` or `esimId`, never both.
+</Callout>
+
+### Example request [#usage---fetch-an-esim]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: esim } = await response.json();
+```
+
+### Example response [#sample-response-4]
+`data` is the [eSIM object](#the-esim-object). A `404` means no eSIM of your account has that ICCID.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "iccid": "894000000000029365",
+    "status": "READY",
+    "activation": "first-use",
+    "withTopUp": true,
+    "withHotspot": true,
+    "withDataRoaming": true,
+    "withDestinationInstall": false,
+    "withUsageCheck": true,
+    "esim": {
+      "status": "READY",
+      "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+      "smdpAddress": "lpa.roamify.com",
+      "activationCode": "TEST",
+      "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+      "pin": "",
+      "puk": "",
+      "number": "",
+      "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+      "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+    },
+    "apn": {
+      "apnAutomatic": true,
+      "apnName": "",
+      "apnUsername": "",
+      "apnPassword": ""
+    },
+    "data": {
+      "isUnlimited": false
+    },
+    "call": {
+      "withCall": false,
+      "callType": "all"
+    },
+    "sms": {
+      "withSMS": false,
+      "smsType": "all"
+    },
+    "requirements": {
+      "travelDate": false
+    },
+    "notes": [],
+    "createdAt": 1731837539,
+    "updatedAt": 1731838043,
+    "expiredAt": 1732442794
+  }
+}
+```
+
+## Get eSIM by eSIM ID [#get-esim-by-esimid]
+Retrieve one eSIM by its `esimId`. Use it to recover when [Generate eSIM profile](#generate-esim-profile) times out or answers "eSIM is still pending processing".
+
+`GET /api/esim`
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `esimId` | string | Yes, unless you send `iccid` | The ID of the eSIM. |
+
+If the profile is still being generated, the request waits for it for a short time. If it is still not ready, the request fails with "eSIM is still pending processing": wait a few seconds and try again. If you never generated the profile, the request fails and asks you to call [Generate eSIM profile](#generate-esim-profile) first.
+
+### Example request [#usage---fetch-an-esim-by-esim-id]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim?esimId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const esimId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+const response = await fetch(
+  `https://api-dev.getroamify.com/api/esim?esimId=${encodeURIComponent(esimId)}`,
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: esim } = await response.json();
+```
+
+### Example response [#sample-response-5]
+The response is the same as for [Get eSIM by ICCID](#sample-response-4).
+
+## Get eSIMs list
+List the eSIMs of your account, or every eSIM of one order.
+
+`GET /api/esims`
+
+All parameters are optional.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `status` | string | No | Only eSIMs with this status: `NEW` (not processed yet), `READY` (ready to download), `INSTALLED`, `REVOKED`, `EXPIRED` or `UNKNOWN`. |
+| `limit` | number | No | The most eSIMs to return. Defaults to `50`. |
+| `referenceId` | string | No | Only the eSIMs of the order you created with this `referenceId`. |
+
+<Callout type="warn">
+The response shape depends on `referenceId`:
+
+- Without it, `data` is an array of [eSIM objects](#the-esim-object). eSIMs whose profile has not been generated yet (no ICCID) are left out, so you can get fewer than `limit` eSIMs.
+- With it, `status` and `limit` are ignored and `data` is an object, `{ "esims": [ ... ] }`, with every eSIM of the order. An unknown `referenceId` answers `404` "Order not found".
+</Callout>
+
+### Example request [#usage---fetch-a-list-of-esims]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esims?status=READY&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const params = new URLSearchParams({ status: 'READY', limit: '20' });
+const response = await fetch(`https://api-dev.getroamify.com/api/esims?${params}`, {
+  headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` },
+});
+const { data: esims } = await response.json();
+```
+
+### Example response [#sample-response-6]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+      "iccid": "894000000000029365",
+      "status": "READY",
+      "activation": "first-use",
+      "withTopUp": true,
+      "withHotspot": true,
+      "withDataRoaming": true,
+      "withDestinationInstall": false,
+      "withUsageCheck": true,
+      "esim": {
         "status": "READY",
-        "activation": "first-use",
-        "withTopUp": true,
-        "withHotspot": true,
-        "withDataRoaming": true,
-        "withDestinationInstall": false,
-        "withUsageCheck": true,
-        "esim": {
-            "lpaCode": "LPA:1$lpa.roamify.com$TEST",
-            "smdpAddress": "lpa.roamify.com",
-            "activationCode": "TEST",
-            "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
-            "pin": "",
-            "puk": "",
-            "number": "",
-            "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
-            "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
-        },
-        "apn": {
-            "apnAutomatic": true,
-            "apnName": "",
-            "apnUsername": "",
-            "apnPassword": ""
-        },
-        "data": {
-            "isUnlimited": false
-        },
-        "call": {
-            "withCall": false,
-            "callType": "all"
-        },
-        "sms": {
-            "withSMS": false,
-            "smsType": "all"
-        },
-        "notes": [],
-        "createdAt": 1731837539,
-        "updatedAt": 1731837987,
-        "expiredAt": 1763373985
+        "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+        "smdpAddress": "lpa.roamify.com",
+        "activationCode": "TEST",
+        "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+        "pin": "",
+        "puk": "",
+        "number": "",
+        "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+        "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+      },
+      "apn": {
+        "apnAutomatic": true,
+        "apnName": "",
+        "apnUsername": "",
+        "apnPassword": ""
+      },
+      "data": {
+        "isUnlimited": false
+      },
+      "call": {
+        "withCall": false,
+        "callType": "all"
+      },
+      "sms": {
+        "withSMS": false,
+        "smsType": "all"
+      },
+      "requirements": {
+        "travelDate": false
+      },
+      "notes": [],
+      "createdAt": 1731837539,
+      "updatedAt": 1731838043,
+      "expiredAt": 1732442794
+    }
+  ]
+}
+```
+
+## Get eSIM usage
+Check how much data, SMS and voice an eSIM has left.
+
+`GET /api/esim/usage`
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | string | Yes | The ICCID of the eSIM. |
+
+<Callout type="warn">
+Check `withUsageCheck` on the eSIM first. If it is `false`, usage cannot be checked through the API, and the eSIM's `notes` explain how your customer can check it.
+</Callout>
+
+To be notified of usage instead of polling, see the [eSIM usage event](/webhooks/types/esim-usage).
+
+### Example request [#usage---fetch-esim-usage]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: usage } = await response.json();
+```
+
+### Example response [#sample-response]
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
+    "iccid": "894000000000029365",
+    "status": "INSTALLED",
+    "startedAt": 1732442794,
+    "expiredAt": 1732442794,
+    "allowedData": 1024,
+    "remainingData": 924,
+    "allowedSms": 0,
+    "remainingSms": 0,
+    "allowedVoice": 0,
+    "remainingVoice": 0
+  }
+}
+```
+
+| Field | Description |
+| --- | --- |
+| `startedAt`, `expiredAt` | Start and end of the validity period, as Unix timestamps in seconds. |
+| `allowedData`, `remainingData` | Data included in the package, and data left. |
+| `allowedSms`, `remainingSms` | SMS included, and SMS left. |
+| `allowedVoice`, `remainingVoice` | Voice included, and voice left. |
+
+If usage cannot be read, the request fails with "Usage not available or found": either the eSIM has used all its data or it was not found.
+
+## Get eSIM usage details
+Get the same usage as [Get eSIM usage](#get-esim-usage), plus the data used per day and location.
+
+`GET /api/esim/usage/details`
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | string | Yes | The ICCID of the eSIM. |
+
+The `withUsageCheck` rule above applies here too.
+
+### Example request [#usage---fetch-esim-usage-1]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage/details?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/usage/details?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: usage } = await response.json();
+```
+
+### Example response [#sample-response-1]
+`dataUsages` lists the data used, by `date` (`YYYYMMDD`) and `location`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
+    "iccid": "894000000000029365",
+    "status": "INSTALLED",
+    "startedAt": 1732442794,
+    "expiredAt": 1732442794,
+    "allowedData": 1024,
+    "remainingData": 924,
+    "allowedSms": 0,
+    "remainingSms": 0,
+    "allowedVoice": 0,
+    "remainingVoice": 0,
+    "dataUsages": [
+      {
+        "date": "20250102",
+        "usage": 10000,
+        "location": "United Kingdom"
+      },
+      {
+        "date": "20250103",
+        "usage": 20000,
+        "location": "United Kingdom"
       }
-	]
-}
-```
-
-## Get eSIM Usage
-To get the usage details of an eSIM, you need to send a `GET` request to the `/api/esim/usage` endpoint.
-
-<Callout type="warn">
-    Watch out property "withUsageCheck", if it is set to false, usage check won't be supported, find instructions in the notes property
-</Callout>
-
-The parameters required for this endpoint are:
-- `iccid`: The ICCID of the eSIM. This is a required field of type `string`.
-
-### Usage - fetch eSIM usage
-Here is an example of how you can get the usage details of an eSIM using Roamify eSIM API.
-
-```bash tab="curl"
-curl --request GET \
---url 'https://api-dev.getroamify.com/api/esim/usage?iccid=ICCID' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json'
-```
-
-```javascript tab="javascript"
-const axios = require('axios');
-
-axios.get('https://api-dev.getroamify.com/api/esim/usage?iccid=ICCID', {
-    headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
-    }
-})
-.then(response => {
-    console.log(response.data);
-})
-.catch(error => {
-    console.error(error);
-});
-```
-
-### Sample Response
-```json
-{
-	"status": "success",
-	"data": {
-        "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
-		"iccid": "894000000000029365",
-        "status": "INSTALLED",
-		"startedAt": 1732442794,
-		"expiredAt": 1732442794,
-		"allowedData": 1024,
-		"remainingData": 924,
-		"allowedSms": 0,
-		"remainingSms": 0,
-		"allowedVoice": 0,
-		"remainingVoice": 0
-	}
-}
-```
-
-## Get eSIM Usage Details
-To get the usage details of an eSIM, you need to send a `GET` request to the `/api/esim/usage/details` endpoint.
-
-<Callout type="warn">
-    Watch out property "withUsageCheck", if it is set to false, usage check won't be supported, find instructions in the notes property
-</Callout>
-
-The parameters required for this endpoint are:
-- `iccid`: The ICCID of the eSIM. This is a required field of type `string`.
-
-### Usage - fetch eSIM usage
-Here is an example of how you can get the usage details of an eSIM using Roamify eSIM API.
-
-```bash tab="curl"
-curl --request GET \
---url 'https://api-dev.getroamify.com/api/esim/usage/details?iccid=ICCID' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json'
-```
-
-```javascript tab="javascript"
-const axios = require('axios');
-
-axios.get('https://api-dev.getroamify.com/api/esim/usage/details?iccid=ICCID', {
-headers: {
-'Authorization': 'Bearer {access token here}',
-'Content-Type': 'application/json'
-}
-})
-.then(response => {
-console.log(response.data);
-})
-.catch(error => {
-console.error(error);
-});
-```
-
-### Sample Response
-```json
-{
-	"status": "success",
-	"data": {
-        "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
-		"iccid": "894000000000029365",
-        "status": "INSTALLED",
-		"startedAt": 1732442794,
-		"expiredAt": 1732442794,
-		"allowedData": 1024,
-		"remainingData": 924,
-		"allowedSms": 0,
-		"remainingSms": 0,
-		"allowedVoice": 0,
-		"remainingVoice": 0,
-        "dataUsages": [
-          {
-            "date": "20250102",
-            "usage": 10000,
-            "location": "United Kingdom"
-          },
-          {
-            "date": "20250103",
-            "usage": 20000,
-            "location": "United Kingdom"
-          }
-        ]
-	}
-}
-```
-
-## Get eSIM Compatible Top-ups
-To get a list of compatible top-ups for an eSIM, you need to send a `GET` request to the `/api/esim/topup/packages` endpoint.
-
-The parameters required for this endpoint are:
-- `iccid`: The ICCID of the eSIM. This is a required field of type `string`.
-- `days`: The number of days for which the eSIM package is valid. This is an optional field of type `number`.
-- `gbs`: The amount of data in GB for which the eSIM package is valid. This is an optional field of type `number`.
-- `isUnlimited`: The flag to indicate if the eSIM package is unlimited. This is an optional field of type `boolean`.
-- `packageId`: The ID of the eSIM package. This is an optional field of type `string`.
-
-### Usage - fetch compatible top-ups
-Here is an example of how you can get a list of compatible top-ups for an eSIM using Roamify eSIM API.
-
-```bash tab="curl"
-curl --request GET \
---url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=ICCID' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json'
-```
-
-```javascript tab="javascript"
-const axios = require('axios');
-
-axios.get('https://api-dev.getroamify.com/api/esim/topup/packages?iccid=ICCID', {
-    headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
-    }
-})
-.then(response => {
-    console.log(response.data);
-})
-.catch(error => {
-    console.error(error);
-});
-```
-
-### Sample Response
-```json
-{
-	"status": "success",
-	"data": [
-		{
-			"packageId": "esim-cambodia-7days-1gb-all",
-			"package": "1 GB - 7 Days",
-			"plan": "data-only",
-			"activation": "first-use",
-			"day": 7,
-			"price": 5,
-			"withHotspot": true,
-			"withDataRoaming": true,
-			"withDestinationInstall": false,
-		    "withUsageCheck": true,
-			"apn": {
-				"apnAutomatic": true,
-				"apnName": "globaldata",
-				"apnUsername": "",
-				"apnPassword": ""
-			},
-			"data": {
-				"isUnlimited": false,
-				"dataAmount": 1024,
-				"dataUnit": "MB"
-			},
-			"call": {
-				"withCall": false,
-				"callType": "all",
-				"callAmount": -1,
-				"callUnit": ""
-			},
-			"sms": {
-				"withSMS": false,
-				"smsType": "all",
-				"smsAmount": -1,
-				"smsUnit": ""
-			},
-			"notes": []
-		}
     ]
+  }
 }
 ```
 
-## Get eSIM Packages History
-To get a history of eSIM packages applied to a eSIM, you need to send a `GET` request to the `/api/esim/history` endpoint.
+## Get eSIM compatible top-ups
+List the top-up packages you can add to an eSIM. Pass a returned `packageId` to [Create top-up order](/esims/orders#create-top-up-order). For the whole flow, see [Top-up flow](/esims/topup-flow).
 
-The parameters required for this endpoint are:
-- `iccid`: The ICCID of the eSIM. This is a required field of type `string`.
+`GET /api/esim/topup/packages`
 
-### Usage - fetch eSIM packages history
-Here is an example of how you can get a history of eSIM packages applied to an eSIM using Roamify eSIM API.
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | string | Yes | The ICCID of the eSIM. |
+| `days` | number | No | Only packages valid for exactly this many days. |
+| `gbs` | number | No | Only packages with exactly this much data, in GB. |
+| `isUnlimited` | boolean | No | Send `true` to return only unlimited packages. |
+| `packageId` | string | No | Only the package with this ID. Use it to check that one package fits the eSIM. |
+
+An empty `data` array means no top-up fits this eSIM.
+
+### Example request [#usage---fetch-compatible-top-ups]
 
 ```bash tab="curl"
 curl --request GET \
---url 'https://api-dev.getroamify.com/api/esim/history?iccid=ICCID' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json'
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
 ```
 
 ```javascript tab="javascript"
-const axios = require('axios');
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: topups } = await response.json();
+```
 
-axios.get('https://api-dev.getroamify.com/api/esim/history?iccid=ICCID', {
-    headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
+### Example response [#sample-response-2]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "plan": "data-only",
+      "activation": "first-use",
+      "day": 7,
+      "price": 5,
+      "withHotspot": true,
+      "withTopUp": true,
+      "withDataRoaming": true,
+      "withDestinationInstall": false,
+      "withUsageCheck": true,
+      "apn": {
+        "apnAutomatic": true,
+        "apnName": "globaldata",
+        "apnUsername": "",
+        "apnPassword": ""
+      },
+      "data": {
+        "isUnlimited": false,
+        "dataAmount": 1024,
+        "dataUnit": "MB"
+      },
+      "call": {
+        "withCall": false,
+        "callType": "all",
+        "callAmount": -1,
+        "callUnit": ""
+      },
+      "sms": {
+        "withSMS": false,
+        "smsType": "all",
+        "smsAmount": -1,
+        "smsUnit": ""
+      },
+      "requirements": {
+        "travelDate": false
+      },
+      "notes": []
     }
-})
-.then(response => {
-    console.log(response.data);
-})
-.catch(error => {
-    console.error(error);
-});
-```
-
-### Sample Response
-```json
-{
-	"status": "success",
-	"data": [
-		{
-			"esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
-			"packageId": "esim-cambodia-7days-1gb-all",
-			"package": "1 GB - 7 Days",
-			"type": "esim",
-			"price": 5,
-			"currency": "USD",
-			"createdAt": 1731837535,
-			"updatedAt": 1731837539
-		}
-	]
+  ]
 }
 ```
 
-## Get eSIM By ICCID
-To get an eSIM, you need to send a `GET` request to the `/api/esim` endpoint. 
+## Get eSIM packages history
+List the packages that were applied to an eSIM.
 
-<Callout type="warn">
-The `/api/esim` endpoint requires either `iccid` or `esimId`, but not both.
-</Callout>
+`GET /api/esim/history`
 
-The request body should contain the following parameters:
-- `iccid`: The ICCID of the eSIM. This is a required field of type `string`.
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | string | Yes | The ICCID of the eSIM. |
 
-### Usage - fetch an eSIM
-Here is an example of how you can get an eSIM using Roamify eSIM API.
+### Example request [#usage---fetch-esim-packages-history]
 
 ```bash tab="curl"
 curl --request GET \
---url 'https://api-dev.getroamify.com/api/esim?iccid=ICCID' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json'
+  --url 'https://api-dev.getroamify.com/api/esim/history?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
 ```
 
 ```javascript tab="javascript"
-const axios = require('axios');
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/history?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: history } = await response.json();
+```
 
-axios.get('https://api-dev.getroamify.com/api/esim?iccid=ICCID', {
-    headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
+### Example response [#sample-response-3]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "type": "esim",
+      "price": 5,
+      "currency": "USD",
+      "createdAt": 1731837535,
+      "updatedAt": 1731837539
     }
-})
-.then(response => {
-    console.log(response.data);
-})
-.catch(error => {
-    console.error(error);
-});
-```
-
-### Sample Response
-```json
-{
-	"status": "success",
-	"data": {
-		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
-		"iccid": "894000000000029365",
-		"status": "READY",
-		"activation": "first-use",
-		"withTopUp": true,
-		"withHotspot": true,
-		"withDataRoaming": true,
-		"withDestinationInstall": false,
-		"withUsageCheck": true,
-		"esim": {
-			"lpaCode": "LPA:1$lpa.roamify.com$TEST",
-			"smdpAddress": "lpa.roamify.com",
-			"activationCode": "TEST",
-			"qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
-			"pin": "",
-			"puk": "",
-			"number": "",
-			"iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
-            "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
-		},
-		"apn": {
-			"apnAutomatic": true,
-			"apnName": "",
-			"apnUsername": "",
-			"apnPassword": ""
-		},
-		"data": {
-			"isUnlimited": false
-		},
-		"call": {
-			"withCall": false,
-			"callType": "all"
-		},
-		"sms": {
-			"withSMS": false,
-			"smsType": "all"
-		},
-		"notes": [],
-		"createdAt": 1731837539,
-		"updatedAt": 1731838043,
-		"expiredAt": 1732442794
-	}
-}
-```
-
-## Get eSIM By eSIMID
-Sometimes the generate eSIM profile request may fail due to server load. In such cases, you can use the eSIM ID to retrieve the eSIM details immediately after the previous request.
-
-The request body should contain the following parameters:
-- `esimId`: The ID of the eSIM. This is a required field of type `string`.
-
-### Usage - fetch an eSIM by eSIM ID
-Here is an example of how you can get an eSIM using Roamify eSIM API.
-
-```bash tab="curl"
-curl --request GET \
---url 'https://api-dev.getroamify.com/api/esim?esimId=YOUR eSIMID' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json'
-```
-
-```javascript tab="javascript"
-const axios = require('axios');
-
-axios.get('https://api-dev.getroamify.com/api/esim?esimId=YOUR eSIMID', {
-headers: {
-'Authorization': 'Bearer {access token here}',
-'Content-Type': 'application/json'
-}
-})
-.then(response => {
-console.log(response.data);
-})
-.catch(error => {
-console.error(error);
-});
-```
-
-### Sample Response
-```json
-{
-	"status": "success",
-	"data": {
-		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
-		"iccid": "894000000000029365",
-		"status": "READY",
-		"activation": "first-use",
-		"withTopUp": true,
-		"withHotspot": true,
-		"withDataRoaming": true,
-		"withDestinationInstall": false,
-		"withUsageCheck": true,
-		"esim": {
-			"lpaCode": "LPA:1$lpa.roamify.com$TEST",
-			"smdpAddress": "lpa.roamify.com",
-			"activationCode": "TEST",
-			"qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
-			"pin": "",
-			"puk": "",
-			"number": "",
-			"iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
-            "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
-		},
-		"apn": {
-			"apnAutomatic": true,
-			"apnName": "",
-			"apnUsername": "",
-			"apnPassword": ""
-		},
-		"data": {
-			"isUnlimited": false
-		},
-		"call": {
-			"withCall": false,
-			"callType": "all"
-		},
-		"sms": {
-			"withSMS": false,
-			"smsType": "all"
-		},
-		"notes": [],
-		"createdAt": 1731837539,
-		"updatedAt": 1731838043,
-		"expiredAt": 1732442794
-	}
+  ]
 }
 ```
 
 ## Send SMS
-To send an SMS message to an eSIM, you need to send a `POST` request to the `/api/esim/sms` endpoint.
+Send a text message to an eSIM.
 
-<Callout type="warn">
-Both `iccid` and `message` are required in the request body.
-</Callout>
+`POST /api/esim/sms`
 
-The request body should contain the following parameters:
-- `iccid`: The ICCID of the eSIM. This is a required field of type `string`.
-- `message`: The message content to send. This is a required field of type `string`.
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | string | Yes | The ICCID of the eSIM. |
+| `message` | string | Yes | The text to send. |
 
-### Usage - send SMS
-Here is an example of how you can send an SMS to an eSIM using Roamify eSIM API.
+Not every eSIM can receive SMS. For an eSIM or destination that does not support it, the request fails with a message that says so.
+
+### Example request [#usage---send-sms]
 
 ```bash tab="curl"
 curl --request POST \
---url 'https://api-dev.getroamify.com/api/esim/sms' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json' \
---data '{
-    "iccid": "871003213213123131",
+  --url 'https://api-dev.getroamify.com/api/esim/sms' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
     "message": "Hello Customer!"
-}'
+  }'
 ```
 
 ```javascript tab="javascript"
-const axios = require('axios');
-
-axios.post('https://api-dev.getroamify.com/api/esim/sms', {
-    iccid: '871003213213123131',
-    message: 'Hello Customer!'
-}, {
-    headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
-    }
-})
-.then(response => {
-    console.log(response.data);
-})
-.catch(error => {
-    console.error(error);
+const response = await fetch('https://api-dev.getroamify.com/api/esim/sms', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ iccid: '894000000000029365', message: 'Hello Customer!' }),
 });
+const result = await response.json();
 ```
 
-## Get eSIMs List
-To get a list of eSIMs, you need to send a `GET` request to the `/api/esims` endpoint.
+### Example response
 
-There are no required parameters for this endpoint, but you can provide the following optional parameters:
-- `status`: The status of the eSIM orders. This is an optional field of type `string`. It can be any of the following values:
-  - `NEW`: New eSIM, not yet processed
-  - `READY`: eSIM is ready to be downloaded
-  - `INSTALLED`: eSIM has been installed
-  - `REVOKED`: eSIM has been revoked
-  - `EXPIRED`: eSIM has expired
-  - `UNKNOWN`: Unknown status
-
-- `limit`: The number of eSIM orders to return. This is an optional field of type `number`. The default value is `50`.
-- `referenceId`: The reference ID of the eSIM. This is an optional field of type `string`. It can be used to filter the eSIMs by reference ID.
-
-### Usage - fetch a list of eSIMs
-Here is an example of how you can get a list of eSIMs using Roamify eSIM API.
-
-```bash tab="curl"
-curl --request GET \
---url 'https://api-dev.getroamify.com/api/esims' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json'
-```
-
-```javascript tab="javascript"
-const axios = require('axios');
-
-axios.get('https://api-dev.getroamify.com/api/esims', {
-    headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
-    }
-})
-.then(response => {
-    console.log(response.data);
-})
-.catch(error => {
-    console.error(error);
-});
-```
-
-### Sample Response
 ```json
 {
-	"status": "success",
-	"data": [
-		{
-			"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
-			"iccid": "894000000000029365",
-			"status": "READY",
-			"activation": "first-use",
-			"withTopUp": true,
-			"withHotspot": true,
-			"withDataRoaming": true,
-			"withDestinationInstall": false,
-		    "withUsageCheck": true,
-			"esim": {
-				"lpaCode": "LPA:1$lpa.roamify.com$TEST",
-				"smdpAddress": "lpa.roamify.com",
-				"activationCode": "TEST",
-				"qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
-				"pin": "",
-				"puk": "",
-				"number": "",
-				"iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
-                "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
-			},
-			"apn": {
-				"apnAutomatic": true,
-				"apnName": "",
-				"apnUsername": "",
-				"apnPassword": ""
-			},
-			"data": {
-				"isUnlimited": false
-			},
-			"call": {
-				"withCall": false,
-				"callType": "all"
-			},
-			"sms": {
-				"withSMS": false,
-				"smsType": "all"
-			},
-			"notes": [],
-			"createdAt": 1731837539,
-			"updatedAt": 1731838043,
-			"expiredAt": 1732442794
-		}
-	]
+  "status": "success",
+  "message": "SMS sent to eSIM with ICCID 894000000000029365 successfully"
 }
 ```
+
+## Errors
+Errors from these endpoints have the form `{ "message": "...", "status": "failed" }`. Read `message` to see what went wrong.
+
+- A request that breaks a parameter rule (a missing required parameter, or both `iccid` and `esimId` on `GET /api/esim`) answers `400` with `{ "error": "..." }` instead.
+- `404` means no eSIM of your account matches the ID you sent.
+- `401`, `403` and `429` are authentication errors. See [Authentication](/authentication).

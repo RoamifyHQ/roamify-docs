@@ -1,38 +1,64 @@
 ---
-title: "API Errors"
-description: "Reference of Roamify API errors by HTTP status and module: authentication errors, refund error codes, voucher and insurance errors, with what each means and which ones to retry."
+title: "API errors"
+description: "Roamify API errors by HTTP status and module: response formats, authentication, eSIM order, refund, voucher and insurance errors, and which to retry."
 ---
 
-This page collects the errors documented across the Roamify API in one place, grouped by HTTP status and module. Each module page has the full error table next to its endpoints. Use this page to find an error message you received and decide what to do next.
-
-## Table of Contents
-- [Reading an error](#reading-an-error)
-- [Authentication errors](#authentication-errors)
-- [Which errors to retry](#which-errors-to-retry)
-- [Refund errors](#refund-errors)
-- [Voucher errors](#voucher-errors)
-- [Insurance errors](#insurance-errors)
+This page collects the Roamify API errors in one place, grouped by module. Use it to look up an error you received and decide what to do next. Each module page also lists its errors next to its endpoints.
 
 ## Reading an error
-Refund errors have the form `{ "message": "...", "status": "failed", "code": "..." }`, so you can branch on `code`. The voucher and insurance pages document the HTTP status and the `message` text for each error. Match on the status first and treat the message as human-readable text.
 
-## Authentication errors
-These apply to every endpoint. See [Authentication](/authentication#response-and-error-handling).
+Every error has an HTTP status code in the `4xx` or `5xx` range. Branch on the status first and treat the message as human-readable text. The body takes one of three forms:
 
-| HTTP | Meaning | What to do |
+| Form | When | Example |
 | --- | --- | --- |
-| `401` | Missing token, malformed `Authorization` header, or invalid or rotated token. | Send `Authorization: Bearer <token>` with the current token from the Partner Portal. A rotated token stops working immediately. |
-| `403` | The token is valid but does not have permission for the requested action. | Check that the feature is enabled for your API key. Contact support if it should be. |
-| `500` | Internal server error. | Retry with backoff, or contact support if it persists. |
+| `{ "message": "...", "status": "failed" }` | Most errors. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Every error on the [refund endpoints](/esims/refunds#errors). Branch on `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | A query parameter or body field fails validation before the endpoint runs (`400`), or an unexpected server error (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+The messages in the tables below are quoted exactly as the API sends them, including their typos.
 
 ## Which errors to retry
-- **`400`, `404`, `422`** describe the request itself. Fix the request instead of retrying it unchanged.
-- **`500`** and **`503`** are temporary: retry with backoff. The refund `500` codes say "Try again later", and the voucher `503` says to retry shortly or contact support.
-- **`502`** on `POST /api/insurance/apply` says in its message whether to try again later or to verify the traveller details. Issuance is not idempotent, so check the policy first; see [Retries and idempotency](/guides/retries-and-idempotency#insurance-issuance-is-not-idempotent).
-- **`409`** means the state of a resource conflicts with the request. Read the message before retrying. In particular, issuing an insurance policy is not idempotent: do not blindly retry `POST /api/insurance/apply` after a `409`. See [Retries and idempotency](/guides/retries-and-idempotency).
+
+| HTTP | What it means | What to do |
+| --- | --- | --- |
+| `400`, `404`, `422` | Something is wrong with the request itself. | Fix the request. Sending it again unchanged returns the same error. |
+| `401`, `403` | The token is missing, invalid or not allowed to do this. | Fix the token or ask support to enable the feature. See [Authentication errors](#authentication-errors). |
+| `409` | The resource is in a state that conflicts with the request, for example a `referenceId` that is already used. | Read the message before you retry. It often means an earlier attempt already succeeded. |
+| `429` | You hit a usage or rate limit. | Wait, then retry with backoff. |
+| `500`, `503` | A temporary failure on Roamify's side. | Retry with backoff, and contact support if it persists. |
+| `502` | Only on `POST /api/insurance/apply`: issuing the policy failed. | The message says whether to try again later or to verify the traveller details. Check the policy before you retry. |
+
+Retrying a request that creates something can create it twice. Read [Retries and idempotency](/guides/retries-and-idempotency) before you retry an order, a voucher batch or an insurance policy.
+
+## Authentication errors
+
+These can come from any authenticated endpoint. See [Authentication](/authentication#response-and-error-handling).
+
+| HTTP | Message | What to do |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Send `Authorization: Bearer <token>`. The header is missing or malformed, or the token is disabled. |
+| `404` | API key not found, please make sure you have provided a valid API key | The token is not recognised. Check for typos, and use the current token: a rotated token stops working immediately. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | The token is valid but not allowed to use this endpoint. Contact support if it should be. |
+| `429` | API key usage exceeded or rate limited, please try again later | Wait, then retry with backoff. |
+
+## eSIM order errors
+
+From [Orders](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` and `GET /api/esim/order`.
+
+| HTTP | Message |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+The travel start date error comes from the instant order, which cannot take a `startDate`. The order has already been created at that point, so the response also carries a `recovery` object with the `orderId`, the `referenceId` and a hint. Generate the eSIM with [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) and a `startDate` instead of ordering again.
 
 ## Refund errors
-From [Refunds](/esims/refunds#errors).
+
+From [Refunds](/esims/refunds#errors). Branch on `code`.
 
 | HTTP | `code` | Meaning |
 | --- | --- | --- |
@@ -47,8 +73,11 @@ From [Refunds](/esims/refunds#errors).
 | `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Only `esim` is supported. |
 | `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | A temporary failure. Try again later. |
 
+Authentication errors on the refund endpoints carry a `code` too: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` or `API_KEY_USAGE_EXCEEDED`.
+
 ## Voucher errors
-From [Vouchers](/esims/vouchers). The voucher endpoints are enabled per API key for selected partners.
+
+From [Vouchers](/esims/vouchers). The voucher endpoints are enabled per access token for selected partners.
 
 | HTTP | Message | Endpoints |
 | --- | --- | --- |
@@ -67,12 +96,14 @@ From [Vouchers](/esims/vouchers). The voucher endpoints are enabled per API key 
 | `500` | Failed to create, get or revoke vouchers, please try again later | All voucher endpoints |
 | `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Create vouchers |
 
-A voucher that belongs to another partner is reported as `404`, not `403`.
+The `400` messages in quotation marks are validation errors, so they arrive in an `error` field. A voucher that belongs to another partner returns `404`, not `403`.
 
 ## Insurance errors
+
 From [Insurance orders](/insurance/orders#errors), [policies](/insurance/policies#errors) and [packages](/insurance/packages#errors). Insurance is available to travellers who are citizens or residents of Saudi Arabia.
 
 ### Orders
+
 | HTTP | Message |
 | --- | --- |
 | `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
@@ -86,11 +117,22 @@ From [Insurance orders](/insurance/orders#errors), [policies](/insurance/policie
 An eSIM order ID returns `404` on the insurance order endpoint, even though the order exists.
 
 ### Applying and reading policies
+
 | HTTP | Message |
 | --- | --- |
-| `400` | This insurance package requires idNumber, passportNumber, dateOfBirth or phoneNumber, please provide insurer.idNumber, insurer.passportNumber, insurer.dateOfBirth (DD/MM/YYYY) or mobile (international format without the leading '+'). Each message names the one field that the package requires and you left out |
-| `400` | Invalid traveller name, nationality, idNumber, passportNumber, dateOfBirth, mobile or email |
-| `400` | Invalid startDate or endDate. Use DD/MM/YYYY, and make sure endDate is after startDate |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
 | `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
 | `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
 | `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
@@ -101,9 +143,10 @@ An eSIM order ID returns `404` on the insurance order endpoint, even though the 
 | `502` | Failed to issue the insurance policy, please try again later or contact support |
 | `502` | The insurance provider rejected the request, please verify the traveller details and try again |
 
-A policy that belongs to another partner is reported as `404`, not `403`.
+A policy that belongs to another partner returns `404`, not `403`.
 
 ### Packages
+
 | HTTP | Message |
 | --- | --- |
 | `404` | Insurance package not found, please make sure you have provided a valid packageId |

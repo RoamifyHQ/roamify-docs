@@ -1,39 +1,66 @@
 ---
-title: "Roamify Webhooks Verification"
+title: "Webhook verification"
 sidebarTitle: "Verification"
+description: "Check the X-Roamify-Signature header on every Roamify webhook and meet the HTTPS and 3-second response requirements."
 ---
 
-To ensure the security and reliability of Roamify Webhooks, we require that your webhook endpoint meets specific criteria. This document outlines the verification process and requirements for using Roamify Webhooks.
-Also, this is to protect against unauthorized access and ensure that only legitimate requests are processed.
+Anyone who knows your webhook URL can send it a request. Verify the `X-Roamify-Signature` header on every request so you only act on events that really come from Roamify and were not changed on the way. This page lists what your endpoint must do and shows how to check the signature.
 
-## Table of Contents
-- [Pre-requisites](#pre-requisites)
-- [Verification Process](#verification-process)
-  - [Sample Verification Code](#sample-verification-code)
+## Endpoint requirements [#pre-requisites]
 
-## Pre-requisites
-1. **Endpoint Accessibility**: Your webhook endpoint must be accessible over HTTPS. This ensures that all data transmitted between Roamify and your endpoint is encrypted and secure.
-2. **SSL Certificate**: The endpoint must have a valid SSL certificate. This is crucial for establishing trust and ensuring that the data is not tampered with during transmission.
-3. **Response Handling**: Your endpoint must respond with a 200 OK status code quickly (within 3 seconds) to acknowledge receipt of the webhook. This response is essential to confirm that the webhook was received successfully. If your endpoint does not respond within this time frame, Roamify will retry the webhook up to 3 times at increasing intervals.
+1. **HTTPS.** Your webhook endpoint must be reachable over HTTPS, so the data is encrypted in transit.
+2. **Valid SSL certificate.** The certificate must be valid and trusted.
+3. **Fast response.** Respond with `200 OK` within 3 seconds to acknowledge the webhook. If your endpoint does not respond in that time, Roamify retries the webhook up to 3 times at increasing intervals.
 
-## Verification Process
-As soon as the request hits your endpoint, you must verify the request to ensure it is coming from Roamify. This verification process includes:
-1. **Signature Verification**: Each webhook request will include a signature in the `X-Roamify-Signature` header. You must verify this signature using your secret key to ensure that the request is legitimate and has not been tampered with.
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Your endpoint
+    R->>E: POST event
+    alt 200 OK within 3 seconds
+        E-->>R: 200 OK
+        Note over R: Delivered, no retry
+    else No response in time
+        loop Up to 3 retries, at increasing intervals
+            R->>E: POST the same event again
+        end
+    end
+```
 
-### Sample Verification Code
+Because of retries, the same event can reach you more than once. Make your processing idempotent.
+
+## Verification process
+
+`X-Roamify-Signature` is the hex-encoded HMAC-SHA256 of the raw request body, computed with your webhook secret key. As soon as a request reaches your endpoint:
+
+1. Read the raw request body as bytes, before any JSON parsing.
+2. Read the `X-Roamify-Signature` header.
+3. Compute the HMAC-SHA256 of the raw body with your webhook secret key, as a hex string.
+4. Compare it with the header using a constant-time comparison.
+5. If they do not match, reject the request, for example with `401`. If they match, return `200 OK` and process the event.
+
+<Callout type="warn">
+Compute the signature over the exact bytes you received. Parsing the JSON and serialising it again can change spacing or key order, and the signature will no longer match.
+</Callout>
+
+### Sample verification code
+
 ```javascript tab="javascript"
 const crypto = require('crypto');
 
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
 function isValidSignature(rawBody, signature, secret) {
-  const computed = crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
-  return signature.length === computed.length && crypto.timingSafeEqual(Buffer.from(computed), Buffer.from(signature));
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
 const signature = req.headers['x-roamify-signature'] || '';
-const rawBody = req.rawBody || JSON.stringify(req.body);
 
-if (!isValidSignature(rawBody, signature, secret)) {
+if (!isValidSignature(req.body, signature, secret)) {
   throw new Error('Invalid signature');
 }
 ```
@@ -55,18 +82,21 @@ if (!hash_equals($computed, $signature)) {
 import hashlib
 import hmac
 import os
+
 from flask import request
 
 secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
-raw_body = request.get_data(as_text=True)
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
 signature = request.headers.get('X-Roamify-Signature', '')
 
 computed_signature = hmac.new(
     secret.encode('utf-8'),
-    raw_body.encode('utf-8'),
+    raw_body,
     hashlib.sha256,
 ).hexdigest()
 
 if not hmac.compare_digest(computed_signature, signature):
     raise Exception('Invalid signature')
 ```
+
+For a complete handler that verifies, acknowledges and queues the event, see the [example handler](/webhooks/overview#sample-webhook-flow).

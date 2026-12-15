@@ -1,8 +1,10 @@
 ---
-title: "eSIM API - Vouchers"
+title: "eSIM API: vouchers"
 sidebarTitle: "Vouchers"
-description: "Mint batches of redeemable voucher codes that each hand one eSIM to whoever redeems them. Available to selected partners, enabled per API key."
+description: "Mint batches of redeemable voucher codes that each hand one eSIM to whoever redeems them. Available to selected partners, enabled per access token."
 ---
+
+Use vouchers when you want to give away eSIMs without knowing who will use them. You mint a batch of codes, hand them out however you like, and each code becomes one eSIM for the person who redeems it.
 
 <Callout type="idea">
 Try these requests live in the API reference, with your own access token:
@@ -15,68 +17,60 @@ Try these requests live in the API reference, with your own access token:
 </Callout>
 
 <Callout type="warn">
-    **Selected partners only.** The voucher endpoints are not part of the standard partner surface. They are enabled per API key, together with an allow-list of the exact packages that key may mint vouchers for. If the feature is not enabled on your key, every endpoint on this page returns `403`. Contact [support@getroamify.com](mailto:support@getroamify.com) to have it enabled.
+**Selected partners only.** The voucher endpoints are not part of the standard partner API. Roamify enables them per access token (the Partner Portal calls it an API Key), together with an allow-list of the exact packages that token may mint vouchers for. If the feature is not enabled on your token, every endpoint on this page returns `403`. Contact [support@getroamify.com](mailto:support@getroamify.com) to have it enabled.
 </Callout>
 
-## Table of Contents
-- [How Vouchers Work](#how-vouchers-work)
-- [Access Requirements](#access-requirements)
-- [Create Vouchers](#create-vouchers)
-- [Get Vouchers](#get-vouchers)
-- [Get Voucher](#get-voucher)
-- [Get Voucher by Code](#get-voucher-by-code)
-- [Revoke Voucher](#revoke-voucher)
-- [The Voucher Object](#the-voucher-object)
-- [Voucher Statuses](#voucher-statuses)
+## How vouchers work
+A voucher is a redeemable code worth one eSIM. Unlike an [order](/esims/orders), a voucher is not tied to a traveller when you create it. You mint a batch, distribute the codes (gift cards, campaigns, hotel check-in, support goodwill), and the person who redeems a code claims the eSIM.
 
-## How Vouchers Work
-A voucher is a redeemable code that hands one eSIM to whoever holds it. Unlike [Orders](/esims/orders), a voucher is not tied to a traveller at creation time — you mint a batch, distribute the codes however you like (gift cards, campaigns, hotel check-in, support goodwill), and the eSIM is claimed later by the person who redeems it.
-
-Every voucher is backed by a real eSIM bundle that is created up front, so a batch is capped and is not free to mint. The voucher carries a `code` and a `redeemUrl` of the form `https://www.getroamify.com/voucher/{code}`. Give your customer either one — the code alone if they will type it, the URL if you are sending a link.
+Roamify creates the eSIM behind each voucher when you mint it, so a batch is capped at 10 vouchers. Each voucher has a `code` and a `redeemUrl` of the form `https://www.getroamify.com/voucher/{code}`. Give your customer the code if they will type it, or the URL if you are sending a link.
 
 ```mermaid
-graph TD;
-    A[Step 1: Create vouchers for an allowed packageId] --> B[Step 2: Distribute code or redeemUrl];
-    B --> C[Step 3: Customer redeems on the Roamify website];
-    C --> D[Voucher status becomes REDEEMED];
-    A --> E[Track the batch with GET /api/esim/vouchers];
-    E --> F[Revoke an unredeemed voucher if needed];
+sequenceDiagram
+    participant App as Your app
+    participant R as Roamify
+    participant C as Customer
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Vouchers with code and redeemUrl
+    App->>C: Send the code or redeemUrl
+    C->>R: Redeem on the Roamify website
+    Note over R: Voucher status becomes REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Voucher with its current status
 ```
 
-## Access Requirements
-Two separate checks run on every voucher request, both driven by your API key:
+## Access requirements
+Two checks run on voucher requests, both tied to your access token:
 
-| Check | Failure |
-| --- | --- |
-| The voucher feature is enabled on the API key | `403` - Voucher creation is not enabled for this API key |
-| The `packageId` is on the key's allow-list | `403` - This packageId is not allowed for voucher creation with this API key |
+| Check | Applies to | Error when it fails |
+| --- | --- | --- |
+| The voucher feature is enabled on your token | Every voucher endpoint | `403` Voucher creation is not enabled for this API key |
+| The `packageId` is on your token's allow-list | [Create vouchers](#create-vouchers) only | `403` This packageId is not allowed for voucher creation with this API key |
 
-The allow-list is an **allowlist**, not a filter: a key with no configured packages can mint nothing. The packages your key is allowed to use are agreed with Roamify when the feature is switched on — the API does not expose the list, so keep it on your side alongside your key.
+The allow-list grants access; it does not filter. A token with no packages on its list can mint nothing. You agree the allowed packages with Roamify when the feature is switched on. The API does not return the list, so keep a copy on your side.
 
-<Callout type="info">
-    Only [Create Vouchers](#create-vouchers) checks the package allow-list. The read endpoints and [Revoke Voucher](#revoke-voucher) only require the voucher feature to be enabled.
-</Callout>
+## Create vouchers
+Mints a batch of vouchers for one package.
 
-## Create Vouchers
-To mint a batch of vouchers, you need to send a `POST` request to the `/api/esim/vouchers` endpoint.
+`POST /api/esim/vouchers`. Requires your access token.
 
-You are required to provide the following parameters in the request body:
-- `packageId`: The ID of the eSIM package to mint vouchers for. This is a required field of type `string`. It must be one of the packages your API key is allowed to mint.
-- `quantity`: How many vouchers to mint. This is an optional field of type `number`. It must be a whole number between `1` and `10`. The default value is `1`.
-- `referenceId`: Your own identifier for this batch. This is an optional field of type `string`. It must not have been used for a previous batch.
-- `notes`: A free-text note stored on every voucher in the batch. This is an optional field of type `string`, and may be an empty string.
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Yes | The eSIM package to mint vouchers for. Must be on your token's allow-list. |
+| `quantity` | `integer` | No | How many vouchers to mint, from `1` to `10`. Defaults to `1`. |
+| `referenceId` | `string` | No | Your own identifier for the batch. Must not be empty, and must not match a previous batch. |
+| `notes` | `string` | No | A free-text note stored on every voucher in the batch. May be an empty string. |
 
 <Callout type="warn">
-    **Always send a `referenceId`.** Creating vouchers is not idempotent on its own — a retried request with no `referenceId` mints a whole second batch. The `referenceId` is what makes a retry safe: a repeat of a batch that already landed is rejected with `409`, and the vouchers that were created can be fetched with [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+**Always send a `referenceId`.** Creating vouchers is not idempotent on its own: a retried request without a `referenceId` mints a second batch. With a `referenceId`, a repeat of a batch that already went through returns `409`, and you can fetch the vouchers it created with [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
 </Callout>
 
-### Usage - create a batch of vouchers
-Here is an example of how you can create vouchers using Roamify eSIM API.
+### Example request [#usage---create-a-batch-of-vouchers]
 
 ```bash tab="curl"
 curl --request POST \
 --url 'https://api-dev.getroamify.com/api/esim/vouchers' \
---header 'Authorization: Bearer {{token}}' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
 --header 'Content-Type: application/json' \
 --data '{
     "packageId": "esim-global-one-year-365days-0gb-all",
@@ -96,7 +90,7 @@ axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
     notes: 'Spring campaign giveaway'
 }, {
     headers: {
-        'Authorization': 'Bearer {access token here}',
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
         'Content-Type': 'application/json'
     }
 })
@@ -108,7 +102,7 @@ axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
 });
 ```
 
-### Sample Response
+### Sample response
 A successful request returns `201 Created`.
 
 ```json
@@ -161,23 +155,28 @@ A successful request returns `201 Created`.
 ```
 
 ### Response fields
-- `referenceId`: The reference ID you sent, or an empty string if you did not send one.
-- `requestedQuantity`: How many vouchers you asked for.
-- `quantity`: How many vouchers were actually created.
-- `vouchers`: The vouchers that were created. See [The Voucher Object](#the-voucher-object).
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `referenceId` | `string` | The `referenceId` you sent, or an empty string if you sent none. |
+| `requestedQuantity` | `integer` | How many vouchers you asked for. |
+| `quantity` | `integer` | How many vouchers were actually created. |
+| `vouchers` | `array` | The vouchers created. See [the voucher object](#the-voucher-object). |
 
 <Callout type="warn">
-    A bulk mint spans several eSIM orders, so `quantity` can come back lower than `requestedQuantity` if the batch stopped part-way. Compare the two on every response. Do not retry the same call to make up the difference — the vouchers that did land are already yours, and are retrievable by `referenceId`. Mint the shortfall as a new batch with a new `referenceId`.
+A batch spans several eSIM orders, so `quantity` can be lower than `requestedQuantity` if the batch stopped part-way. Compare the two on every response. Do not retry the same request to make up the difference: the vouchers that were created are already yours, and you can fetch them by `referenceId`. Mint the shortfall as a new batch with a new `referenceId`.
 </Callout>
 
 ### Errors
+
 | HTTP status | Message |
 | --- | --- |
 | `400` | "packageId" is required |
 | `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
 | `400` | "quantity" must be greater than or equal to 1 |
 | `400` | "quantity" must be less than or equal to 10 |
-| `400` | Invalid quantity, please provide a whole number of at least 1 |
+| `400` | "referenceId" is not allowed to be empty |
 | `401` | Unauthorized, please make sure your have provided the correct api key |
 | `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
 | `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
@@ -185,26 +184,30 @@ A successful request returns `201 Created`.
 | `500` | Failed to create vouchers, please try again later |
 | `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
 
-## Get Vouchers
-To get a list of your vouchers, you need to send a `GET` request to the `/api/esim/vouchers` endpoint.
+## Get vouchers
+Lists your vouchers, newest first, with optional filters.
 
-There are no required parameters for this endpoint, but you can provide the following optional parameters:
-- `referenceId`: Return only the vouchers minted under this reference ID. This is an optional field of type `string`.
-- `status`: Return only the vouchers in this status. This is an optional field of type `string`. It must be one of `ACTIVE`, `REDEEMED`, or `CANCELLED`, in uppercase. See [Voucher Statuses](#voucher-statuses).
-- `packageId`: Return only the vouchers for this package. This is an optional field of type `string`.
-- `limit`: The maximum number of vouchers to return. This is an optional field of type `number`, and must be a whole number of at least `1`.
+`GET /api/esim/vouchers`. Requires your access token.
 
-Vouchers are returned newest first, sorted by `createdAt` descending. `limit` is applied after sorting, so it returns the most recent N vouchers. Omitting `limit` returns every matching voucher.
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | No | Return only the vouchers minted under this `referenceId`. |
+| `status` | `string` | No | Return only vouchers in this status: `ACTIVE`, `REDEEMED` or `CANCELLED`, in uppercase. See [voucher statuses](#voucher-statuses). |
+| `packageId` | `string` | No | Return only the vouchers for this package. |
+| `limit` | `integer` | No | The maximum number of vouchers to return, at least `1`. |
+
+Results are sorted by `createdAt`, newest first. `limit` applies after sorting, so it returns the most recent vouchers. Without `limit`, you get every matching voucher.
 
 <Callout type="info">
-    This endpoint is not paginated. If you mint large volumes, filter by `referenceId` per batch rather than listing everything.
+This endpoint is not paginated. If you mint large volumes, filter by `referenceId` to read one batch at a time.
 </Callout>
 
-### Usage - fetch a list of vouchers
+### Example request [#usage---fetch-a-list-of-vouchers]
+
 ```bash tab="curl"
 curl --request GET \
 --url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
---header 'Authorization: Bearer {{token}}' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
 --header 'Content-Type: application/json'
 ```
 
@@ -218,7 +221,7 @@ axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
         limit: 10
     },
     headers: {
-        'Authorization': 'Bearer {access token here}',
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
         'Content-Type': 'application/json'
     }
 })
@@ -230,7 +233,9 @@ axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
 });
 ```
 
-### Sample Response
+### Sample response
+`data.referenceId` echoes the `referenceId` you filtered on, or is an empty string if you did not filter by one.
+
 ```json
 {
 	"status": "success",
@@ -260,28 +265,33 @@ axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
 }
 ```
 
-`data.referenceId` echoes back the `referenceId` you filtered on, or an empty string if you did not filter by one.
-
 ### Errors
+
 | HTTP status | Message |
 | --- | --- |
 | `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
 | `400` | "limit" must be greater than or equal to 1 |
 | `401` | Unauthorized, please make sure your have provided the correct api key |
 | `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
 | `500` | Failed to get vouchers, please try again later |
 
-## Get Voucher
-To get a single voucher by its ID, you need to send a `GET` request to the `/api/esim/voucher/{voucherId}` endpoint.
+## Get voucher
+Returns one voucher by its ID.
 
-You are required to provide the following path parameter:
-- `voucherId`: The ID of the voucher, as returned in the voucher's `id` field. This is a required field of type `string`.
+`GET /api/esim/voucher/{voucherId}`. Requires your access token.
 
-### Usage - fetch a voucher by ID
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Yes | The voucher's `id`. |
+
+### Example request [#usage---fetch-a-voucher-by-id]
+
 ```bash tab="curl"
 curl --request GET \
 --url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
---header 'Authorization: Bearer {{token}}' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
 --header 'Content-Type: application/json'
 ```
 
@@ -292,7 +302,7 @@ const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
 
 axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
     headers: {
-        'Authorization': 'Bearer {access token here}',
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
         'Content-Type': 'application/json'
     }
 })
@@ -304,7 +314,9 @@ axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
 });
 ```
 
-### Sample Response
+### Sample response
+This voucher has been redeemed, so `redeemedAt` is set.
+
 ```json
 {
 	"status": "success",
@@ -330,6 +342,8 @@ axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
 ```
 
 ### Errors
+A voucher that belongs to another partner returns `404`, not `403`.
+
 | HTTP status | Message |
 | --- | --- |
 | `401` | Unauthorized, please make sure your have provided the correct api key |
@@ -337,23 +351,23 @@ axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
 | `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
 | `500` | Failed to get vouchers, please try again later |
 
-<Callout type="info">
-    A voucher belonging to another partner is reported as `404`, not `403`.
-</Callout>
+## Get voucher by code
+Returns one voucher by the code you handed out. Use it when a customer contacts you with only a code.
 
-## Get Voucher by Code
-To look a voucher up by the code you handed out, you need to send a `GET` request to the `/api/esim/voucher/code/{code}` endpoint. This is the endpoint to call when a customer contacts you holding only a code.
+`GET /api/esim/voucher/code/{code}`. Requires your access token.
 
-You are required to provide the following path parameter:
-- `code`: The voucher code. This is a required field of type `string`.
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `code` | `string` | Yes | The voucher code. |
 
-The code is normalised before it is matched: it is trimmed, upper-cased, and every character that is not a letter or digit is stripped. So `r7k2-m9qx-4b1d` and `R7K2M9QX4B1D` both resolve to the same voucher. After normalisation the code must be exactly **12 alphanumeric characters** — anything else is reported as `404`.
+Roamify normalises the code before matching it: it trims whitespace, converts it to uppercase and removes every character that is not a letter or digit. So `r7k2-m9qx-4b1d` and `R7K2M9QX4B1D` find the same voucher. After normalising, the code must be exactly **12 letters and digits**; anything else returns `404`.
 
-### Usage - fetch a voucher by code
+### Example request [#usage---fetch-a-voucher-by-code]
+
 ```bash tab="curl"
 curl --request GET \
 --url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
---header 'Authorization: Bearer {{token}}' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
 --header 'Content-Type: application/json'
 ```
 
@@ -364,7 +378,7 @@ const code = 'R7K2M9QX4B1D';
 
 axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
     headers: {
-        'Authorization': 'Bearer {access token here}',
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
         'Content-Type': 'application/json'
     }
 })
@@ -376,7 +390,8 @@ axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
 });
 ```
 
-### Sample Response
+### Sample response
+
 ```json
 {
 	"status": "success",
@@ -402,6 +417,7 @@ axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
 ```
 
 ### Errors
+
 | HTTP status | Message |
 | --- | --- |
 | `401` | Unauthorized, please make sure your have provided the correct api key |
@@ -409,23 +425,25 @@ axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
 | `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
 | `500` | Failed to get vouchers, please try again later |
 
-## Revoke Voucher
-To cancel a voucher and the eSIM behind it, you need to send a `PUT` request to the `/api/esim/voucher/{voucherId}/revoke` endpoint. Use it for a code that was distributed by mistake, leaked, or is no longer wanted.
+## Revoke voucher
+Cancels a voucher and the eSIM behind it. Use it for a code that was sent by mistake, has leaked, or is no longer wanted.
 
-You are required to provide the following path parameter:
-- `voucherId`: The ID of the voucher to revoke. This is a required field of type `string`.
+`PUT /api/esim/voucher/{voucherId}/revoke`. Requires your access token. No request body.
 
-No request body is required.
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Yes | The `id` of the voucher to revoke. |
 
 <Callout type="warn">
-    Revoking is permanent and cancels the underlying eSIM as well as the code. Only `ACTIVE` vouchers can be revoked — a voucher a customer has already redeemed cannot be taken back, and returns `409`.
+Revoking is permanent: it cancels both the code and the eSIM behind it. You can revoke only `ACTIVE` vouchers. A voucher that a customer has already redeemed cannot be taken back and returns `409`.
 </Callout>
 
-### Usage - revoke a voucher
+### Example request [#usage---revoke-a-voucher]
+
 ```bash tab="curl"
 curl --request PUT \
 --url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
---header 'Authorization: Bearer {{token}}' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
 --header 'Content-Type: application/json'
 ```
 
@@ -436,7 +454,7 @@ const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
 
 axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
     headers: {
-        'Authorization': 'Bearer {access token here}',
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
         'Content-Type': 'application/json'
     }
 })
@@ -448,7 +466,8 @@ axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`,
 });
 ```
 
-### Sample Response
+### Sample response
+
 ```json
 {
 	"status": "success",
@@ -460,6 +479,7 @@ axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`,
 ```
 
 ### Errors
+
 | HTTP status | Message |
 | --- | --- |
 | `401` | Unauthorized, please make sure your have provided the correct api key |
@@ -469,33 +489,32 @@ axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`,
 | `409` | Only active vouchers can be revoked, this voucher is no longer active |
 | `500` | Failed to revoke voucher, please try again later |
 
-## The Voucher Object
-Every voucher endpoint returns the same voucher shape.
+## The voucher object
+Create vouchers, get vouchers, get voucher and get voucher by code all return vouchers in this shape.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `id` | `string` | The ID of the voucher. Use it with [Get Voucher](#get-voucher) and [Revoke Voucher](#revoke-voucher). |
-| `code` | `string` | The 12-character redemption code. This is what you hand to your customer. |
+| `id` | `string` | The voucher ID. Use it with [get voucher](#get-voucher) and [revoke voucher](#revoke-voucher). |
+| `code` | `string` | The 12-character code you give your customer. |
 | `redeemUrl` | `string` | The redemption link, `https://www.getroamify.com/voucher/{code}`. |
-| `status` | `string` | The voucher's status. See [Voucher Statuses](#voucher-statuses). |
-| `referenceId` | `string` | The reference ID of the batch this voucher was minted in, or an empty string. |
-| `packageId` | `string` | The ID of the eSIM package the voucher is worth. |
-| `package` | `string` | The display name of the package, for example `1 GB - 365 Days`. |
+| `status` | `string` | The voucher status. See [voucher statuses](#voucher-statuses). |
+| `referenceId` | `string` | The `referenceId` of the batch, or an empty string. |
+| `packageId` | `string` | The eSIM package the voucher is worth. |
+| `package` | `string` | The package display name, for example `1 GB - 365 Days`. |
 | `destination` | `string` | The country or region the package covers. |
-| `price` | `number` | The price of the package. |
+| `price` | `number` | The package price. |
 | `currency` | `string` | The currency of `price`. Always `USD`. |
-| `esimId` | `string` | The ID of the eSIM backing this voucher. |
+| `esimId` | `string` | The ID of the eSIM behind the voucher. |
 | `orderId` | `string` | The ID of the order the eSIM was created under. |
 | `notes` | `string` | The note you stored on the batch, or an empty string. |
-| `redeemedAt` | `number \| null` | The Unix timestamp of redemption, or `null` if the voucher has not been redeemed. |
-| `createdAt` | `number` | The Unix timestamp of when the voucher was created. |
-| `updatedAt` | `number` | The Unix timestamp of when the voucher was last updated. |
+| `redeemedAt` | `number \| null` | Unix timestamp of redemption, or `null` if not redeemed yet. |
+| `createdAt` | `number` | Unix timestamp of when the voucher was created. |
+| `updatedAt` | `number` | Unix timestamp of the last change to the voucher. |
 
-## Voucher Statuses
-A voucher's `status` can be any of the following values:
+## Voucher statuses
 
 | Status | Meaning |
 | --- | --- |
-| `ACTIVE` | Minted and not yet claimed. The code can be redeemed, and the voucher can be revoked. |
-| `REDEEMED` | A customer has claimed the voucher. `redeemedAt` is set, and the voucher can no longer be revoked. |
-| `CANCELLED` | The voucher was revoked. The code and the eSIM behind it are dead. |
+| `ACTIVE` | Minted and not yet claimed. The code can be redeemed, and you can revoke the voucher. |
+| `REDEEMED` | A customer has claimed the voucher. `redeemedAt` is set, and you can no longer revoke it. |
+| `CANCELLED` | You revoked the voucher. The code and the eSIM behind it no longer work. |

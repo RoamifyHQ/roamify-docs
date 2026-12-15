@@ -1,7 +1,10 @@
 ---
-title: "Insurance API - Orders"
+title: "Insurance orders"
 sidebarTitle: "Orders"
+description: "Place an insurance order to reserve policies against your partner balance, then look up one order or list your insurance orders."
 ---
+
+Use these endpoints to buy insurance and to look up what you bought. An order reserves policies and charges your partner balance. You then issue each reserved policy for a named traveller on the [Policies](/insurance/policies) page.
 
 <Callout type="idea">
 Try these requests live in the API reference, with your own access token:
@@ -12,53 +15,69 @@ Try these requests live in the API reference, with your own access token:
 </Callout>
 
 <Callout type="warn">
-    **Eligibility: Saudi Arabia citizens and residents only.** Insurance packages may only be sold to travellers who are citizens or residents of Saudi Arabia.
+**Eligibility: Saudi Arabia citizens and residents only.** You may only sell insurance packages to travellers who are citizens or residents of Saudi Arabia.
 </Callout>
 
-## Table of Contents
-- [Create Insurance Order](#create-insurance-order)
-- [Get Insurance Order](#get-insurance-order)
-- [Get Insurance Orders](#get-insurance-orders)
+## How an insurance order works
 
-## Create Insurance Order
-To create an insurance order, you need to send a `POST` request to the `/api/insurance/order` endpoint.
+Ordering and issuing are two separate steps. The order reserves one policy for each unit of `quantity` and returns a `policyId` for each. Nothing is issued until you send the traveller's details for that `policyId`.
 
-An order **reserves** one policy per unit of quantity and debits your partner balance. It does not issue anything. Each reserved policy comes back with its own `policyId`, which you then issue against a named traveller with [`POST /api/insurance/apply`](/insurance/policies#apply-insurance).
+```mermaid
+sequenceDiagram
+    participant App as Your app
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: Charges your partner balance and reserves one policy per unit
+    R-->>App: Order with one policyId per reserved policy
+    loop For each policyId
+        App->>R: POST /api/insurance/apply with the traveller's details
+        R-->>App: Issued policy with its policy document link
+    end
+```
 
-You are required to provide the following parameters in the request body:
-- `items`: An array of insurance items you want to order. At least one item is required. Each item should contain the following details:
-    - `packageId`: The ID of the insurance package you want to order. This is a required field of type `string`.
-    - `quantity`: The number of policies to reserve for this package. This is a required field of type `number`, and must be an integer of at least `1`.
-- `referenceId`: The reference ID for the order. This is an optional field of type `string`. (Your custom reference ID for the order, if needed.)
+## Create insurance order
 
-<Callout type="warn">
-    Every `packageId` must start with `insurance-`. eSIM packages cannot be ordered through this endpoint; use `POST /api/esim/order` for those. The reverse also holds: insurance packages are rejected by the eSIM order endpoints.
-</Callout>
+Reserve one or more insurance policies and charge them to your partner balance.
 
-<Callout type="warn">
-    The total quantity across all items in a single order cannot exceed `5`.
-</Callout>
+`POST /api/insurance/order`
+
+**Auth:** access token in the `Authorization: Bearer` header. See [Authentication](/authentication).
+
+### Parameters
+
+Send a JSON body.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `items` | object[] | Yes | The packages to order. At least one item. |
+| `items[].packageId` | string | Yes | The package ID from [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages). Must start with `insurance-`. |
+| `items[].quantity` | integer | Yes | The number of policies to reserve for this package. At least `1`. |
+| `referenceId` | string | No | Your own reference for the order. Must be unique across all your orders, eSIM orders included. |
+
+Limits:
+
+- The total `quantity` across all items in one order cannot exceed `5`.
+- Every `packageId` must start with `insurance-`. Order eSIM packages with `POST /api/esim/order` instead. The reverse also holds: the eSIM order endpoints reject insurance packages.
 
 <Callout type="info">
-    `referenceId` must be unique across your orders. Reusing one returns `409`, which makes it a safe idempotency guard against double submission.
+Send a `referenceId` with every order. Reusing one returns `409`, so a retried request is rejected instead of creating a second order. If a request times out, look the order up by its `referenceId` before you send it again. See [Retries and idempotency](/guides/retries-and-idempotency).
 </Callout>
 
-### Usage - create an insurance order
-Here is an example of how you can create an insurance order using Roamify Insurance API.
+### Example request [#usage---create-an-insurance-order]
 
 ```bash tab="curl"
 curl --request POST \
---url 'https://api-dev.getroamify.com/api/insurance/order' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json' \
---data '{
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
     "items": [
         {
             "packageId": "insurance-saudi-arabia-individual-7days",
             "quantity": 1
         }
     ],
-    "referenceId": "Optional Reference ID"
+    "referenceId": "ref-123456"
 }'
 ```
 
@@ -72,10 +91,10 @@ axios.post('https://api-dev.getroamify.com/api/insurance/order', {
             quantity: 1
         }
     ],
-    referenceId: 'Optional Reference ID'
+    referenceId: 'ref-123456'
 }, {
     headers: {
-        'Authorization': 'Bearer {access token here}',
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
         'Content-Type': 'application/json'
     }
 })
@@ -83,34 +102,12 @@ axios.post('https://api-dev.getroamify.com/api/insurance/order', {
     console.log(response.data);
 })
 .catch(error => {
-    console.error(error);
+    console.error(error.response?.data ?? error);
 });
 ```
 
-### Response fields
-- `id`: The ID of the insurance order.
-- `referenceId`: The reference ID you provided, or an empty string.
-- `orderType`: How the order was placed. Always `api` for orders created through this endpoint.
-- `status`: The status of the order.
-- `total`: The total charged for the order.
-- `currency`: The currency of `total`.
-- `createdAt`: The Unix timestamp of when the order was created.
-- `updatedAt`: The Unix timestamp of when the order was last updated.
-- `items`: One entry per reserved policy. Each entry contains:
-    - `policyId`: The ID of the reserved policy. Pass this to `POST /api/insurance/apply`.
-    - `packageId`: The ID of the insurance package that was ordered.
-    - `package`: The display name of the package.
-    - `type`: The service type. Always `insurance`.
-    - `price`: The price of the package.
-    - `currency`: The currency of `price`.
-    - `createdAt`: The Unix timestamp of when the order was created.
-    - `updatedAt`: The Unix timestamp of when the order was last updated.
+### Example response [#sample-response]
 
-<Callout type="info">
-    A `quantity` of `2` produces two entries in `items`, sharing the same `packageId` but each with a distinct `policyId`. Issue each one separately.
-</Callout>
-
-### Sample Response
 ```json
 {
 	"status": "success",
@@ -139,54 +136,94 @@ axios.post('https://api-dev.getroamify.com/api/insurance/order', {
 }
 ```
 
+### Response fields
+
+All three endpoints on this page return orders in this shape.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | string | The order ID. |
+| `referenceId` | string | The reference you sent, or an empty string. |
+| `orderType` | string | How the order was placed. Always `api` for orders created through this endpoint. |
+| `status` | string | The order status, for example `COMPLETED`. |
+| `total` | number | The total charged for the order. |
+| `currency` | string | Currency of `total`. |
+| `createdAt` | number | Unix timestamp of when the order was created. |
+| `updatedAt` | number | Unix timestamp of when the order was last updated. |
+| `items` | object[] | One entry per reserved policy. |
+| `items[].policyId` | string | The reserved policy's ID. Send it to [`POST /api/insurance/apply`](/insurance/policies#apply-insurance). |
+| `items[].packageId` | string | The ID of the package ordered. |
+| `items[].package` | string | The package's display name. |
+| `items[].type` | string | The service type. Always `insurance`. |
+| `items[].price` | number | The package price. |
+| `items[].currency` | string | Currency of `price`. Always `USD`. |
+| `items[].createdAt` | number | Unix timestamp of when the order was created. |
+| `items[].updatedAt` | number | Unix timestamp of when the order was last updated. |
+
+<Callout type="info">
+`items` has one entry per policy, not per package. A `quantity` of `2` gives two entries with the same `packageId`, each with its own `policyId`. Issue each one separately.
+</Callout>
+
 ### Errors
+
 | HTTP status | Message |
 | --- | --- |
+| `400` | A request validation message in the `error` field, for example `"items" is required` or `"quantity" must be greater than or equal to 1` |
 | `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
-| `400` | Invalid quantity, please make sure your have provided the correct quantity |
 | `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
 | `400` | Missing required fields, please provide all required fields according to the documentation |
 | `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
 | `409` | Insufficient partner balance, please recharge it first before placing order |
 
-## Get Insurance Order
-To get a specific insurance order, you need to send a `GET` request to the `/api/insurance/order` endpoint.
+Authentication errors (`401`, `403`) are listed in [API errors](/errors#authentication-errors).
 
-<Callout type="warn">
-    You must provide exactly one of `orderId` or `referenceId`. Providing both, or neither, is a validation error.
-</Callout>
+## Get insurance order
 
-- `orderId`: The ID of the insurance order you want to retrieve. This is a field of type `string`.
-- `referenceId`: The reference ID of the insurance order you want to retrieve. This is a field of type `string`.
+Fetch one insurance order by its ID or by your `referenceId`, for example to recover the `policyId` values after a timeout.
 
-### Usage - fetch an insurance order
-Here is an example of how you can get a specific insurance order using Roamify Insurance API.
+`GET /api/insurance/order`
+
+**Auth:** access token in the `Authorization: Bearer` header. See [Authentication](/authentication).
+
+### Parameters [#parameters-1]
+
+Send exactly one of these query parameters. Sending both, or neither, returns `400`.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `orderId` | string | One of the two | The order ID returned when you created the order. |
+| `referenceId` | string | One of the two | The `referenceId` you sent when you created the order. |
+
+### Example request [#usage---fetch-an-insurance-order]
 
 ```bash tab="curl"
 curl --request GET \
---url 'https://api-dev.getroamify.com/api/insurance/order?orderId=Order ID' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json'
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
 ```
 
 ```javascript tab="javascript"
 const axios = require('axios');
 
-axios.get('https://api-dev.getroamify.com/api/insurance/order?orderId=Order ID', {
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
     headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
     }
 })
 .then(response => {
     console.log(response.data);
 })
 .catch(error => {
-    console.error(error);
+    console.error(error.response?.data ?? error);
 });
 ```
 
-### Sample Response
+### Example response [#sample-response-1]
+
+The fields are the same as in [Response fields](#response-fields).
+
 ```json
 {
 	"status": "success",
@@ -215,52 +252,65 @@ axios.get('https://api-dev.getroamify.com/api/insurance/order?orderId=Order ID',
 }
 ```
 
-### Errors
+### Errors [#errors-1]
+
 | HTTP status | Message |
 | --- | --- |
+| `400` | A request validation message in the `error` field, for example when you send both `orderId` and `referenceId` |
 | `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
 
 <Callout type="info">
-    This endpoint only resolves insurance orders. An eSIM order ID returns `404` here, even though the order exists.
+This endpoint only finds insurance orders. An eSIM order ID returns `404` here, even though the order exists. Use `GET /api/esim/order` for eSIM orders.
 </Callout>
 
-## Get Insurance Orders
-To get a list of insurance orders, you need to send a `GET` request to the `/api/insurance/orders` endpoint.
+## Get insurance orders
 
-There are no required parameters for this endpoint, but you can provide the following optional parameters:
-- `status`: The status of the insurance orders to return. This is an optional field of type `string`. Matching is exact and case-sensitive.
-- `limit`: The number of insurance orders to return. This is an optional field of type `number`. The default value is `50`.
+List your insurance orders, newest first.
 
-Orders are returned newest first, sorted by `createdAt` descending. Only orders you placed through the API are included.
+`GET /api/insurance/orders`
 
-### Usage - fetch a list of insurance orders
-Here is an example of how you can get a list of insurance orders using Roamify Insurance API.
+**Auth:** access token in the `Authorization: Bearer` header. See [Authentication](/authentication).
+
+### Parameters [#parameters-2]
+
+All parameters are optional query parameters.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `status` | string | No | Return only orders with this status, for example `COMPLETED`. Exact and case-sensitive. |
+| `limit` | number | No | The maximum number of orders to return. Defaults to `50`. |
+
+Orders are sorted by `createdAt`, newest first. The list includes only orders you placed through the API.
+
+### Example request [#usage---fetch-a-list-of-insurance-orders]
 
 ```bash tab="curl"
 curl --request GET \
---url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json'
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
 ```
 
 ```javascript tab="javascript"
 const axios = require('axios');
 
-axios.get('https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10', {
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
     headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
     }
 })
 .then(response => {
     console.log(response.data);
 })
 .catch(error => {
-    console.error(error);
+    console.error(error.response?.data ?? error);
 });
 ```
 
-### Sample Response
+### Example response [#sample-response-2]
+
+`data.orders` is a list of orders with the fields in [Response fields](#response-fields). It is an empty array when nothing matches.
+
 ```json
 {
 	"status": "success",

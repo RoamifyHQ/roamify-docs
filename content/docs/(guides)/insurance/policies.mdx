@@ -1,7 +1,10 @@
 ---
-title: "Insurance API - Policies"
+title: "Insurance policies"
 sidebarTitle: "Policies"
+description: "Issue a reserved insurance policy for a named traveller, then read one policy or list your policies and their statuses."
 ---
+
+Use these endpoints after you have [placed an insurance order](/insurance/orders#create-insurance-order). The order gives you one `policyId` per reserved policy. Apply each one with the traveller's details to issue it, then read the policy to get the policy document for your customer.
 
 <Callout type="idea">
 Try these requests live in the API reference, with your own access token:
@@ -12,74 +15,79 @@ Try these requests live in the API reference, with your own access token:
 </Callout>
 
 <Callout type="warn">
-    **Eligibility: Saudi Arabia citizens and residents only.** Insurance packages may only be sold to travellers who are citizens or residents of Saudi Arabia. Roamify's validation is deliberately looser than any single provider's rule, so an ineligible traveller can pass validation here and still be rejected by the provider at issuance.
+**Eligibility: Saudi Arabia citizens and residents only.** You may only sell insurance packages to travellers who are citizens or residents of Saudi Arabia. Roamify's validation is deliberately looser than any single provider's rules, so an ineligible traveller can pass validation here and still be rejected by the provider when the policy is issued.
 </Callout>
 
-## Table of Contents
-- [Apply Insurance](#apply-insurance)
-- [Get Insurance Policy](#get-insurance-policy)
-- [Get Insurance Policies](#get-insurance-policies)
-- [Policy Statuses](#policy-statuses)
+## Apply insurance
 
-## Apply Insurance
-Ordering an insurance package reserves a policy but does not issue it. To issue a reserved policy against a named traveller, you need to send a `POST` request to the `/api/insurance/apply` endpoint.
+Issue a reserved policy for a named traveller. This is the step that creates the actual insurance policy.
 
-You are required to provide the following parameters in the request body:
-- `policyId`: The ID of the reserved policy, returned by [`POST /api/insurance/order`](/insurance/orders#create-insurance-order). This is a required field of type `string`.
-- `startDate`: The coverage start date in `DD/MM/YYYY` format. This is a required field of type `string`.
-- `endDate`: The coverage end date in `DD/MM/YYYY` format. This is a required field of type `string`.
-- `mobile`: The traveller's mobile number. This is a required field of type `string`.
-- `email`: The traveller's email address. This is a required field of type `string`.
-- `insurer`: The primary insured traveller. This is a required field of type `object`, containing:
-    - `firstName`: The traveller's first name. This is a required field of type `string`.
-    - `lastName`: The traveller's last name. This is a required field of type `string`.
-    - `nationality`: The traveller's nationality. This is a required field of type `string`.
-    - `dateOfBirth`: The traveller's date of birth in `DD/MM/YYYY` format. Conditional, see below.
-    - `idNumber`: The traveller's identification number. Conditional, see below.
-    - `passportNumber`: The traveller's passport number. Conditional, see below.
+`POST /api/insurance/apply`
+
+**Auth:** access token in the `Authorization: Bearer` header. See [Authentication](/authentication).
+
+### Parameters
+
+Send a JSON body. All dates use the `DD/MM/YYYY` format.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `policyId` | string | Yes | The reserved policy's ID, from the `items` of [`POST /api/insurance/order`](/insurance/orders#create-insurance-order). |
+| `startDate` | string | Yes | The first day of coverage. |
+| `endDate` | string | Yes | The last day of coverage. |
+| `mobile` | string | Yes | The traveller's mobile number. |
+| `email` | string | Yes | The traveller's email address. |
+| `insurer` | object | Yes | The insured traveller. |
+| `insurer.firstName` | string | Yes | The traveller's first name. |
+| `insurer.lastName` | string | Yes | The traveller's last name. |
+| `insurer.nationality` | string | Yes | The traveller's nationality. |
+| `insurer.dateOfBirth` | string | If the package requires it | The traveller's date of birth. |
+| `insurer.idNumber` | string | If the package requires it | The traveller's identification number. |
+| `insurer.passportNumber` | string | If the package requires it | The traveller's passport number. |
 
 ### Which traveller fields are required
-`dateOfBirth`, `idNumber`, and `passportNumber` are conditional. Whether each one is mandatory is decided by the `requirements` object of the package that was purchased, snapshotted onto the policy when the order was created.
 
-Read `requirements` from [`GET /api/insurance/packages`](/insurance/packages) before you build your collection form, or from `GET /api/insurance/policy` for a policy you already hold.
+The package you ordered decides whether `dateOfBirth`, `idNumber`, `passportNumber` and `mobile` are mandatory, through its `requirements` flags. The flags are copied onto the policy when you place the order. Read them from [`GET /api/insurance/packages`](/insurance/packages#requirements) before you build your checkout form, or from [`GET /api/insurance/policy`](#get-insurance-policy) for a policy you already hold.
 
 | `requirements` flag | Field it governs | When `true` |
 | --- | --- | --- |
-| `dateOfBirth` | `insurer.dateOfBirth` | Must be supplied |
-| `idNumber` | `insurer.idNumber` | Must be supplied |
-| `passportNumber` | `insurer.passportNumber` | Must be supplied |
-| `phoneNumber` | `mobile` | Must be supplied |
+| `dateOfBirth` | `insurer.dateOfBirth` | Must be sent |
+| `idNumber` | `insurer.idNumber` | Must be sent |
+| `passportNumber` | `insurer.passportNumber` | Must be sent |
+| `phoneNumber` | `mobile` | Must be sent |
 
 A field the package does not ask for is ignored. A field it does ask for must be present and well formed.
 
 <Callout type="warn">
-    `mobile` and `email` are required on **every** apply call, whatever the `requirements` flags say. The provider issues the policy against a reachable contact.
+`mobile` and `email` are required on **every** apply call, whatever the `requirements` flags say. The provider needs a way to reach the traveller to issue the policy.
 </Callout>
 
 ### Validation rules
+
 | Field | Rule |
 | --- | --- |
-| `startDate` | `DD/MM/YYYY`. At least 1 day in the future — coverage cannot start today. |
-| `endDate` | `DD/MM/YYYY`. Must be strictly after `startDate`. Must fit within the purchased package's `day` allowance. |
-| `mobile` | 8 to 15 digits, international format, no leading `+`. For example `966512345678`. |
+| `startDate` | `DD/MM/YYYY`, at least 1 day in the future. Coverage cannot start today. Dates are compared in UTC. |
+| `endDate` | `DD/MM/YYYY`, strictly after `startDate`, and within the ordered package's `day` allowance. |
+| `mobile` | 8 to 15 digits in international format, with no leading `+`. For example `966512345678`. |
 | `email` | A valid email address. |
-| `insurer.dateOfBirth` | `DD/MM/YYYY`. Must be in the past, and no more than 120 years ago. |
-| `insurer.idNumber` | 5 to 20 alphanumeric characters. |
-| `insurer.passportNumber` | 5 to 20 alphanumeric characters. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, in the past and no more than 120 years ago. |
+| `insurer.idNumber` | 5 to 20 letters or digits. |
+| `insurer.passportNumber` | 5 to 20 letters or digits. |
+
+The API stops at the first problem it finds, so a request with several mistakes reports them one at a time.
 
 <Callout type="info">
-    These rules are intentionally broader than what any one provider accepts. The current Saudi Arabia provider, for example, only accepts a 10-digit Saudi ID and a `966`-prefixed mobile, and enforces that itself at issuance. Passing Roamify's validation does not guarantee the provider will issue the policy.
+These rules are intentionally broader than what any one provider accepts. The current Saudi Arabia provider, for example, accepts only a 10-digit Saudi ID and a `966`-prefixed mobile, and checks this itself at issuance. Passing Roamify's validation does not guarantee that the provider issues the policy.
 </Callout>
 
-### Usage - issue an insurance policy
-Here is an example of how you can issue an insurance policy using Roamify Insurance API.
+### Example request [#usage---issue-an-insurance-policy]
 
 ```bash tab="curl"
 curl --request POST \
---url 'https://api-dev.getroamify.com/api/insurance/apply' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json' \
---data '{
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
     "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
     "startDate": "01/08/2026",
     "endDate": "08/08/2026",
@@ -113,7 +121,7 @@ axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
     }
 }, {
     headers: {
-        'Authorization': 'Bearer {access token here}',
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
         'Content-Type': 'application/json'
     }
 })
@@ -121,11 +129,12 @@ axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
     console.log(response.data);
 })
 .catch(error => {
-    console.error(error);
+    console.error(error.response?.data ?? error);
 });
 ```
 
-### Sample Response
+### Example response [#sample-response]
+
 ```json
 {
 	"status": "success",
@@ -167,33 +176,40 @@ axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
 ```
 
 <Callout type="info">
-    Policy responses never echo back traveller PII. The identification number, passport number, date of birth, nationality, mobile, and email you submit are not returned. Only `insurerName` and the issued policy document are exposed.
+Policy responses never return the traveller's personal details. The ID number, passport number, date of birth, nationality, mobile and email you send are not echoed back. You get only `insurerName` and the issued policy document.
 </Callout>
 
 ### Response fields
-- `policyId`: The ID of the policy.
-- `orderId`: The ID of the order the policy was reserved through.
-- `packageId`: The ID of the insurance package.
-- `package`: The display name of the package.
-- `countryName`: The country the policy is associated with.
-- `type`: The service type. Always `insurance`.
-- `status`: The status of the policy. See [Policy Statuses](#policy-statuses).
-- `startDate`: The coverage start date, `DD/MM/YYYY`.
-- `endDate`: The coverage end date, `DD/MM/YYYY`.
-- `insurerName`: The insured traveller's full name.
-- `requirements`: The traveller fields this policy's package requires.
-- `coverage`: The coverage summary, containing `insuredType`, `day`, and `benefits`.
-- `policy`: The issued policy document, or `null` if the policy has not been issued yet. Contains:
-    - `policyNo`: The provider's policy number.
-    - `policyIssuanceDate`: The date the provider issued the policy.
-    - `policyLink`: A link to the policy document. Pass this to your customer.
-- `createdAt`: The Unix timestamp of when the policy was reserved.
-- `updatedAt`: The Unix timestamp of when the policy was last updated.
-- `expiredAt`: The Unix timestamp of when coverage expires, or `-1` if not applicable.
+
+All three endpoints on this page return policies in this shape.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `policyId` | string | The policy ID. |
+| `orderId` | string | The ID of the order that reserved the policy. |
+| `packageId` | string | The insurance package ID. |
+| `package` | string | The package's display name. |
+| `countryName` | string | The country the policy is for. |
+| `type` | string | The service type. Always `insurance`. |
+| `status` | string | The policy status. See [Policy statuses](#policy-statuses). |
+| `startDate` | string | The coverage start date, `DD/MM/YYYY`. Empty until you apply. |
+| `endDate` | string | The coverage end date, `DD/MM/YYYY`. Empty until you apply. |
+| `insurerName` | string | The insured traveller's full name. Empty until you apply. |
+| `requirements` | object | The traveller fields this policy's package requires. See [Which traveller fields are required](#which-traveller-fields-are-required). |
+| `coverage` | object | The coverage summary: `insuredType`, `day` and `benefits`. |
+| `policy` | object or null | The issued policy document, or `null` until the provider has issued it. |
+| `policy.policyNo` | string | The provider's policy number. |
+| `policy.policyIssuanceDate` | string | The date the provider issued the policy. |
+| `policy.policyLink` | string | A link to the policy document. Give this to your customer. |
+| `createdAt` | number | Unix timestamp of when the policy was reserved. |
+| `updatedAt` | number | Unix timestamp of when the policy was last updated. |
+| `expiredAt` | number | Unix timestamp of when coverage expires, or `-1` if not set yet. |
 
 ### Errors
+
 | HTTP status | Message |
 | --- | --- |
+| `400` | A request validation message in the `error` field, for example `"mobile" is required` or `"firstName" is required` |
 | `400` | This insurance package requires idNumber, please provide insurer.idNumber |
 | `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
 | `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
@@ -217,44 +233,70 @@ axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
 | `502` | Failed to issue the insurance policy, please try again later or contact support |
 | `502` | The insurance provider rejected the request, please verify the traveller details and try again |
 
-<Callout type="warn">
-    Applying to a policy that is already `ISSUED`, `ACTIVE`, or `EXPIRED` returns `409`. Issuance is not idempotent — do not blindly retry `POST /api/insurance/apply` on a `409`. Read the message: if the policy is being issued, poll `GET /api/insurance/policy` instead.
-</Callout>
+Authentication errors (`401`, `403`) are listed in [API errors](/errors#authentication-errors).
 
-## Get Insurance Policy
-To get a specific insurance policy, you need to send a `GET` request to the `/api/insurance/policy` endpoint.
+### When an apply call fails
 
-You are required to provide the following query parameter:
-- `policyId`: The ID of the insurance policy you want to retrieve. This is a required field of type `string`.
+Issuing a policy is not idempotent, so never retry `POST /api/insurance/apply` blindly. A policy that is already `ISSUED`, `ACTIVE` or `EXPIRED` returns `409`. Read the status code and message, and check the policy with [`GET /api/insurance/policy`](#get-insurance-policy) before you try again.
 
-Use this endpoint to read the `requirements` for a policy you already hold, and to poll for the issued policy document after a `409` telling you issuance is in progress.
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Status code}
+    B -->|200| C["Give your customer policy.policyLink"]
+    B -->|400| D[Fix the traveller details and apply again]
+    B -->|"409: being issued"| E["Poll GET /api/insurance/policy"]
+    E -->|policy is set| C
+    B -->|"409: already issued"| F["Read it with GET /api/insurance/policy"]
+    B -->|502| G["Check GET /api/insurance/policy, then retry or contact support"]
+```
 
-### Usage - fetch an insurance policy
+See [Retries and idempotency](/guides/retries-and-idempotency) for how this fits with the rest of the API.
+
+## Get insurance policy
+
+Read one policy: its status, its `requirements`, and the policy document once it is issued.
+
+`GET /api/insurance/policy`
+
+**Auth:** access token in the `Authorization: Bearer` header. See [Authentication](/authentication).
+
+### Parameters [#parameters-1]
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `policyId` | string | Yes | The policy ID. |
+
+Use this endpoint to read the `requirements` of a policy you already hold, and to poll for the policy document after a `409` that says issuance is in progress.
+
+### Example request [#usage---fetch-an-insurance-policy]
+
 ```bash tab="curl"
 curl --request GET \
---url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json'
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
 ```
 
 ```javascript tab="javascript"
 const axios = require('axios');
 
-axios.get('https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID', {
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
     headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
     }
 })
 .then(response => {
     console.log(response.data);
 })
 .catch(error => {
-    console.error(error);
+    console.error(error.response?.data ?? error);
 });
 ```
 
-### Sample Response
+### Example response [#sample-response-1]
+
+This policy has been reserved but not yet applied, so its traveller fields are empty and `policy` is `null`. The fields are the same as in [Response fields](#response-fields).
+
 ```json
 {
 	"status": "success",
@@ -291,51 +333,66 @@ axios.get('https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy I
 }
 ```
 
-### Errors
+### Errors [#errors-1]
+
 | HTTP status | Message |
 | --- | --- |
+| `400` | A request validation message in the `error` field, for example `"policyId" is required` |
 | `404` | Insurance policy not found, please make sure you have provided the correct policyId |
 
 <Callout type="info">
-    A policy belonging to another partner is reported as `404`, not `403`.
+A policy that belongs to another partner returns `404`, not `403`.
 </Callout>
 
-## Get Insurance Policies
-To get a list of insurance policies, you need to send a `GET` request to the `/api/insurance/policies` endpoint.
+## Get insurance policies
 
-There are no required parameters for this endpoint, but you can provide the following optional parameters:
-- `orderId`: Return only the policies reserved through this order. This is an optional field of type `string`.
-- `status`: The status of the policies to return. This is an optional field of type `string`. Matching is exact and case-sensitive.
-- `limit`: The number of policies to return. This is an optional field of type `number`. The default value is `50`.
+List your insurance policies, newest first, optionally for one order or one status.
 
-Policies are returned newest first, sorted by `createdAt` descending.
+`GET /api/insurance/policies`
 
-### Usage - fetch a list of insurance policies
+**Auth:** access token in the `Authorization: Bearer` header. See [Authentication](/authentication).
+
+### Parameters [#parameters-2]
+
+All parameters are optional query parameters.
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `orderId` | string | No | Return only the policies reserved by this order. |
+| `status` | string | No | Return only policies with this status, for example `ISSUED`. Exact and case-sensitive. See [Policy statuses](#policy-statuses). |
+| `limit` | number | No | The maximum number of policies to return. Defaults to `50`. |
+
+Policies are sorted by `createdAt`, newest first.
+
+### Example request [#usage---fetch-a-list-of-insurance-policies]
+
 ```bash tab="curl"
 curl --request GET \
---url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
---header 'Authorization: Bearer {{token}}' \
---header 'Content-Type: application/json'
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
 ```
 
 ```javascript tab="javascript"
 const axios = require('axios');
 
-axios.get('https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10', {
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
     headers: {
-        'Authorization': 'Bearer {access token here}',
-        'Content-Type': 'application/json'
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
     }
 })
 .then(response => {
     console.log(response.data);
 })
 .catch(error => {
-    console.error(error);
+    console.error(error.response?.data ?? error);
 });
 ```
 
-### Sample Response
+### Example response [#sample-response-2]
+
+`data.policies` is a list of policies with the fields in [Response fields](#response-fields). It is an empty array when nothing matches.
+
 ```json
 {
 	"status": "success",
@@ -380,20 +437,19 @@ axios.get('https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&l
 }
 ```
 
-## Policy Statuses
-A policy's `status` can be any of the following values:
+## Policy statuses
+
+A policy's `status` is one of these values.
 
 | Status | Meaning |
 | --- | --- |
-| `NEW` | Reserved by an order, not yet issued. Ready for `POST /api/insurance/apply`. |
+| `NEW` | Reserved by an order and not yet issued. Ready for `POST /api/insurance/apply`. |
 | `PENDING` | Issuance is in progress. |
-| `ISSUED` | The provider has issued the policy. The `policy` object is populated. |
-| `ACTIVE` | Coverage is currently in effect. |
+| `ISSUED` | The provider has issued the policy, and the `policy` object is filled in. |
+| `ACTIVE` | Coverage is in effect. |
 | `EXPIRED` | Coverage has ended. |
 | `CANCELLED` | The policy was cancelled. |
-| `REQUIRE_ACTION` | The policy needs attention before it can proceed. |
+| `REQUIRE_ACTION` | The policy needs attention before it can go further. |
 | `UNKNOWN` | The status could not be determined. |
 
-<Callout type="warn">
-    `POST /api/insurance/apply` only accepts a policy that is not already `ISSUED`, `ACTIVE`, or `EXPIRED`. Those three states return `409`.
-</Callout>
+`POST /api/insurance/apply` returns `409` for a policy that is `ISSUED`, `ACTIVE` or `EXPIRED`.
