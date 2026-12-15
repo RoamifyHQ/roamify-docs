@@ -1,0 +1,333 @@
+---
+title: "White label API: eSIMs"
+sidebarTitle: "eSIMs"
+description: "Look up eSIMs sold through your white label store: installation details, usage, compatible top-ups, package history and lifecycle events."
+---
+
+Use these endpoints to show customers the eSIMs they bought in your store: how to install them, how much data is left, and which top-ups they can buy. They mirror the [standard eSIM endpoints](/esims/esims), but look up eSIMs sold through your store instead of your own API orders.
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [Get a store eSIM](/api-reference/white-label-esims/get-white-label-esim/)
+- [List store eSIMs](/api-reference/white-label-esims/list-white-label-esims/)
+- [Get eSIM usage](/api-reference/white-label-esims/get-white-label-esim-usage/)
+- [Get eSIM usage details](/api-reference/white-label-esims/get-white-label-esim-usage-details/)
+- [List compatible top-ups](/api-reference/white-label-esims/list-white-label-esim-top-up-packages/)
+- [Get eSIM package history](/api-reference/white-label-esims/get-white-label-esim-history/)
+- [Get eSIM events](/api-reference/white-label-esims/get-white-label-esim-events/)
+</Callout>
+
+All requests on this page need your API key. See [Authorisation](/white-label/overview#authorisation).
+
+<Callout type="warn">
+These endpoints don't know which customer is signed in to your store. Call them from your server, and only for eSIMs that belong to the customer you are serving, for example the bundles you get by `userId` from [List bundles](/white-label/catalog#list-bundles).
+</Callout>
+
+## Store eSIMs and standard eSIMs [#differences]
+
+| | Standard (`/api/esim...`) | White label (`/api/whitelabel/esim...`) |
+| --- | --- | --- |
+| eSIMs looked up | Your API orders | Bundles sold through your store |
+| `esimId` | The eSIM ID from your order | The bundle ID |
+| `GET /esims` filters | `status`, `limit`, `referenceId` | Also `orderId` (a white label order) |
+| Usage, usage details, history, events | Same data | Same data |
+| Top-up prices | Partner price | Partner price; the cart charges your store price |
+
+## Get a store eSIM [#get-esim]
+Returns an eSIM with everything the customer needs to install it.
+
+`GET /api/whitelabel/esim`
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | `string` | One of the two | The ICCID of the eSIM. |
+| `esimId` | `string` | One of the two | The bundle ID. |
+
+Send exactly one. If the eSIM is still being provisioned, the request waits up to about 36 seconds for it, then fails with `500` if it is still pending.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/esim?esimId=5d0c3c4e-2f1a-4b7e-9c55-0a1b2c3d4e5f' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "5d0c3c4e-2f1a-4b7e-9c55-0a1b2c3d4e5f",
+    "iccid": "894000000000029365",
+    "status": "READY",
+    "activation": "first-use",
+    "withTopUp": true,
+    "withUsageCheck": true,
+    "esim": {
+      "lpaCode": "LPA:1$smdp.example.com$TEST-ACTIVATION",
+      "smdpAddress": "smdp.example.com",
+      "activationCode": "TEST-ACTIVATION",
+      "qrCodeUrl": "https://cdn.example.com/qr/894000000000029365.png",
+      "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$smdp.example.com$TEST-ACTIVATION",
+      "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$smdp.example.com$TEST-ACTIVATION"
+    },
+    "apn": { "apnAutomatic": true, "apnName": "internet", "apnUsername": "", "apnPassword": "" },
+    "data": { "isUnlimited": false },
+    "notes": [],
+    "createdAt": 1731837535,
+    "updatedAt": 1731837545,
+    "expiredAt": 0
+  }
+}
+```
+
+The eSIM has the same fields as on [`GET /api/esim`](/esims/esims#get-esim-by-iccid). `id` is the bundle ID and `status` is the [bundle status](/white-label/catalog#bundles). The response above is trimmed.
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `"query" must contain at least one of [iccid, esimId]` |
+| `400` | `"query" contains a conflict between exclusive peers [iccid, esimId]` |
+| `404` | eSIM not found, please make sure your have provided the correct ICCID or eSIM ID |
+| `500` | eSIM is still pending processing, please retry to use /esim?esimId=id to retrieve the eSIM |
+
+## List store eSIMs [#list-esims]
+Lists eSIMs sold through your store, either for one order or across the store.
+
+`GET /api/whitelabel/esims`
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | No | eSIMs for this order reference ID. Takes priority over the other filters. |
+| `orderId` | `string` | No | eSIMs from this white label order. |
+| `status` | `string` | No | Bundle status: `NEW`, `READY`, `PENDING`, `REVOKED`, `EXPIRED` or `UNKNOWN`. Only without `referenceId` and `orderId`. |
+| `limit` | `number` | No | Maximum number of bundles to read. Defaults to `50`. Only without `referenceId` and `orderId`. |
+
+<Callout type="info">
+**The response shape depends on the filter.** With `referenceId` or `orderId`, `data` is an object with an `esims` array, and no match returns `404`. Without them, `data` is the array itself. In that case bundles that don't have an eSIM yet are skipped after `limit` is applied, so you may get fewer than `limit` items.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/esims?orderId=9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "esims": [
+      {
+        "id": "5d0c3c4e-2f1a-4b7e-9c55-0a1b2c3d4e5f",
+        "iccid": "894000000000029365",
+        "status": "READY",
+        "esim": { "lpaCode": "LPA:1$smdp.example.com$TEST-ACTIVATION" }
+      }
+    ]
+  }
+}
+```
+
+Each item has the same fields as [Get a store eSIM](#get-esim).
+
+| HTTP status | Message |
+| --- | --- |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `500` | eSIM is still pending processing, please retry to use /esim?esimId=id to retrieve the eSIM |
+
+## Get eSIM usage [#get-esim-usage]
+Returns how much data, SMS and voice an eSIM has left.
+
+`GET /api/whitelabel/esim/usage`
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | `string` | Yes | The ICCID of the eSIM. |
+
+Same data as [`GET /api/esim/usage`](/esims/esims#get-esim-usage). If the eSIM's `withUsageCheck` is `false`, usage is not available; show its `notes` instead.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/esim/usage?iccid=894000000000029365' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+    "iccid": "894000000000029365",
+    "status": "INSTALLED",
+    "startedAt": 1731900000,
+    "expiredAt": 1732504800,
+    "allowedData": 1024,
+    "remainingData": 924,
+    "allowedSms": 0,
+    "remainingSms": 0,
+    "allowedVoice": 0,
+    "remainingVoice": 0
+  }
+}
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `"iccid" is required` |
+| `500` | Usage not available or found, either the eSIM used up all the data or the eSIM is not found |
+
+## Get eSIM usage details [#get-esim-usage-details]
+Returns usage with the individual data usage records, for a usage history view.
+
+`GET /api/whitelabel/esim/usage/details`
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | `string` | Yes | The ICCID of the eSIM. |
+
+Same data as [`GET /api/esim/usage/details`](/esims/esims#get-esim-usage-details): the fields of [Get eSIM usage](#get-esim-usage) plus `dataUsages`, an array of `{ date, usage, location }` records.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/esim/usage/details?iccid=894000000000029365' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `"iccid" is required` |
+| `500` | Usage not available or found, either the eSIM used up all the data or the eSIM is not found |
+
+## List compatible top-ups [#list-topup-packages]
+Returns the top-up packages a customer can buy for an eSIM from your store.
+
+`GET /api/whitelabel/esim/topup/packages`
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | `string` | Yes | The ICCID of an eSIM sold through your store. |
+| `days` | `string` | No | Only top-ups valid for this many days. |
+| `gbs` | `string` | No | Only top-ups with this much data, in GB. |
+| `isUnlimited` | `string` | No | `true` for unlimited top-ups only. |
+| `packageId` | `string` | No | Only this top-up package. |
+
+<Callout type="warn">
+**`price` here is your partner price, not your store price.** To show the customer what they will pay, add the top-up to a cart: the cart prices it at your store price, the same way as the [catalog](/white-label/catalog#store-prices).
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/esim/topup/packages?iccid=894000000000029365' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "plan": "data-only",
+      "activation": "first-use",
+      "day": 7,
+      "price": 5,
+      "withTopUp": true,
+      "withUsageCheck": true,
+      "data": { "isUnlimited": false, "dataAmount": 1024, "dataUnit": "MB" },
+      "notes": []
+    }
+  ]
+}
+```
+
+Each item has the same fields as on [`GET /api/esim/topup/packages`](/esims/esims#get-esim-compatible-top-ups). The response above is trimmed. With no compatible top-ups, `data` is an empty array.
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `"iccid" is required` |
+| `404` | eSIM not found, please make sure your have provided the correct ICCID or eSIM ID |
+
+## Get eSIM package history [#get-esim-history]
+Returns the packages applied to an eSIM: the original package and each top-up.
+
+`GET /api/whitelabel/esim/history`
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | `string` | Yes | The ICCID of the eSIM. |
+
+Same data as [`GET /api/esim/history`](/esims/esims#get-esim-packages-history), so `price` is your partner price. With no history, `data` is an empty array.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/esim/history?iccid=894000000000029365' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "type": "esim",
+      "price": 5,
+      "currency": "USD",
+      "createdAt": 1731837535,
+      "updatedAt": 1731837539
+    }
+  ]
+}
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `"iccid" is required` |
+| `500` | Internal server error, please try again later or contact support |
+
+## Get eSIM events [#get-esim-events]
+Returns an eSIM's lifecycle events (downloaded, installed and so on) and the networks it has connected to.
+
+`GET /api/whitelabel/esim/events`
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | `string` | One of the three | The ICCID of the eSIM. The simplest choice. |
+| `esimId` | `string` | One of the three | The ID of the underlying eSIM: `sim.id` on the [bundle](/white-label/catalog#bundle-object), not the bundle ID. |
+| `referenceId` | `string` | One of the three | The reference ID of the underlying eSIM order. Roamify sets it to the bundle ID when it fulfils a bundle. |
+
+Send exactly one. Same data as [`GET /api/esim/events`](/esims/events).
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/esim/events?iccid=894000000000029365' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+When events exist, the response is the events object itself, not wrapped in `status` and `data`:
+
+```json
+{
+  "iccid": "894000000000029365",
+  "esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+  "referenceId": "5d0c3c4e-2f1a-4b7e-9c55-0a1b2c3d4e5f",
+  "events": [
+    { "iccid": "894000000000029365", "eid": "89049032000000000000000000000001", "status": "INSTALLED", "timeStamp": 1731900000, "dateTime": "2024-11-18T03:20:00Z" }
+  ],
+  "locations": [
+    { "mcc": "456", "mnc": "01", "location": "Cambodia", "network": "Example Mobile", "timeStamp": 1731900100, "dateTime": "2024-11-18T03:21:40Z" }
+  ],
+  "createdAt": 1731837540,
+  "updatedAt": 1731900100
+}
+```
+
+With no events, you get `{ "status": "success", "message": "No events found", "data": [] }`.
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `"query" must contain at least one of [esimId, referenceId, iccid]` |
+| `400` | `"query" contains a conflict between exclusive peers [esimId, referenceId, iccid]` |
+| `500` | Internal server error, please try again later or contact support |

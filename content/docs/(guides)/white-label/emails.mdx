@@ -1,0 +1,234 @@
+---
+title: "White label: emails"
+sidebarTitle: "Emails"
+description: "Send branded transactional emails to your white label store's customers: contact form, order confirmation, eSIM delivery, refund notice and cart reminder."
+---
+
+Use these endpoints to send transactional emails to your white label store's customers under your own brand. Roamify fills in the order, cart or eSIM details; you supply the links to your own pages.
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [Send contact form email](/api-reference/white-label-emails/send-white-label-contact-us-email/)
+- [Send order confirmation email](/api-reference/white-label-emails/send-white-label-order-confirmation-email/)
+- [Send eSIM delivery email](/api-reference/white-label-emails/send-white-label-esim-delivery-email/)
+- [Send order refund email](/api-reference/white-label-emails/send-white-label-order-refund-email/)
+- [Send cart reminder email](/api-reference/white-label-emails/send-white-label-cart-reminder-email/)
+</Callout>
+
+Every endpoint on this page needs your access token in the `Authorization: Bearer <token>` header. See [Authentication](/authentication).
+
+## How branded emails work [#how-branded-emails-work]
+- **Sender.** Every email is sent from your own sending domain. Add and verify the domain in your email settings first; until it is verified, every endpoint returns `409` and sends nothing.
+- **Branding.** The email uses your brand name and logo, and most templates also use your hero banner, from your partner branding settings.
+- **Recipient.** Order, eSIM and refund emails go to the email address saved on the white label order, and the cart reminder to the one saved on the cart. You cannot choose another recipient for them. Only the contact form email takes a `recipient`.
+- **Links.** Every URL field must be a full URL (for example `https://shop.example.com/help`). The email links to it as is.
+- **Result.** A `200` means the email was handed off for delivery. It does not confirm that the email reached the inbox.
+
+```mermaid
+flowchart LR
+    A["Your request"] --> L["Look up order, cart or eSIM"]
+    L -- "Missing or not yours" --> X["400, 403 or 404"]
+    L -- Found --> V{"Sending domain verified?"}
+    V -- No --> E["409, nothing sent"]
+    V -- Yes --> S["Branded email to the saved address"]
+```
+
+All five endpoints return the same body on success:
+
+```json
+{
+  "status": "success",
+  "message": "Email sent successfully"
+}
+```
+
+These errors apply to every endpoint on this page:
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Validation errors, as `{"error": "<message>"}`, for example `"orderId" is required` or `"helpUrl" must be a valid uri`. Fields that are not listed are rejected with `"<field>" is not allowed`. |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions |
+| `404` | API key not found, please make sure you have provided a valid API key |
+| `409` | Your sending domain is not verified. Add and verify it in your email settings before sending email. |
+| `429` | API key usage exceeded or rate limited, please try again later |
+| `500` | Internal server error, please try again later or contact support |
+
+Each section below lists only the errors specific to that endpoint.
+
+## Send a contact form email [#send-a-contact-form-email]
+Sends a customer's contact form message to the support address you choose.
+
+`POST /api/whitelabel/email/contact-us`. Requires your access token.
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | Yes | The customer's name. |
+| `email` | `string` | Yes | The customer's email address, so you can reply. |
+| `subject` | `string` | Yes | The message subject. |
+| `message` | `string` | Yes | The message text. |
+| `recipient` | `string` | Yes | Where to send the message, usually your support inbox. Must be a valid email address. |
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/email/contact-us' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "name": "Alex Rivera",
+    "email": "traveller@example.com",
+    "subject": "Question about my eSIM",
+    "message": "My eSIM has not activated yet.",
+    "recipient": "support@example.com"
+}'
+```
+
+No endpoint-specific errors.
+
+## Send an order confirmation email [#send-an-order-confirmation-email]
+Emails the order confirmation, with the order date, items and total, to the customer on a white label order.
+
+`POST /api/whitelabel/email/order-confirmation`. Requires your access token.
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `orderId` | `string` | Yes | The white label order ID. |
+| `receiptUrl` | `string` | Yes | Your receipt page for this order. |
+| `contactUsUrl` | `string` | Yes | Your contact page. |
+| `esimUrl` | `string` | Yes | Where the customer can view their eSIM. |
+| `helpUrl` | `string` | Yes | Your help or installation page. |
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/email/order-confirmation' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "orderId": "a3f1c2d4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+    "receiptUrl": "https://shop.example.com/orders/a3f1c2d4/receipt",
+    "contactUsUrl": "https://shop.example.com/contact",
+    "esimUrl": "https://shop.example.com/esims",
+    "helpUrl": "https://shop.example.com/help"
+}'
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Order email not found (the order has no customer email address) |
+| `403` | Access denied to this order (the order belongs to another partner) |
+| `404` | Order not found |
+
+## Send an eSIM delivery email [#send-an-esim-delivery-email]
+Emails an eSIM's installation details to the customer on a white label order: ICCID, activation code, SM-DP+ address, PIN, PUK and QR code.
+
+`POST /api/whitelabel/email/esim-delivery`. Requires your access token.
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `orderId` | `string` | Yes | The white label order the eSIM belongs to. |
+| `esimId` | `string` | Yes | The eSIM to send. |
+| `receiptUrl` | `string` | Yes | Your receipt page for this order. |
+| `contactUsUrl` | `string` | Yes | Your contact page. |
+| `usageUrl` | `string` | Yes | Where the customer can check data usage. |
+| `esimUrl` | `string` | Yes | Where the customer can view the eSIM. |
+| `signInUrl` | `string` | Yes | Your sign-in page. |
+| `helpUrl` | `string` | Yes | Your help page. |
+| `iosGuideUrl` | `string` | Yes | Installation guide for iPhone. |
+| `androidGuideUrl` | `string` | Yes | Installation guide for Android. |
+| `samsungGuideUrl` | `string` | Yes | Installation guide for Samsung. |
+
+<Callout type="warn">
+This email contains everything needed to install the eSIM. Send it only for an eSIM on the order you name, and only to the customer who bought it.
+</Callout>
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/email/esim-delivery' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "orderId": "a3f1c2d4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+    "esimId": "22dcdb84-968b-415c-bb70-79e2f3ffc296",
+    "receiptUrl": "https://shop.example.com/orders/a3f1c2d4/receipt",
+    "contactUsUrl": "https://shop.example.com/contact",
+    "usageUrl": "https://shop.example.com/esims/22dcdb84/usage",
+    "esimUrl": "https://shop.example.com/esims/22dcdb84",
+    "signInUrl": "https://shop.example.com/sign-in",
+    "helpUrl": "https://shop.example.com/help",
+    "iosGuideUrl": "https://shop.example.com/help/install-ios",
+    "androidGuideUrl": "https://shop.example.com/help/install-android",
+    "samsungGuideUrl": "https://shop.example.com/help/install-samsung"
+}'
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Order email not found |
+| `403` | Access denied to this order |
+| `404` | Order not found |
+| `404` | eSIM ID not found, please make sure your have provided the correct eSIM ID |
+
+## Send an order refund email [#send-an-order-refund-email]
+Tells the customer on a white label order that their order was refunded.
+
+`POST /api/whitelabel/email/order-refund`. Requires your access token.
+
+<Callout type="info">
+This endpoint only sends the email. It does not refund anything: send it after the refund has actually been made.
+</Callout>
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `orderId` | `string` | Yes | The white label order ID. |
+| `refundDate` | `number` | Yes | When the refund was made. Passed to the email unchanged; send a Unix timestamp in seconds, like the rest of the API. |
+| `refundTotal` | `number` | Yes | Amount refunded, in the order's currency. |
+| `contactUsUrl` | `string` | Yes | Your contact page. |
+
+This endpoint does not accept a `receiptUrl`; sending one returns `400`.
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/email/order-refund' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "orderId": "a3f1c2d4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+    "refundDate": 1765800000,
+    "refundTotal": 12.5,
+    "contactUsUrl": "https://shop.example.com/contact"
+}'
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Order email not found |
+| `403` | Access denied to this order |
+| `404` | Order not found |
+
+## Send a cart reminder email [#send-a-cart-reminder-email]
+Reminds a customer about a cart they left, with a link back to it.
+
+`POST /api/whitelabel/email/remind-cart`. Requires your access token.
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `cartId` | `string` | Yes | The white label cart ID. The email goes to the address saved on the cart. |
+| `cartLink` | `string` | Yes | A link that reopens the cart in your store. |
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/email/remind-cart' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "cartId": "c7e9a1b2-3d4f-4a5b-9c6d-7e8f9a0b1c2d",
+    "cartLink": "https://shop.example.com/cart/c7e9a1b2"
+}'
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Cart email not found (the cart has no email address) |
+| `403` | Access denied to this cart (the cart belongs to another partner) |
+| `404` | Cart not found |

@@ -1,0 +1,280 @@
+---
+title: "White label: sign-in settings"
+sidebarTitle: "Sign-in settings"
+description: "Configure the social sign-in providers and the allowed origins that your white label store's customer sign-in accepts."
+---
+
+Use these endpoints to set up how customers sign in to your white label store: which social providers they can use (with your own provider credentials), and which websites and apps may start a sign-in.
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [List sign-in providers](/api-reference/white-label-sign-in-settings/list-white-label-oauth-providers/)
+- [Add or replace a sign-in provider](/api-reference/white-label-sign-in-settings/upsert-white-label-oauth-provider/)
+- [Delete a sign-in provider](/api-reference/white-label-sign-in-settings/delete-white-label-oauth-provider/)
+- [Enable or disable a sign-in provider](/api-reference/white-label-sign-in-settings/toggle-white-label-oauth-provider/)
+- [List allowed origins](/api-reference/white-label-sign-in-settings/list-white-label-allowed-origins/)
+- [Add an allowed origin](/api-reference/white-label-sign-in-settings/add-white-label-allowed-origin/)
+- [Remove an allowed origin](/api-reference/white-label-sign-in-settings/remove-white-label-allowed-origin/)
+</Callout>
+
+Every endpoint on this page needs your access token in the `Authorization: Bearer <token>` header. See [Authentication](/authentication). The Partner Portal's settings screens use the same endpoints; there, only team members with the **ADMIN** or **SUPER_ADMIN** role can use them.
+
+Changes apply to new sign-ins straight away. To start a sign-in for a customer, see [Get a social sign-in URL](/white-label/customers#get-a-social-sign-in-url).
+
+## How sign-in settings fit together [#how-sign-in-settings-work]
+
+```mermaid
+flowchart LR
+    P["Sign-in providers<br/>your client ID and secret"] --> A["Your store's sign-in"]
+    O["Allowed origins<br/>your sites and app schemes"] --> A
+    A --> C["Customer session"]
+```
+
+- **Sign-in providers.** You register an app with each provider (Google, Apple and so on) and give Roamify its client ID and client secret. Only providers that are enabled and have both values are offered at sign-in.
+- **Allowed origins.** Sign-in requests from a browser, and the pages you send customers back to, must come from an origin on this list. Roamify's own sign-in address is always allowed.
+
+## List sign-in providers [#list-sign-in-providers]
+Returns the providers configured for your store. Client secrets are never returned.
+
+`GET /api/whitelabel/auth/oauth-providers`. Requires your access token.
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/auth/oauth-providers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "providers": {
+      "google": {
+        "enabled": true,
+        "clientId": "1234567890-abcdefg.apps.googleusercontent.com",
+        "scopes": ["email", "profile"],
+        "createdAt": 1765700000,
+        "updatedAt": 1765800000
+      }
+    },
+    "totalCount": 1
+  }
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `providers` | `object` | Configured providers, keyed by name. |
+| `providers.<name>.enabled` | `boolean` | Whether customers can use this provider. |
+| `providers.<name>.clientId` | `string` | Your client ID at the provider. |
+| `providers.<name>.scopes` | `string[]` | Scopes requested, when you set them. |
+| `providers.<name>.redirectUri` | `string` | Your callback override, when you set one. |
+| `providers.<name>.secretExpiresAt` | `integer` | When the client secret expires (Unix seconds), when you set it. |
+| `providers.<name>.createdAt`, `updatedAt` | `integer` | Unix timestamps in seconds. |
+| `totalCount` | `integer` | Number of configured providers. |
+
+The add, delete and enable or disable endpoints below return this same object.
+
+## Add or replace a sign-in provider [#add-or-replace-a-sign-in-provider]
+Adds a provider, or replaces its whole configuration if it already exists.
+
+`POST /api/whitelabel/auth/oauth-providers`. Requires your access token.
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `provider` | `string` | Yes | `google`, `facebook`, `apple`, `github`, `twitter` or `microsoft`. |
+| `clientId` | `string` | Yes | Your client ID at the provider. At least 10 characters. |
+| `clientSecret` | `string` | Yes | Your client secret at the provider. At least 10 characters. Stored, never returned. |
+| `scopes` | `string[]` | No | Scopes to request. Leave out to use the defaults. |
+| `redirectUri` | `string` | No | A valid URL that overrides the callback URL. Leave out to use Roamify's default callback for the provider. |
+| `enabled` | `boolean` | No | Defaults to `true`. |
+| `secretExpiresAt` | `integer` | No | When the client secret expires, as a Unix timestamp in seconds. For `apple` it must be in the future. |
+
+<Callout type="warn">
+A second request for the same `provider` **replaces** the stored configuration: any optional field you leave out is removed. Send the full configuration every time. Only `createdAt` is kept.
+</Callout>
+
+<Callout type="info">
+Customers can start a social sign-in only with `google`, `facebook` or `apple` (see [Get a social sign-in URL](/white-label/customers#get-a-social-sign-in-url)). You can store the other providers, but there is no endpoint that starts a sign-in with them. Apple client secrets expire; set `secretExpiresAt` and replace the secret before that date.
+</Callout>
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/auth/oauth-providers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "provider": "google",
+    "clientId": "1234567890-abcdefg.apps.googleusercontent.com",
+    "clientSecret": "EXAMPLE-client-secret-0000",
+    "scopes": ["email", "profile"],
+    "enabled": true
+}'
+```
+
+Returns `200` with `"message": "OAuth provider configured successfully"` and the [provider list](#list-sign-in-providers).
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Provider is required |
+| `400` | Provider must be one of: google, facebook, apple, github, twitter, microsoft |
+| `400` | Client ID is required / Client ID must be at least 10 characters |
+| `400` | Client Secret is required / Client Secret must be at least 10 characters |
+| `400` | Secret expiration timestamp must be in the future (Apple only) |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions |
+| `429` | API key usage exceeded or rate limited, please try again later |
+
+Validation errors come back as `{"error": "<message>"}`.
+
+## Delete a sign-in provider [#delete-a-sign-in-provider]
+Removes a provider and its stored credentials.
+
+`DELETE /api/whitelabel/auth/oauth-providers/{provider}`. Requires your access token.
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `provider` | `string` | Yes | `google`, `facebook`, `apple`, `github`, `twitter` or `microsoft`. |
+
+```bash
+curl --request DELETE \
+--url 'https://api.getroamify.com/api/whitelabel/auth/oauth-providers/google' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "message": "OAuth provider deleted successfully",
+  "data": { "providers": {}, "totalCount": 0 }
+}
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `"provider" must be one of [google, facebook, apple, github, twitter, microsoft]` |
+| `404` | OAuth provider google not configured |
+| `401` / `403` / `429` | Access token errors, as above |
+
+## Enable or disable a sign-in provider [#enable-or-disable-a-sign-in-provider]
+Turns a configured provider on or off and keeps its credentials.
+
+`PATCH /api/whitelabel/auth/oauth-providers/{provider}/toggle`. Requires your access token.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `provider` | path | `string` | Yes | A configured provider. |
+| `enabled` | body | `boolean` | Yes | `true` to offer the provider at sign-in, `false` to hide it. |
+
+```bash
+curl --request PATCH \
+--url 'https://api.getroamify.com/api/whitelabel/auth/oauth-providers/google/toggle' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "enabled": false }'
+```
+
+Returns `200` with `"message": "OAuth provider disabled successfully"` (or `enabled`) and the [provider list](#list-sign-in-providers).
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `"enabled" is required` |
+| `404` | OAuth provider google not configured |
+| `401` / `403` / `429` | Access token errors, as above |
+
+## List allowed origins [#list-allowed-origins]
+Returns the origins allowed to use your store's sign-in, in stored order.
+
+`GET /api/whitelabel/auth/origins`. Requires your access token.
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/auth/origins' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "origins": [
+      { "origin": "https://shop.example.com", "addedAt": 1765800000 },
+      { "origin": "https://*.example.com", "addedAt": 1765800000 },
+      { "origin": "exampleapp://", "addedAt": 1765800000 }
+    ],
+    "totalCount": 3
+  }
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `origins[].origin` | `string` | The allowed origin. Its position in the array is the `index` used to [remove it](#remove-an-allowed-origin). |
+| `origins[].addedAt` | `integer` | Currently the time of the response, not when the origin was added. Do not rely on it. |
+| `totalCount` | `integer` | Number of allowed origins. |
+
+## Add an allowed origin [#add-an-allowed-origin]
+Adds an origin to the end of the list.
+
+`POST /api/whitelabel/auth/origins`. Requires your access token.
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `origin` | `string` | Yes | The origin to allow, in one of the forms below. |
+
+| Form | Example | Notes |
+| --- | --- | --- |
+| HTTPS origin | `https://shop.example.com` | Required for every public domain. |
+| Wildcard subdomain | `https://*.example.com` | HTTPS only. |
+| Local development | `http://localhost:3000`, `http://127.0.0.1:5173` | `http` or `https`; also any IPv4 address. |
+| Mobile app scheme | `exampleapp://` | Letters, digits and hyphens, then `://`. |
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/auth/origins' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "origin": "https://shop.example.com" }'
+```
+
+Returns `201 Created` with `"message": "Origin added successfully"` and the full [origin list](#list-allowed-origins).
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Origin is required |
+| `400` | HTTPS is required for non-localhost domains |
+| `400` | Invalid origin format. Use https://domain.com, http://localhost, myapp://, or https://*.domain.com |
+| `400` | Origin already exists in allowed list |
+| `401` / `403` / `429` | Access token errors, as above |
+
+<Callout type="info">
+Remove local development origins such as `http://localhost:3000` before you go live.
+</Callout>
+
+## Remove an allowed origin [#remove-an-allowed-origin]
+Removes the origin at a position in the list.
+
+`DELETE /api/whitelabel/auth/origins/{index}`. Requires your access token.
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `index` | `integer` | Yes | Zero-based position of the origin in [List allowed origins](#list-allowed-origins). |
+
+<Callout type="warn">
+Positions shift after every removal. List the origins right before you remove one, and remove one origin per listing.
+</Callout>
+
+```bash
+curl --request DELETE \
+--url 'https://api.getroamify.com/api/whitelabel/auth/origins/1' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Returns `200` with `"message": "Origin removed successfully"` and the remaining [origin list](#list-allowed-origins).
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Index must be a number / Index must be an integer / Index must be 0 or greater |
+| `400` | Invalid origin index (no origin at that position) |
+| `401` / `403` / `429` | Access token errors, as above |

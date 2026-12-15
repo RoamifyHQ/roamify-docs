@@ -1,0 +1,474 @@
+---
+title: "White label: carts"
+sidebarTitle: "Carts"
+description: "Create and manage carts for your white label store: items, currency, discount codes and customer credit, priced from your white label catalog."
+---
+
+A cart holds what your customer is about to buy in your white label store. You create it, change it while the customer shops, then [start a payment](/white-label/payments#start-payment) for it and [complete the order](/white-label/orders#complete-order). The whole flow is on [Payments](/white-label/payments#checkout-flow).
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [Create a cart](/api-reference/white-label-carts/create-white-label-cart/)
+- [Get a cart](/api-reference/white-label-carts/get-white-label-cart/)
+- [Get a customer's cart by type](/api-reference/white-label-carts/get-white-label-cart-by-type/)
+- [Update cart fields](/api-reference/white-label-carts/update-white-label-cart/)
+- [Change the cart currency](/api-reference/white-label-carts/update-white-label-cart-currency/)
+- [Set the payment method](/api-reference/white-label-carts/update-white-label-cart-payment-method/)
+- [Add an item](/api-reference/white-label-carts/add-white-label-cart-item/)
+- [Change an item's quantity](/api-reference/white-label-carts/update-white-label-cart-item/)
+- [Remove an item](/api-reference/white-label-carts/remove-white-label-cart-item/)
+- [Apply a discount code](/api-reference/white-label-carts/apply-white-label-cart-discount/)
+- [Remove the discount](/api-reference/white-label-carts/remove-white-label-cart-discount/)
+- [Apply or remove customer credit](/api-reference/white-label-carts/redeem-white-label-cart-credit/)
+- [Delete a cart](/api-reference/white-label-carts/delete-white-label-cart/)
+</Callout>
+
+Every endpoint on this page needs your access token in the `Authorization: Bearer <token>` header. See [Authentication](/authentication). You can only read and change your own carts.
+
+## How carts work [#how-carts-work]
+- **Prices come from your catalog.** Item prices are in USD and are refreshed from your white label catalog every time the cart changes. The `charge` object shows the totals converted to the cart currency, with `baseSubtotal` in USD.
+- **Every change recalculates the cart.** Adding items, changing the currency, a discount or credit all update `charge.total`. If you already [started a payment](/white-label/payments#start-payment), its amount is updated too. If the total drops to `0`, that payment is cancelled.
+- **A cart has a type.** `type` says what the cart sells:
+
+| Type | What it sells | Items |
+| --- | --- | --- |
+| `esim` | New eSIMs | Any number of packages |
+| `credit` | Credit for your customer's balance. `packageId` is the amount in USD, for example `"25"`. | One item, quantity 1 |
+| `esim_add_on` | An add-on package | One item, quantity 1 |
+| `call` | Calling | Any number |
+
+The API accepts any string as `type`; use one of these values.
+
+- **Once a payment is processing or has succeeded,** [Update cart fields](#update-cart) and [Change the cart currency](#update-cart-currency) leave the cart as it is and return it unchanged.
+- **The cart ID becomes the order ID** when you [complete the order](/white-label/orders#complete-order). The cart itself is removed at that point.
+
+### The cart object [#cart-object]
+
+| Field | Description |
+| --- | --- |
+| `id` | Cart ID. Becomes the order ID. |
+| `type` | Cart type, see above. |
+| `email`, `userId` | Your customer, as you sent them. |
+| `items[]` | `optionId` (package ID), `optionName`, `countryName`, `quantity`, `price` (USD, per unit). |
+| `charge` | `currency`, `subtotal`, `discount`, `redeem`, `total` (to pay), plus `fees`, `shipping`, `tax` (currently `0`), `baseCurrency` (`USD`), `baseSubtotal`, `baseRate`. |
+| `discount` | The applied discount, if any. |
+| `paymentSession` | Payment state: `status`, `amount`, `currency`, `paymentMethod`, `paymentIntentId`, `clientSecret`, `ephemeralKey`. See [Payments](/white-label/payments). |
+| `referenceId`, `notes`, `metadata` | Your own data. `metadata` is copied to the order. |
+| `createdAt`, `updatedAt` | Unix timestamps in seconds. |
+
+## Create a cart [#create-cart]
+Creates a cart for one of your customers.
+
+`POST /api/whitelabel/cart`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `currency` | `string` | Yes | Three-letter currency code, for example `EUR`. See [supported currencies](/exchange-rates/get-currencies). |
+| `type` | `string` | Yes | Cart type: `esim`, `credit`, `esim_add_on` or `call`. |
+| `items` | `array` | Yes | Items to start with, each `{ "packageId": string, "quantity": integer ≥ 1 }`. May be empty for an `esim` cart. For `credit` and `esim_add_on`, only the first item is used. |
+| `email` | `string` | No | Customer email. |
+| `userId` | `string` | No | Your customer's user ID. Needed for [Get a customer's cart by type](#get-cart-by-type). |
+| `stripeId` | `string` | No | The customer's ID at the payment provider (a Stripe customer ID). With it, the payment session also carries an `ephemeralKey` for saved payment details. |
+| `referenceId` | `string` | No | Your own reference, for example your checkout ID. |
+| `notes` | `string` | No | Free-text note. |
+| `metadata` | `object` | No | Your own key-value data, kept on the cart and the order. |
+| `discount` | `object` | No | Not recommended. Use [Apply a discount code](#apply-discount) instead. |
+
+<Callout type="info">
+**One open cart per email and type.** If you send an `email` that already has a cart of the same `type`, the items are added to that cart and it is returned instead of a new one. Its currency stays as it was.
+</Callout>
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/cart' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "currency": "EUR",
+    "type": "esim",
+    "items": [{ "packageId": "esim-japan-7days-3gb-all", "quantity": 2 }],
+    "email": "traveller@example.com",
+    "userId": "usr_7Q2m9KxT",
+    "referenceId": "checkout-10042",
+    "metadata": { "storefront": "web" }
+}'
+```
+
+A successful request returns `201 Created`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13",
+    "email": "traveller@example.com",
+    "userId": "usr_7Q2m9KxT",
+    "type": "esim",
+    "items": [
+      {
+        "optionId": "esim-japan-7days-3gb-all",
+        "quantity": 2,
+        "optionName": "3 GB - 7 Days",
+        "price": 9.5,
+        "countryName": "Japan",
+        "extra": []
+      }
+    ],
+    "charge": {
+      "currency": "EUR",
+      "subtotal": 17.5,
+      "discount": 0,
+      "redeem": 0,
+      "fees": 0,
+      "shipping": 0,
+      "tax": 0,
+      "total": 17.5,
+      "baseCurrency": "USD",
+      "baseSubtotal": 19,
+      "baseRate": 0.921
+    },
+    "paymentSession": {
+      "id": "0c7e5a2b-91d4-4f3a-8a62-3e9b1d7c5f20",
+      "status": "initiated",
+      "amount": 17.5,
+      "currency": "EUR",
+      "paymentMethod": "NONE",
+      "paymentIntentId": "",
+      "clientSecret": "",
+      "ephemeralKey": ""
+    },
+    "referenceId": "checkout-10042",
+    "metadata": { "storefront": "web" },
+    "createdAt": 1765790000,
+    "updatedAt": 1765790000
+  }
+}
+```
+
+| Status | When |
+| --- | --- |
+| `400` | A required field is missing or invalid. |
+| `403` | The customer (`userId` or `email`) is blocked: "This customer account is blocked. Please contact support." |
+| `500` | Internal error. Today this is also what you get when a `packageId` is not in your catalog, so check package IDs against your catalog first. |
+
+## Get a cart [#get-cart]
+Returns a cart with its items, charges and payment session.
+
+`GET /api/whitelabel/cart/{cartId}`
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `cartId` | `string` | Yes | The cart ID. |
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/cart/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Returns `200` with the [cart object](#cart-object) in `data`.
+
+| Status | When |
+| --- | --- |
+| `403` | The cart belongs to another partner. |
+| `404` | The cart does not exist. |
+
+<Callout type="info">
+For `403` and `404` on cart endpoints, the `message` field currently reads "Unknown error". Rely on the status code.
+</Callout>
+
+## Get a customer's cart by type [#get-cart-by-type]
+Finds your customer's open cart of one type by your `userId`, for example to resume a checkout.
+
+`GET /api/whitelabel/cart/type/{userId}/{type}`
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `userId` | `string` | Yes | Your customer's user ID, as sent when you created the cart. |
+| `type` | `string` | Yes | The cart type, for example `esim`. |
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/cart/type/usr_7Q2m9KxT/esim' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Returns `200` with the [cart object](#cart-object). If the customer has several carts of that type, you get one of them.
+
+| Status | When |
+| --- | --- |
+| `404` | No cart of this type for this user: "Cart not found for the specified type". |
+
+## Update cart fields [#update-cart]
+Sets cart fields by name, such as the customer's `email`, `userId`, `notes`, `referenceId` or `metadata`.
+
+`PUT /api/whitelabel/cart/{cartId}`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `fields` | `string[]` | Yes | Names of the fields to set. |
+| `values` | `array` | Yes | New values, in the same order: `values[i]` goes to `fields[i]`. |
+
+`items`, `charge` and `paymentSession` are ignored here. Use the item, currency and payment endpoints for those.
+
+```bash
+curl --request PUT \
+--url 'https://api.getroamify.com/api/whitelabel/cart/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "fields": ["email", "notes"],
+    "values": ["traveller@example.com", "Gift for a colleague"]
+}'
+```
+
+Returns `200` with the updated cart. Errors: `400` (invalid body), `403`, `404` as in [Get a cart](#get-cart).
+
+## Change the cart currency [#update-cart-currency]
+Recalculates the cart in another currency. A payment you already started moves to the new amount and currency.
+
+`PUT /api/whitelabel/cart/{cartId}/currency`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `currency` | `string` | Yes | Three-letter currency code, for example `GBP`. |
+
+```bash
+curl --request PUT \
+--url 'https://api.getroamify.com/api/whitelabel/cart/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13/currency' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "currency": "GBP" }'
+```
+
+Returns `200` with the updated cart. Errors: `400`, `403`, `404`.
+
+## Set the payment method [#update-cart-payment-method]
+Records how the customer pays, in `paymentSession.paymentMethod`. It does not start or change a payment.
+
+`PUT /api/whitelabel/cart/{cartId}/payment-method`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `paymentMethod` | `string` | Yes | One of `CARD`, `APPLE_PAY`, `GOOGLE_PAY`, `ALIPAY`, `PAYPAL`, `BALANCE`. |
+
+<Callout type="warn">
+**Set it before you complete the order.** [Start a payment](/white-label/payments#start-payment) does not set it for you, and the order keeps the cart's value. [Refund an order](/white-label/orders#refund-order) only works when it is `CARD`, `APPLE_PAY`, `GOOGLE_PAY`, `ALIPAY` or `BALANCE`; an order left at `NONE` cannot be refunded through the API.
+</Callout>
+
+```bash
+curl --request PUT \
+--url 'https://api.getroamify.com/api/whitelabel/cart/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13/payment-method' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "paymentMethod": "CARD" }'
+```
+
+Returns `200` with the updated cart. Errors: `400`, `403`, `404`.
+
+## Add an item [#add-item]
+Adds a package to the cart, or raises its quantity if it is already there.
+
+`POST /api/whitelabel/cart/{cartId}/items`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `string` | Yes | The cart type. |
+| `packageId` | `string` | Yes | A package ID from your catalog. For `credit`, the amount in USD. |
+| `quantity` | `integer` | Yes | How many to add, at least `1`. |
+
+- If `type` is different from the cart's type, the cart is emptied, gets the new type and holds only this item.
+- In `credit` and `esim_add_on` carts, the new item replaces the current one.
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/cart/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13/items' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "type": "esim", "packageId": "esim-europe-15days-5gb-all", "quantity": 1 }'
+```
+
+Returns `200` with the updated cart.
+
+| Status | When |
+| --- | --- |
+| `400` | A field is missing or invalid. |
+| `403`, `404` | As in [Get a cart](#get-cart). |
+| `500` | Internal error, including today a `packageId` that is not in your catalog. |
+
+## Change an item's quantity [#update-item]
+Sets the quantity of a package already in the cart. `0` removes it.
+
+`PUT /api/whitelabel/cart/{cartId}/items`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `string` | Yes | Must match the cart's type. |
+| `packageId` | `string` | Yes | The item's package ID (`optionId`). For `credit`, the new amount in USD. |
+| `quantity` | `integer` | Yes | New quantity, `0` or more. Ignored for `credit` and `esim_add_on`. |
+
+A `packageId` that is not in the cart is ignored.
+
+```bash
+curl --request PUT \
+--url 'https://api.getroamify.com/api/whitelabel/cart/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13/items' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "type": "esim", "packageId": "esim-japan-7days-3gb-all", "quantity": 3 }'
+```
+
+Returns `200` with the updated cart.
+
+| Status | When |
+| --- | --- |
+| `400` | Invalid body, or `type` does not match the cart: "Cart type mismatch: the item type does not match the cart's service type". |
+| `403`, `404` | As in [Get a cart](#get-cart). |
+
+## Remove an item [#remove-item]
+Removes a package from the cart. This `DELETE` request takes a JSON body.
+
+`DELETE /api/whitelabel/cart/{cartId}/items`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `string` | Yes | Must match the cart's type. |
+| `packageId` | `string` | Yes | The item's package ID (`optionId`). In `credit` and `esim_add_on` carts, the single item is removed whatever you send. |
+
+```bash
+curl --request DELETE \
+--url 'https://api.getroamify.com/api/whitelabel/cart/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13/items' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "type": "esim", "packageId": "esim-japan-7days-3gb-all" }'
+```
+
+Returns `200` with the updated cart. If the total drops to `0`, a payment you started is cancelled. Errors are the same as [Change an item's quantity](#update-item).
+
+## Apply a discount code [#apply-discount]
+Applies one of your active discount codes to the cart. Codes are not case-sensitive, and a new code replaces the previous one.
+
+`POST /api/whitelabel/cart/{cartId}/discount`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `discountCode` | `string` | Yes | The code your customer entered. |
+
+The discount only counts when all of these hold. Otherwise you still get `200`, but `charge.discount` is `0` and no discount is stored:
+
+- the cart's type is in the discount's `serviceTypes`;
+- the USD subtotal is at least the discount's `minPrice`;
+- the discount has redemptions left.
+
+A `percent` discount takes a share of the subtotal; an `amount` discount takes a fixed USD amount. `credit` carts never take a discount and are returned unchanged.
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/cart/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13/discount' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "discountCode": "SPRING10" }'
+```
+
+```json
+{
+  "status": "success",
+  "message": "Discount applied successfully",
+  "data": {
+    "id": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13",
+    "charge": {
+      "currency": "EUR",
+      "subtotal": 17.5,
+      "discount": 1.75,
+      "redeem": 0,
+      "total": 15.75,
+      "baseCurrency": "USD",
+      "baseSubtotal": 19,
+      "baseRate": 0.921
+    },
+    "discount": {
+      "code": "SPRING10",
+      "discountType": "percent",
+      "percentDiscount": 10,
+      "serviceTypes": ["esim"],
+      "status": "active"
+    }
+  }
+}
+```
+
+| Status | When |
+| --- | --- |
+| `400` | `discountCode` is missing. |
+| `403` | The cart belongs to another partner. |
+| `404` | No active discount with this code ("Discount code not found"), or the cart does not exist. |
+
+## Remove the discount [#remove-discount]
+Removes the discount from the cart and recalculates the total.
+
+`DELETE /api/whitelabel/cart/{cartId}/discount`
+
+```bash
+curl --request DELETE \
+--url 'https://api.getroamify.com/api/whitelabel/cart/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13/discount' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Returns `200` with `"message": "Discount removed successfully"` and the cart. Errors: `403`, `404`.
+
+## Apply or remove customer credit [#redeem-credit]
+Takes credit your customer holds with you off the cart total, or removes it again.
+
+`PUT /api/whitelabel/cart/{cartId}/redeem`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `isRemove` | `boolean` | Yes | `false` to apply credit, `true` to remove it. |
+| `redeemAmount` | `number` | Yes | Credit to apply, in USD. Must be positive, also when `isRemove` is `true`. |
+
+- Each call **replaces** the credit applied before; it does not add to it.
+- `charge.redeem` shows the credit converted to the cart currency.
+- If the total drops to `0`, a payment you started is cancelled.
+
+<Callout type="warn">
+**Roamify does not check or deduct the customer's balance.** Check the balance on your side before you call this, and deduct the credit yourself when the order completes.
+</Callout>
+
+```bash
+curl --request PUT \
+--url 'https://api.getroamify.com/api/whitelabel/cart/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13/redeem' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "isRemove": false, "redeemAmount": 5 }'
+```
+
+Returns `200` with `"message": "Credit redeemed successfully"` (or `"Credit removed successfully"`) and the cart, for example `charge.redeem: 4.61` and `charge.total: 12.89` in EUR. Errors: `400`, `403`, `404`.
+
+## Delete a cart [#delete-cart]
+Deletes a cart permanently.
+
+`DELETE /api/whitelabel/cart/{cartId}`
+
+```bash
+curl --request DELETE \
+--url 'https://api.getroamify.com/api/whitelabel/cart/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{ "status": "success", "message": "Cart deleted successfully" }
+```
+
+Deleting a cart does not cancel a payment you already started for it. Errors: `403`, `404`.
+
+## Errors on every endpoint [#errors]
+
+| Status | When |
+| --- | --- |
+| `401` | The `Authorization` header is missing, or the access token is disabled or expired. |
+| `403` | The access token may not call this endpoint, or not from your IP address. |
+| `404` | The access token does not exist. |
+| `429` | The access token's usage limit or rate limit was reached. |
+| `500` | Internal error. Retry with backoff, or contact support. |
+
+Validation errors (`400`) have the body `{ "error": "<message>" }`. Other errors have `{ "status": "failed" | "error", "message": "<message>" }`.

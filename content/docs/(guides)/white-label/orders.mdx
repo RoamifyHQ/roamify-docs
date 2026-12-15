@@ -1,0 +1,296 @@
+---
+title: "White label: orders"
+sidebarTitle: "Orders"
+description: "Turn a paid white label cart into an order, create its eSIMs, list and get orders, and record refunds."
+---
+
+An order is a paid [cart](/white-label/carts). You complete it once the payment has succeeded, then fulfil it to create the eSIMs for your customer. The full flow is on [Payments](/white-label/payments#checkout-flow).
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [Complete an order](/api-reference/white-label-orders/create-white-label-order/)
+- [Complete an order (alternative path)](/api-reference/white-label-orders/complete-white-label-order/)
+- [List orders](/api-reference/white-label-orders/list-white-label-orders/)
+- [Get an order](/api-reference/white-label-orders/get-white-label-order/)
+- [Fulfil an order](/api-reference/white-label-orders/fulfill-white-label-order/)
+- [Fulfil one order item](/api-reference/white-label-orders/fulfill-white-label-order-item/)
+- [Refund an order](/api-reference/white-label-orders/refund-white-label-order/)
+</Callout>
+
+Every endpoint on this page needs your access token in the `Authorization: Bearer <token>` header. See [Authentication](/authentication). You can only read and change your own orders.
+
+## How orders work [#how-orders-work]
+- **The order ID is the cart ID.** Completing a cart creates an order with the same ID and removes the cart.
+- **Completing does not create eSIMs.** For an `esim` order, it prepares one order item per unit (quantity 2 gives two items) in `fulfillments`. The eSIMs are created when you [fulfil the order](#fulfil-order) or [one item](#fulfil-order-item).
+- **`credit` orders have no items** to fulfil.
+- **Status fields are set at completion.** A new order has `status` `COMPLETED`, `paymentStatus` `succeeded` and `fulfillmentStatus` `FULFILLED`. `fulfillmentStatus` does not follow eSIM creation; check each item's `sim` and `status` instead. After a refund, `status` is `REFUNDED`.
+
+| Order field | Description |
+| --- | --- |
+| `id`, `cartId` | Order ID, the same as the cart ID. |
+| `type` | The cart type, for example `esim`. |
+| `status` | `COMPLETED`, `REQUIRE_ACTION` (items could not be prepared, contact support) or `REFUNDED`. |
+| `paymentStatus` | `succeeded`, or `refunded` after a refund. |
+| `items[]`, `charge`, `discount`, `paymentSession`, `metadata` | Copied from the cart. |
+| `fulfillments[]` | One entry per unit: `bundleId` (the order item ID), `optionId` (package ID), `productId`. |
+| `refund` | After a refund: `amount`, `reason`, `refundedAt`. |
+| `createdAt`, `updatedAt` | Unix timestamps in seconds. |
+
+## Complete an order [#complete-order]
+Turns a paid cart into an order.
+
+`POST /api/whitelabel/orders`
+
+The same endpoint is also available as `POST /api/whitelabel/order/complete`, with the same body and response.
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `cartId` | `string` | Yes | The ID of the paid cart. |
+
+<Callout type="warn">
+**Roamify does not check the payment here.** Call it only after the payment succeeded. For payments started with [Start a payment](/white-label/payments#start-payment), Roamify completes the order on its own when the payment succeeds; calling it again returns the existing order, so retries are safe.
+</Callout>
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/orders' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "cartId": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13" }'
+```
+
+A successful request returns `201 Created`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13",
+    "cartId": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13",
+    "referenceId": "checkout-10042",
+    "userId": "usr_7Q2m9KxT",
+    "email": "traveller@example.com",
+    "type": "esim",
+    "status": "COMPLETED",
+    "paymentStatus": "succeeded",
+    "fulfillmentStatus": "FULFILLED",
+    "fulfillments": [
+      { "productId": "esim-japan", "optionId": "esim-japan-7days-3gb-all", "bundleId": "e41b7c2a-6f93-4d58-b0a1-29c8d7f5e306", "parentBundleId": "" },
+      { "productId": "esim-japan", "optionId": "esim-japan-7days-3gb-all", "bundleId": "a95d0e3f-1b27-4c86-9f4e-7d3a2b6c8e19", "parentBundleId": "" }
+    ],
+    "items": [
+      { "optionId": "esim-japan-7days-3gb-all", "quantity": 2, "optionName": "3 GB - 7 Days", "price": 9.5, "countryName": "Japan", "extra": [] }
+    ],
+    "charge": { "currency": "EUR", "subtotal": 17.5, "discount": 0, "redeem": 0, "total": 17.5, "baseCurrency": "USD", "baseSubtotal": 19, "baseRate": 0.921 },
+    "paymentSession": { "status": "succeeded", "paymentMethod": "CARD", "amount": 17.5, "currency": "EUR" },
+    "metadata": { "storefront": "web" },
+    "createdAt": 1765790120,
+    "updatedAt": 1765790120
+  }
+}
+```
+
+| Status | When |
+| --- | --- |
+| `400` | `cartId` is missing. |
+| `403` | The cart belongs to another partner: "Access denied to this cart". |
+| `404` | The cart does not exist and there is no order for it: "Cart not found". |
+| `500` | The order items could not be prepared: "Failed to initialize order fulfillments - please contact support". The order is saved with `status` `REQUIRE_ACTION`; contact support. |
+
+## List orders [#list-orders]
+Returns your white label orders, newest first.
+
+`GET /api/whitelabel/orders`
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `status` | `string` | No | Only orders with this `paymentStatus`: `pending_payment`, `processing`, `succeeded`, `failed` or `cancelled`. Completed orders have `succeeded`. |
+| `userId` | `string` | No | Only orders of this customer. |
+| `limit` | `integer` | No | Page size, `1` to `100`. Defaults to `20`. |
+| `startAfter` | `string` | No | The `id` of the last order of the previous page. |
+
+To page through, pass the `id` of the last order you received as `startAfter`. When a page has fewer orders than `limit`, you have reached the end.
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/orders?userId=usr_7Q2m9KxT&limit=20' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "orders": [
+      { "id": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13", "type": "esim", "status": "COMPLETED", "paymentStatus": "succeeded", "createdAt": 1765790120 }
+    ],
+    "count": 1
+  }
+}
+```
+
+Errors: `400` when a query parameter is invalid, for example `limit` above `100`.
+
+## Get an order [#get-order]
+Returns one order.
+
+`GET /api/whitelabel/order/{orderId}`
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `orderId` | `string` | Yes | The order ID (the same as its cart ID). |
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/order/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Returns `200` with the order in `data`, as in [Complete an order](#complete-order).
+
+| Status | When |
+| --- | --- |
+| `403` | The order belongs to another partner: "Access denied to this order". |
+| `404` | The order does not exist: "Order not found". |
+
+## Fulfil an order [#fulfil-order]
+Creates the eSIMs for every item of a completed `esim` order and returns the items with their eSIMs. Call it when your customer is ready to receive them, for example from a "Get my eSIM now" button.
+
+`POST /api/whitelabel/order/{orderId}/fulfill`
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `orderId` | `string` | Yes | The order ID. |
+
+- Items that already have an eSIM are returned as they are, so it is safe to call again after a failure.
+- An item whose eSIM could not be created is left with `status` `UNKNOWN`. Call the endpoint again to retry it.
+- A `credit` order has no items: the response is an empty array.
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/order/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13/fulfill' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "id": "e41b7c2a-6f93-4d58-b0a1-29c8d7f5e306",
+      "orderId": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13",
+      "optionId": "esim-japan-7days-3gb-all",
+      "optionName": "3 GB - 7 Days",
+      "countryName": "Japan",
+      "iccid": "8900000000000000001",
+      "status": "READY",
+      "sim": {
+        "iccid": "8900000000000000001",
+        "lpaCode": "LPA:1$smdp.example.com$EXAMPLE-ACTIVATION-CODE",
+        "qrCodeUrl": "https://example.com/qr/EXAMPLE.png",
+        "status": "NOT_ACTIVE"
+      },
+      "expiredAt": -1
+    }
+  ]
+}
+```
+
+| Status | When |
+| --- | --- |
+| `400` | The order is not completed or not paid ("Cannot fulfill order - payment not succeeded or order not completed"), or its fulfilment needs action or was cancelled ("Order already fulfilled, requires action, or cancelled"). |
+| `403` | The order belongs to another partner. |
+| `404` | The order does not exist. |
+| `500` | An eSIM could not be created: "eSIM fulfillment failed - please try again or contact support". |
+
+## Fulfil one order item [#fulfil-order-item]
+Creates the eSIM for one order item, for example to deliver an order one eSIM at a time.
+
+`POST /api/whitelabel/order/item/{itemId}/fulfill`
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `itemId` | `string` | Yes | The order item ID: a `bundleId` from the order's `fulfillments`. |
+
+<Callout type="warn">
+**Call it once per item.** For an item that already has an eSIM, this endpoint does not simply return it: it may try to add the same package to that eSIM again. To retry safely, use [Fulfil an order](#fulfil-order), which skips items that already have an eSIM, or check the item with [Get an order](#get-order) first.
+</Callout>
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/order/item/e41b7c2a-6f93-4d58-b0a1-29c8d7f5e306/fulfill' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Returns `200` with one item, shaped like an entry of [Fulfil an order](#fulfil-order).
+
+| Status | When |
+| --- | --- |
+| `403` | The item belongs to another partner: "Access denied to this order item". |
+| `404` | The item does not exist: "Bundle not found". |
+| `500` | The eSIM could not be created: "Order item fulfillment failed - please try again or contact support". The item is left with `status` `UNKNOWN`. |
+
+## Refund an order [#refund-order]
+Marks an order as refunded, in full or in part, and can revoke its eSIMs.
+
+`POST /api/whitelabel/order/{orderId}/refund`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `partialAmount` | `number` | No | Amount to refund, in the order currency. Leave it out to refund `charge.total`. |
+| `bundlesToRevoke` | `string[]` | No | Order item IDs (`fulfillments[].bundleId`) whose eSIMs to revoke. Leave it out to keep every eSIM active. |
+
+<Callout type="warn">
+**This call does not move money.** It does not refund the payment at the payment provider and does not credit any balance: return the money to your customer yourself. Revoking an eSIM is permanent.
+</Callout>
+
+- It works only for orders whose payment method is `CARD`, `APPLE_PAY`, `GOOGLE_PAY`, `ALIPAY` or `BALANCE`, as set with [Set the payment method](/white-label/carts#update-cart-payment-method).
+- After one refund, partial or full, the order is `REFUNDED` and cannot be refunded again. Refund the full amount you intend in one call.
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/order/5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13/refund' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "partialAmount": 8.75,
+    "bundlesToRevoke": ["a95d0e3f-1b27-4c86-9f4e-7d3a2b6c8e19"]
+}'
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13",
+    "status": "REFUNDED",
+    "paymentStatus": "refunded",
+    "refund": {
+      "id": "c2e8b4d6-7a19-4f35-9b0c-1d6e3f8a2b47",
+      "status": "refunded",
+      "amount": 8.75,
+      "reason": "Card payment refund",
+      "refundedAt": 1765876400
+    }
+  }
+}
+```
+
+| Status | When |
+| --- | --- |
+| `400` | The order is already refunded ("Order is already refunded, cannot refund again"), its payment method cannot be refunded ("Unsupported payment method for refund"), or the body is invalid. |
+| `403` | The order belongs to another partner. |
+| `404` | The order does not exist: "Order not found". |
+
+## Errors on every endpoint [#errors]
+
+| Status | When |
+| --- | --- |
+| `401` | The `Authorization` header is missing, or the access token is disabled or expired. |
+| `403` | The access token may not call this endpoint, or not from your IP address. |
+| `404` | The access token does not exist. |
+| `429` | The access token's usage limit or rate limit was reached. |
+| `500` | Internal error. Retry with backoff, or contact support. |
+
+Validation errors (`400`) have the body `{ "error": "<message>" }`. Other errors have `{ "status": "error", "message": "<message>" }`.

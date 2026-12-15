@@ -1,0 +1,186 @@
+---
+title: "White label: payments"
+sidebarTitle: "Payments"
+description: "Start, refresh and track the payment for a white label cart, and see the full checkout flow from cart to eSIM."
+---
+
+Use these endpoints to take your customer's payment for a [cart](/white-label/carts). Starting a payment gives you a `clientSecret` that your checkout page uses to collect the payment with the payment provider's client library. Your customer pays on your page; Roamify never asks you for card details.
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [Start a payment](/api-reference/white-label-payments/start-white-label-cart-payment/)
+- [Start a payment on your own payment account](/api-reference/white-label-payments/start-white-label-custom-cart-payment/)
+- [Refresh the payment session](/api-reference/white-label-payments/refresh-white-label-cart-payment/)
+- [Record the payment status](/api-reference/white-label-payments/update-white-label-cart-payment-status/)
+</Callout>
+
+Every endpoint on this page needs your access token in the `Authorization: Bearer <token>` header. See [Authentication](/authentication).
+
+## Checkout flow [#checkout-flow]
+A white label checkout goes from cart to payment to order to eSIM:
+
+```mermaid
+sequenceDiagram
+    participant C as Customer
+    participant App as Your store
+    participant R as Roamify
+    participant P as Payment provider
+    App->>R: POST /api/whitelabel/cart
+    R-->>App: Cart with id and charge.total
+    App->>R: POST /api/whitelabel/cart/{cartId}/items
+    App->>R: POST /api/whitelabel/cart/{cartId}/discount
+    R-->>App: Cart with the new total
+    App->>R: PUT /api/whitelabel/cart/{cartId}/payment-method
+    App->>R: POST /api/whitelabel/payment/init-cart-payment
+    R-->>App: Cart with paymentSession.clientSecret
+    App->>C: Checkout page
+    C->>P: Pays with the clientSecret
+    P-->>R: Payment succeeded
+    Note over R: Roamify completes the order (order ID = cart ID)
+    App->>R: POST /api/whitelabel/orders
+    R-->>App: The order (the existing one if already completed)
+    App->>R: POST /api/whitelabel/order/{orderId}/fulfill
+    R-->>App: Order items with their eSIMs
+    App->>C: eSIM activation details
+```
+
+## 1. Build the cart [#build-the-cart]
+[Create a cart](/white-label/carts#create-cart), then [add items](/white-label/carts#add-item), [apply a discount code](/white-label/carts#apply-discount) or [customer credit](/white-label/carts#redeem-credit) as your customer shops. [Set the payment method](/white-label/carts#update-cart-payment-method) so the order records how it was paid.
+
+## 2. Start the payment [#start-the-payment]
+Call [Start a payment](#start-payment) and pass `paymentSession.clientSecret` to your checkout page. If the cart changes after this, Roamify updates the payment amount for you; you don't start a new payment.
+
+## 3. Complete the order [#complete-the-order]
+When the payment succeeds, Roamify is notified and completes the order on its own. You can also call [Complete an order](/white-label/orders#complete-order) when your page sees the payment succeed: if the order already exists, you get the existing one, so the call is safe to repeat. If you charge your customer on your own payment account ([Start a payment on your own payment account](#start-custom-payment)), Roamify is not notified, so completing the order is up to you.
+
+## 4. Fulfil [#fulfil]
+[Fulfil the order](/white-label/orders#fulfil-order) to create the eSIMs and hand the activation details to your customer.
+
+<Callout type="warn">
+**Complete an order does not check the payment.** Call it only after the payment succeeded, or an unpaid cart becomes a completed order.
+</Callout>
+
+## Start a payment [#start-payment]
+Creates a payment for the cart total on the payment account you connected through Roamify.
+
+`POST /api/whitelabel/payment/init-cart-payment`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `cartId` | `string` | Yes | The cart to pay for. |
+| `paymentMethod` | `string` | Yes | `CARD` (cards and wallets such as Apple Pay and Google Pay) or `BALANCE` create a payment. `PAYPAL` is accepted but starts nothing. Any other value returns `400`. |
+| `platform` | `string` | No | Where the customer pays: `WEB`, `IOS`, `ANDROID`, `WINDOWS`, `MAC`, `LINUX`, `OTHER`, `UNKNOWN` or `API`. |
+
+- A cart that already has a payment keeps it: the call returns the cart unchanged.
+- If the cart has a `stripeId`, `paymentSession.ephemeralKey` is set as well, for the customer's saved payment details.
+- `paymentMethod` here does not set the cart's payment method. Use [Set the payment method](/white-label/carts#update-cart-payment-method) for that.
+- Start the payment once the cart total is above `0`. When credit or a discount brings the total to `0`, the payment is cancelled and there is nothing to charge.
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/payment/init-cart-payment' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "cartId": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13",
+    "paymentMethod": "CARD",
+    "platform": "WEB"
+}'
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13",
+    "charge": { "currency": "EUR", "total": 17.5 },
+    "paymentSession": {
+      "id": "0c7e5a2b-91d4-4f3a-8a62-3e9b1d7c5f20",
+      "status": "requires_payment_method",
+      "amount": 17.5,
+      "currency": "EUR",
+      "paymentMethod": "NONE",
+      "paymentIntentId": "pi_EXAMPLE0000000001",
+      "clientSecret": "pi_EXAMPLE0000000001_secret_EXAMPLE",
+      "ephemeralKey": ""
+    }
+  }
+}
+```
+
+| Status | When |
+| --- | --- |
+| `400` | Invalid body, an unsupported `paymentMethod`, or payments are not set up for your partner account. The `message` currently reads "Unknown error". |
+| `403` | The cart belongs to another partner. |
+| `404` | The cart does not exist. |
+
+## Start a payment on your own payment account [#start-custom-payment]
+Same as [Start a payment](#start-payment), but the payment is created on your own payment account, using the payment credentials you gave Roamify.
+
+`POST /api/whitelabel/payment/custom-cart-payment`
+
+The body, response and errors are the same as [Start a payment](#start-payment). It returns `400` if your payment credentials are not set up with Roamify.
+
+<Callout type="info">
+Roamify is not notified about payments on your own account. When the payment succeeds, call [Complete an order](/white-label/orders#complete-order) yourself, and use [Record the payment status](#update-payment-status) if you want the cart to show the payment's status.
+</Callout>
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/payment/custom-cart-payment' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "cartId": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13", "paymentMethod": "CARD", "platform": "IOS" }'
+```
+
+## Refresh the payment session [#refresh-payment]
+Issues a new `paymentSession.ephemeralKey` for a cart that has a `stripeId`, for example when the key expired before the customer paid. A cart without a `stripeId` is returned unchanged.
+
+`POST /api/whitelabel/payment/refresh-cart-payment`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `cartId` | `string` | Yes | The cart ID. |
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/payment/refresh-cart-payment' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "cartId": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13" }'
+```
+
+Returns `200` with the cart. Errors: `400`, `403`, `404`.
+
+## Record the payment status [#update-payment-status]
+Sets `paymentSession.status` on a cart. Roamify keeps this status up to date itself for payments started with [Start a payment](#start-payment). Use this endpoint for payments Roamify is not notified about, such as those on [your own payment account](#start-custom-payment).
+
+`PUT /api/whitelabel/payment/update-payment-status`
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `cartId` | `string` | Yes | The cart ID. |
+| `paymentStatus` | `string` | Yes | The new status, for example `processing`, `succeeded`, `failed` or `canceled`. |
+
+It only records the status. It does not charge, cancel or complete anything: completing the order is still [Complete an order](/white-label/orders#complete-order).
+
+```bash
+curl --request PUT \
+--url 'https://api.getroamify.com/api/whitelabel/payment/update-payment-status' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "cartId": "5b1f3c9e-2d4a-4e8b-9c61-7a0f2e8d4b13", "paymentStatus": "succeeded" }'
+```
+
+Returns `200` with the updated cart. Errors: `400`, `403`, `404`.
+
+## Errors on every endpoint [#errors]
+
+| Status | When |
+| --- | --- |
+| `401` | The `Authorization` header is missing, or the access token is disabled or expired. |
+| `403` | The access token may not call this endpoint, or not from your IP address. |
+| `404` | The access token does not exist. |
+| `429` | The access token's usage limit or rate limit was reached. |
+| `500` | Internal error. Retry with backoff, or contact support. |

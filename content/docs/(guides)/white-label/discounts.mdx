@@ -1,0 +1,246 @@
+---
+title: "White label API: discounts"
+sidebarTitle: "Discounts"
+description: "Create, list, update and delete the discount codes your customers enter at checkout in your white label store."
+---
+
+Use discounts to give your customers a code they enter at checkout, such as `SPRING10` for 10% off. You manage codes here; the customer applies one to their cart on the [Carts](/white-label/carts) page.
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [Create a discount](/api-reference/white-label-discounts/create-white-label-discount/)
+- [List discounts](/api-reference/white-label-discounts/list-white-label-discounts/)
+- [Get a discount](/api-reference/white-label-discounts/get-white-label-discount/)
+- [Update a discount](/api-reference/white-label-discounts/update-white-label-discount/)
+- [Delete a discount](/api-reference/white-label-discounts/delete-white-label-discount/)
+</Callout>
+
+All requests on this page need your API key. See [Authorisation](/white-label/overview#authorisation).
+
+## How discounts apply [#how-discounts-apply]
+
+When a customer enters a code, the cart looks it up among your discounts with `status` `active`, comparing in uppercase. It then applies the discount only if every rule holds:
+
+| Rule | Field |
+| --- | --- |
+| The cart type is in the list | `serviceTypes`: `esim` for new eSIMs, `esim_add_on` for top-ups |
+| The cart subtotal is at least the minimum | `minPrice`, in USD |
+| The limit is not reached | `redemptions + 1` must not exceed `maxRedemptions` |
+
+A `percent` discount takes `percentDiscount`% off the subtotal. An `amount` discount takes `amountDiscount` off, in USD, before the cart converts to its currency. The total never goes below zero. Carts that buy account credit never take a discount.
+
+<Callout type="warn">
+**Amounts are in USD.** The cart reads `amountDiscount` and `minPrice` as USD, whatever you put in `currency`. Set `currency` to `USD` to keep your records clear.
+</Callout>
+
+<Callout type="info">
+The limit compares `maxRedemptions` with the `redemptions` value stored on the discount. Set `redemptions` to `0` when you set a limit: if `redemptions` is missing, the limit is not enforced.
+</Callout>
+
+## The discount object [#discount-object]
+
+| Field | Type | Required on create | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | Yes | Your internal name for the discount. |
+| `code` | `string` | Yes, in practice | The code customers enter. Use uppercase letters and digits. Leaving it out fails with `500`. |
+| `discountType` | `string` | Yes | `percent` or `amount`. |
+| `percentDiscount` | `number` | When `percent` | Percent off the subtotal, for example `10`. |
+| `amountDiscount` | `number` | When `amount` | Amount off, in USD. |
+| `currency` | `string` | Yes | Stored with the discount. See the warning above. |
+| `status` | `string` | Yes | `active` or `inactive`. Only `active` codes can be applied. |
+| `serviceTypes` | `string[]` | Yes | Cart types the code works on: `esim`, `esim_add_on`. |
+| `minPrice` | `number` | No | Minimum cart subtotal, in USD. |
+| `maxRedemptions` | `number` | No | Maximum number of uses. |
+| `redemptions` | `number` | No | Uses so far. Set `0` when you set `maxRedemptions`. |
+| `retiredReason` | `string` | No | A note on why you retired the code. May be empty. |
+| `id`, `partnerId` | `string` | Set by Roamify | Discount ID and your partner ID. |
+| `createdAt`, `updatedAt` | `number` | Set by Roamify | Unix timestamps in seconds. |
+
+Other fields are rejected with `400`.
+
+## Create a discount [#create-discount]
+Creates a discount code for your store.
+
+`POST /api/whitelabel/discount`
+
+The body is a [discount object](#discount-object) without the fields Roamify sets.
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/discount' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "name": "Spring sale",
+    "code": "SPRING10",
+    "discountType": "percent",
+    "percentDiscount": 10,
+    "currency": "USD",
+    "status": "active",
+    "serviceTypes": ["esim", "esim_add_on"],
+    "minPrice": 5,
+    "maxRedemptions": 500,
+    "redemptions": 0
+}'
+```
+
+A successful request returns `201 Created`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+    "partnerId": "ptn_example",
+    "name": "Spring sale",
+    "code": "SPRING10",
+    "discountType": "percent",
+    "percentDiscount": 10,
+    "currency": "USD",
+    "status": "active",
+    "serviceTypes": ["esim", "esim_add_on"],
+    "minPrice": 5,
+    "maxRedemptions": 500,
+    "redemptions": 0,
+    "createdAt": 1731837535,
+    "updatedAt": 1731837535
+  }
+}
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `"name" is required` (or another missing required field) |
+| `400` | `"percentDiscount" is required` (`discountType` is `percent`) |
+| `400` | `"amountDiscount" is required` (`discountType` is `amount`) |
+| `400` | `"<field>" is not allowed` (an unknown field) |
+| `500` | Internal server error, please try again later or contact support (also when `code` is missing or already used by one of your active discounts) |
+
+<Callout type="warn">
+A duplicate code fails with `500`, not `409`. Check [your existing codes](#list-discounts) before you create one, rather than retrying on `500`.
+</Callout>
+
+## List discounts [#list-discounts]
+Returns all your discounts, active and inactive.
+
+`GET /api/whitelabel/discounts`
+
+Takes no parameters. Not paginated.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/discounts' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+      "name": "Spring sale",
+      "code": "SPRING10",
+      "discountType": "percent",
+      "percentDiscount": 10,
+      "status": "active"
+    }
+  ]
+}
+```
+
+The response above is trimmed; each item is a full [discount object](#discount-object). With no discounts, `data` is an empty array.
+
+| HTTP status | Message |
+| --- | --- |
+| `500` | Internal server error, please try again later or contact support |
+
+## Get a discount [#get-discount]
+Returns one of your discounts.
+
+`GET /api/whitelabel/discount/{discountId}`
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `discountId` | `string` | Yes | The discount ID. |
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/discount/3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Returns `{ "status": "success", "data": { ... } }` with the [discount object](#discount-object).
+
+| HTTP status | Message |
+| --- | --- |
+| `403` | Unknown error (the discount belongs to another partner) |
+| `404` | Unknown error (no discount has this ID) |
+
+## Update a discount [#update-discount]
+Changes one of your discounts, for example to deactivate it or raise its limit.
+
+`PUT /api/whitelabel/discount/{discountId}`
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `discountId` | `string` | Yes | The discount ID. |
+
+The body takes the same fields as [create](#create-discount), and `name`, `currency`, `discountType`, `status` and `serviceTypes` are required again. Fields you leave out keep their stored values.
+
+<Callout type="warn">
+**Leave `code` out unless you are changing it.** Sending the discount's own code while it is active fails with `500`, because the code is already in use.
+</Callout>
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api.getroamify.com/api/whitelabel/discount/3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "name": "Spring sale",
+    "discountType": "percent",
+    "percentDiscount": 10,
+    "currency": "USD",
+    "status": "inactive",
+    "serviceTypes": ["esim", "esim_add_on"],
+    "retiredReason": "Campaign ended"
+}'
+```
+
+Returns `{ "status": "success", "data": { ... } }` with the updated [discount object](#discount-object).
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `"<field>" is required` or `"<field>" is not allowed` |
+| `403` | Unknown error (the discount belongs to another partner) |
+| `404` | Unknown error (no discount has this ID) |
+| `500` | Internal server error, please try again later or contact support (also when `code` is already used by one of your active discounts) |
+
+## Delete a discount [#delete-discount]
+Deletes one of your discounts permanently. To stop a code but keep its record, [update](#update-discount) its `status` to `inactive` instead.
+
+`DELETE /api/whitelabel/discount/{discountId}`
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `discountId` | `string` | Yes | The discount ID. |
+
+```bash tab="curl"
+curl --request DELETE \
+--url 'https://api.getroamify.com/api/whitelabel/discount/3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "message": "Discount deleted successfully"
+}
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `403` | Unknown error (the discount belongs to another partner) |
+| `404` | Unknown error (no discount has this ID) |

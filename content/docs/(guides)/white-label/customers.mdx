@@ -1,0 +1,276 @@
+---
+title: "White label: customers"
+sidebarTitle: "Customers"
+description: "Read the signed-in customer of your white label store, start social sign-in, and the state of the register, profile update and customer list endpoints."
+---
+
+Use these endpoints to work with the customers who sign in to your white label store. Customers sign in to your store, not to Roamify, and each customer belongs to your partner account only.
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [Register customer](/api-reference/white-label-customers/register-white-label-customer/)
+- [Get signed-in customer](/api-reference/white-label-customers/get-white-label-customer-profile/)
+- [Update signed-in customer](/api-reference/white-label-customers/update-white-label-customer-profile/)
+- [Get social sign-in URL](/api-reference/white-label-customers/get-white-label-social-sign-in-url/)
+- [List customers](/api-reference/white-label-customers/list-white-label-customers/)
+</Callout>
+
+<Callout type="warn">
+**Some of these endpoints are not complete yet.** [Register a customer](#register-a-customer) validates the details but creates no account, [Update the signed-in customer](#update-the-signed-in-customer) always returns `501`, and [List customers](#list-customers) always returns an empty list. Each section says exactly what the endpoint does today.
+</Callout>
+
+Every endpoint on this page needs your access token in the `Authorization: Bearer <token>` header. See [Authentication](/authentication). Social sign-in only works for providers you set up in [sign-in settings](/white-label/sign-in-settings).
+
+## How the customer session works [#customer-session]
+Two credentials take part in a customer request, and they travel in different places:
+
+| Credential | Identifies | Where it goes |
+| --- | --- | --- |
+| Your access token | Your partner account | `Authorization: Bearer <token>` header |
+| The customer's session | One signed-in customer | The session cookie that the sign-in response sets |
+
+Because the `Authorization` header carries your access token, the customer's session must come from the cookie. On every request that needs a customer, Roamify:
+
+1. Checks your access token and finds your partner account.
+2. Reads the session cookie and looks up the session for your store.
+3. Refuses the request with `401` if there is no session, or it has expired or is invalid.
+4. Refuses it with `403` if the customer's account is disabled.
+5. Otherwise passes the customer's details to the endpoint.
+
+A session lasts **24 hours** and is extended while the customer keeps using it. The cookie is `HttpOnly` (your JavaScript cannot read it), uses `SameSite=Lax`, and is `Secure` in production.
+
+```mermaid
+sequenceDiagram
+    participant B as Customer's browser
+    participant S as Your server
+    participant R as Roamify
+    B->>S: Request with the session cookie
+    S->>R: GET /api/whitelabel/auth/me with access token and session cookie
+    R->>R: Check token, then session
+    R-->>S: 200 customer, or 401 / 403
+    S-->>B: Page for the signed-in customer
+```
+
+<Callout type="info">
+Keep your access token on your server. Call the customer endpoints from your server and forward the customer's `Cookie` header unchanged; never put your access token in browser code.
+</Callout>
+
+## Register a customer [#register-a-customer]
+Validates a new customer's details and returns them with your partner ID.
+
+`POST /api/whitelabel/auth/register`. Requires your access token.
+
+<Callout type="warn">
+This endpoint **does not create a sign-in account or a session yet**. It checks the fields below and echoes them back with `id: "pending"`. Do not treat a `201` from it as a registered customer.
+</Callout>
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `email` | `string` | Yes | A valid email address. |
+| `password` | `string` | Yes | At least 8 characters. |
+| `firstName` | `string` | No | May be empty. |
+| `lastName` | `string` | No | May be empty. |
+| `phone` | `string` | No | May be empty. |
+| `metadata` | `object` | No | Free-form data to keep on the customer. |
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/auth/register' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "email": "traveller@example.com",
+    "password": "correct-horse-42",
+    "firstName": "Alex",
+    "lastName": "Rivera"
+}'
+```
+
+A successful request returns `201 Created`.
+
+```json
+{
+  "status": "success",
+  "message": "User registered successfully",
+  "data": {
+    "user": {
+      "id": "pending",
+      "email": "traveller@example.com",
+      "firstName": "Alex",
+      "lastName": "Rivera",
+      "partnerId": "partner_8f2c1a",
+      "isActive": true,
+      "emailVerified": false,
+      "createdAt": 1765800000
+    }
+  }
+}
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Please provide a valid email address |
+| `400` | Email is required |
+| `400` | Password must be at least 8 characters long |
+| `400` | Password is required |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `404` | API key not found, or your partner account was not found |
+| `429` | API key usage exceeded or rate limited, please try again later |
+
+Validation errors come back as `{"error": "<message>"}`. Fields that are not in the table are rejected with `"<field>" is not allowed`.
+
+## Get the signed-in customer [#get-the-signed-in-customer]
+Returns the customer who owns the current session.
+
+`GET /api/whitelabel/auth/me`. Requires your access token **and** the customer's session cookie. See [How the customer session works](#customer-session).
+
+This endpoint takes no parameters.
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/auth/me' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header "Cookie: $CUSTOMER_COOKIE_HEADER"
+```
+
+`$CUSTOMER_COOKIE_HEADER` stands for the `Cookie` header your server received from the customer's browser.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "usr_3kq9Zt7WmXbP1c",
+    "email": "traveller@example.com",
+    "partnerId": "partner_8f2c1a",
+    "firstName": "Alex",
+    "lastName": "Rivera",
+    "phone": "+15555550123",
+    "metadata": { "newsletter": true }
+  }
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The customer's user ID. |
+| `email` | `string` | The customer's email address. |
+| `partnerId` | `string` | Your partner ID. |
+| `firstName`, `lastName`, `phone` | `string` | Profile details. Left out when empty. |
+| `metadata` | `object` | Free-form data stored on the customer. Left out when empty. |
+| `activeOrganizationId` | `string` | The organization active in this session, if any. |
+
+| HTTP status | Message |
+| --- | --- |
+| `401` | Authentication required. Please sign in. (no session cookie, or no session for it) |
+| `401` | Invalid or expired session. Please sign in again. |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Account is disabled. Please contact support. |
+| `404` | API key not found, please make sure you have provided a valid API key |
+| `429` | API key usage exceeded or rate limited, please try again later |
+
+Session errors carry `"status": "failed"`. When you get a session `401`, send the customer to sign in again.
+
+## Update the signed-in customer [#update-the-signed-in-customer]
+Reserved for profile updates. **Not available yet: it changes nothing.**
+
+`PATCH /api/whitelabel/auth/me`. Requires your access token and the customer's session cookie.
+
+The endpoint validates the body and the session, then always answers `501 Not Implemented` with `"status": "info"`. The response echoes the current customer as `data.currentUser` and your body as `data.requestedUpdates`.
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `firstName` | `string` | No | May be empty. |
+| `lastName` | `string` | No | May be empty. |
+| `phone` | `string` | No | May be empty. |
+| `avatarUrl` | `string` | No | A valid URL, or empty. |
+| `metadata` | `object` | No | Free-form data. |
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Validation error, for example `"avatarUrl" must be a valid uri` |
+| `401` / `403` | Same as [Get the signed-in customer](#get-the-signed-in-customer) |
+| `501` | Always returned after validation. Nothing was changed. |
+
+## Get a social sign-in URL [#get-a-social-sign-in-url]
+Builds a URL that starts sign-in with a social provider for your store.
+
+`GET /api/whitelabel/auth/social/{provider}/url`. Requires your access token.
+
+| Parameter | In | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `provider` | path | `string` | Yes | `google`, `facebook` or `apple`. Other providers you configure are not accepted here. |
+| `callbackUrl` | query | `string` | No | Where to send the customer after sign-in. Added to the returned `url`, URL-encoded. |
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/auth/social/google/url?callbackUrl=https%3A%2F%2Fshop.example.com%2Faccount' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "url": "https://auth.example.com/whitelabel/auth/signin/google?state=eyJwYXJ0bmVySWQiOiJwYXJ0bmVyXzhmMmMxYSIsInRpbWVzdGFtcCI6MTc2NTgwMDAwMDAwMH0=&callbackUrl=https%3A%2F%2Fshop.example.com%2Faccount",
+    "provider": "google",
+    "state": "eyJwYXJ0bmVySWQiOiJwYXJ0bmVyXzhmMmMxYSIsInRpbWVzdGFtcCI6MTc2NTgwMDAwMDAwMH0="
+  }
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `url` | `string` | The URL to send the customer to. It already contains `state` and `callbackUrl`. |
+| `provider` | `string` | The provider you asked for. |
+| `state` | `string` | Opaque value that ties the sign-in to your partner account. Pass it through unchanged. |
+
+<Callout type="info">
+The provider must be set up and enabled in [sign-in settings](/white-label/sign-in-settings#add-or-replace-a-sign-in-provider), and the site the customer signs in from must be on your [allowed origins](/white-label/sign-in-settings#add-an-allowed-origin) list.
+</Callout>
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Provider must be one of: google, facebook, apple |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `404` | API key not found, please make sure you have provided a valid API key |
+| `429` | API key usage exceeded or rate limited, please try again later |
+| `500` | Internal server error, please try again later or contact support |
+
+## List customers [#list-customers]
+Lists the customers registered with your store. **Today it always returns an empty list.**
+
+`GET /api/whitelabel/auth/users`. Requires your access token.
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `limit` | `integer` | No | Maximum number of customers. Defaults to `50`. |
+| `offset` | `integer` | No | Number of customers to skip. Defaults to `0`. |
+| `search` | `string` | No | Search text. |
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/auth/users?limit=20&offset=0' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "users": [],
+    "total": 0,
+    "limit": 20,
+    "offset": 0
+  }
+}
+```
+
+`limit` and `offset` are echoed back as you sent them.
+
+| HTTP status | Message |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `404` | API key not found, please make sure you have provided a valid API key |
+| `429` | API key usage exceeded or rate limited, please try again later |
+| `500` | Internal server error, please try again later or contact support |

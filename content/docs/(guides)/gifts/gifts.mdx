@@ -1,0 +1,355 @@
+---
+title: "Gifts"
+sidebarTitle: "Gifts"
+description: "Issue gift codes at your stores, look them up by code, update, redeem and revoke them, and list your gifts or a user's redeemed gifts."
+---
+
+Use these endpoints to issue a gift at one of your stores, check and redeem its code when your customer uses it, and cancel it if the sale is reversed. Read the [overview](/gifts/overview) first for how gifts, distributors and stores fit together.
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [Create gift](/api-reference/gifts/create-gift/)
+- [Get gift by code](/api-reference/gifts/get-gift-by-code/)
+- [Get gift](/api-reference/gifts/get-gift/)
+- [List gifts](/api-reference/gifts/list-gifts/)
+- [Update gift](/api-reference/gifts/update-gift/)
+- [Redeem gift](/api-reference/gifts/redeem-gift/)
+- [List a user's redeemed gifts](/api-reference/gifts/list-redeemed-gifts-by-user/)
+- [Revoke gift](/api-reference/gifts/revoke-gift/)
+</Callout>
+
+## The gift object [#the-gift-object]
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | The gift's ID. Use it to get, update, redeem or revoke the gift. |
+| `code` | `string` | The code to hand to your customer, for example `ACME-7K2M-9QX4-B1DR-T4W8`. See [gift codes](/gifts/overview#gift-codes). |
+| `status` | `string` | `NEW`, `REDEEMED`, `VOIDED`, `EXPIRED`, `REFUNDED` or `UNKNOWN`. See [gift statuses](/gifts/overview#gift-statuses). |
+| `amount` | `number` | The gift's value, in `currency`. |
+| `currency` | `string` | The currency of `amount`, as sent when the gift was created. |
+| `distributorId` | `string` | The distributor the gift was issued through. |
+| `distributorStoreId` | `string` | The store the gift was issued at. |
+| `partnerId` | `string` | Your partner account ID. |
+| `metadata` | `object` | Your own string key-value data. Redeeming adds `redeemBy` and `notes`. |
+| `createdAt` | `integer` | When the gift was created, as a Unix timestamp in seconds. |
+| `updatedAt` | `integer` | When the gift last changed, as a Unix timestamp in seconds. |
+| `redeemedAt` | `integer` | When the gift was redeemed, as a Unix timestamp in seconds. `-1` until then. |
+
+## Create a gift [#create-gift]
+Issues a gift at one of your stores and returns it with a new code, in status `NEW`.
+
+`POST /api/gift`. Accepts your access token or a Partner Portal session token.
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `distributorId` | `string` | Yes | The distributor issuing the gift. Its `prefix` goes in front of the code. |
+| `distributorStoreId` | `string` | Yes | The store issuing the gift. It must belong to `distributorId`. |
+| `amount` | `number` | Yes | The gift's value. A positive number. |
+| `currency` | `string` | Yes | An uppercase three-letter currency code, such as `USD` or `EUR`. |
+| `metadata` | `object` | No | Your own data, for example a receipt number. Every value must be a string. |
+
+<Callout type="warn">
+The API stores `currency` as you send it and does not check it here. A non-USD gift is converted to USD when it is redeemed, and redeeming fails if the currency is not one of the [supported currencies](/exchange-rates/get-currencies). Send an uppercase code from that list.
+</Callout>
+
+Creating a gift is not idempotent: if you retry a request that already went through, you issue a second gift. Before you retry after a timeout, [list the store's gifts](#list-gifts) and check for one with your `metadata`.
+
+```bash
+curl --request POST \
+  --url 'https://api.getroamify.com/api/gift' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "distributorId": "5d1f6c2e-8a3b-4c7d-9e10-2f3a4b5c6d7e",
+    "distributorStoreId": "9a7b6c5d-4e3f-4a2b-8c1d-0e9f8a7b6c5d",
+    "amount": 25,
+    "currency": "USD",
+    "metadata": { "receipt": "POS-10293" }
+  }'
+```
+
+A successful request returns `201 Created`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f",
+    "partnerId": "3b8e5a1c-7d2f-4e6a-9c0b-1a2b3c4d5e6f",
+    "distributorId": "5d1f6c2e-8a3b-4c7d-9e10-2f3a4b5c6d7e",
+    "distributorStoreId": "9a7b6c5d-4e3f-4a2b-8c1d-0e9f8a7b6c5d",
+    "metadata": { "receipt": "POS-10293" },
+    "code": "ACME-7K2M-9QX4-B1DR-T4W8",
+    "status": "NEW",
+    "amount": 25,
+    "currency": "USD",
+    "createdAt": 1765803600,
+    "updatedAt": 1765803600,
+    "redeemedAt": -1
+  }
+}
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `{ "error": "..." }` when a field fails validation, for example `"amount" must be a positive number` or `"currency" is required` |
+| `400` | Distributor not found, please make sure you have provided the correct distributor ID |
+| `400` | Store not found, please make sure you have provided the correct store ID |
+| `500` | Failed to create gift, please try again later |
+
+The store error also covers a store that exists but belongs to a different distributor. Unknown IDs return `400` here, not `404`.
+
+## Get a gift by code [#get-gift-by-code]
+Looks up one of your gifts by its code. Use it to check a code your customer enters before you redeem it.
+
+`GET /api/gift/code/{code}`. Accepts your access token only.
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `code` | `string` | Yes | The gift code exactly as issued, hyphens included. Codes are uppercase. |
+
+Only a `NEW` gift is returned. A code that was already redeemed or revoked returns `400`, so a `200` means the code can be redeemed.
+
+```bash
+curl --request GET \
+  --url 'https://api.getroamify.com/api/gift/code/ACME-7K2M-9QX4-B1DR-T4W8' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+The response is `200 OK` with the [gift object](#the-gift-object) in `data`, as in [Create a gift](#create-gift).
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Gift already used, please make sure your have provided the correct gift ID and make sure you have not used the gift before |
+| `404` | Gift not found, please make sure your have provided the correct gift ID |
+
+## Get a gift [#get-gift]
+Returns one of your gifts by ID, in any status.
+
+`GET /api/gift/{giftId}`. Accepts your access token or a Partner Portal session token.
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `giftId` | `string` | Yes | The gift's `id`. |
+
+```bash
+curl --request GET \
+  --url 'https://api.getroamify.com/api/gift/c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f",
+    "code": "ACME-7K2M-9QX4-B1DR-T4W8",
+    "status": "REDEEMED",
+    "amount": 25,
+    "currency": "USD",
+    "metadata": {
+      "receipt": "POS-10293",
+      "redeemBy": "user-4821",
+      "notes": "USD 25 converted to USD at rate of 1"
+    },
+    "redeemedAt": 1765890000
+  }
+}
+```
+
+The example is trimmed. The response carries every field of the [gift object](#the-gift-object).
+
+| HTTP status | Message |
+| --- | --- |
+| `404` | Gift not found, please make sure your have provided the correct gift ID |
+
+Another partner's gift is reported as `404`.
+
+## List gifts [#list-gifts]
+Returns your gifts, optionally filtered.
+
+`GET /api/gifts`. Accepts your access token or a Partner Portal session token.
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `status` | `string` | No | Return only gifts in this status, in uppercase, for example `NEW`. |
+| `distributorId` | `string` | No | Return only gifts issued through this distributor. |
+| `distributorStoreId` | `string` | No | Return only gifts issued at this store. |
+
+Filters combine. The list is not paginated and not sorted, and is an empty array when nothing matches.
+
+```bash
+curl --request GET \
+  --url 'https://api.getroamify.com/api/gifts?status=NEW&distributorStoreId=9a7b6c5d-4e3f-4a2b-8c1d-0e9f8a7b6c5d' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+The response is `200 OK` with an array of [gift objects](#the-gift-object) in `data`.
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `{ "error": "..." }` for an unknown query parameter, for example `"limit" is not allowed` |
+| `404` | Gift not found, please make sure your have provided the correct gift ID |
+
+A `404` here means the lookup failed, not that you have no gifts. Retry later, or with fewer filters.
+
+## Update a gift [#update-gift]
+Changes the amount, currency, status or metadata of a `NEW` gift.
+
+`PUT /api/gift/{giftId}`. Accepts your access token or a Partner Portal session token.
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `giftId` | `string` | Yes | The gift's `id`. |
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `amount` | `number` | No | The new value. A positive number. |
+| `currency` | `string` | No | The new currency code. |
+| `status` | `string` | No | A new status. |
+| `metadata` | `object` | No | Keys to add or overwrite. Keys you leave out are kept. |
+
+Send only the fields you want to change. The API stores `null` and empty strings as sent, and does not check `status` against the list of [statuses](/gifts/overview#gift-statuses). To cancel a gift, use [Revoke a gift](#revoke-gift); to redeem one, use [Redeem a gift](#redeem-gift).
+
+```bash
+curl --request PUT \
+  --url 'https://api.getroamify.com/api/gift/c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{ "amount": 30 }'
+```
+
+The response is `200 OK` with the updated [gift object](#the-gift-object) in `data`.
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `{ "error": "..." }` when a field fails validation, for example `"amount" must be a positive number` |
+| `400` | Gift already used, please make sure your have provided the correct gift ID and make sure you have not used the gift before |
+| `403` | Gift not found, please make sure your have provided the correct gift ID |
+| `404` | Gift not found, please make sure your have provided the correct gift ID |
+| `500` | Failed to update gift, please try again later |
+
+`403` means the gift belongs to another partner. `404` means no gift has that ID.
+
+## Redeem a gift [#redeem-gift]
+Marks a `NEW` gift as `REDEEMED` and records when, and for which of your users.
+
+`PUT /api/gift/{giftId}/redeem`. Accepts your access token only.
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `giftId` | `string` | Yes | The gift's `id`, for example from [Get a gift by code](#get-gift-by-code). |
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `userId` | `string` | No | Your own ID for the user redeeming the gift. Stored as `metadata.redeemBy`. Send it to [list the user's redeemed gifts](#list-redeemed-gifts-by-user) later. |
+
+A gift can be redeemed once. Redeeming sets `status` to `REDEEMED`, sets `redeemedAt`, and writes the gift's value in USD to `metadata.notes`, in the form `<currency> <USD value> converted to USD at rate of <rate>`. A non-USD gift is converted at Roamify's current exchange rate after a 2% uplift, so the USD value is slightly higher than a plain conversion. The gift's `amount` and `currency` do not change.
+
+```bash
+curl --request PUT \
+  --url 'https://api.getroamify.com/api/gift/c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f/redeem' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{ "userId": "user-4821" }'
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f",
+    "code": "ACME-7K2M-9QX4-B1DR-T4W8",
+    "status": "REDEEMED",
+    "amount": 25,
+    "currency": "USD",
+    "metadata": {
+      "receipt": "POS-10293",
+      "redeemBy": "user-4821",
+      "notes": "USD 25 converted to USD at rate of 1"
+    },
+    "updatedAt": 1765890000,
+    "redeemedAt": 1765890000
+  },
+  "message": "Gift redeemed successfully"
+}
+```
+
+The example is trimmed. `data` carries every field of the [gift object](#the-gift-object).
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `{ "error": "..." }` when a field fails validation, for example `"userId" must be a string` |
+| `400` | Gift already used, please make sure your have provided the correct gift ID and make sure you have not used the gift before |
+| `404` | Gift not found, please make sure your have provided the correct gift ID |
+| `500` | Failed to get exchange rates, please try again later |
+| `500` | Failed to update gift, please try again later |
+
+`400` "Gift already used" means the gift is no longer `NEW`: it was redeemed or revoked. The exchange-rate error means the gift's currency is not supported or rates are unavailable; the gift stays `NEW`.
+
+## List a user's redeemed gifts [#list-redeemed-gifts-by-user]
+Returns the gifts you redeemed with a given `userId`.
+
+`GET /api/gifts/redeemed/{userId}`. Accepts your access token only.
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `userId` | `string` | Yes | Your own user ID, as sent in `userId` to [Redeem a gift](#redeem-gift). |
+
+Only `REDEEMED` gifts appear. Gifts redeemed without a `userId` never appear here. The list is an empty array if there are none.
+
+```bash
+curl --request GET \
+  --url 'https://api.getroamify.com/api/gifts/redeemed/user-4821' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+The response is `200 OK` with an array of [gift objects](#the-gift-object) in `data`.
+
+| HTTP status | Message |
+| --- | --- |
+| `404` | Gift not found, please make sure your have provided the correct gift ID |
+
+A `404` here means the lookup failed, not that the user has no gifts. Retry later.
+
+## Revoke a gift [#revoke-gift]
+Cancels a `NEW` gift by setting its status to `VOIDED`, for example when the sale is reversed.
+
+`PUT /api/gift/{giftId}/revoke`. Accepts your access token or a Partner Portal session token. No request body.
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `giftId` | `string` | Yes | The gift's `id`. |
+
+Revoking is permanent. A `VOIDED` gift cannot be redeemed, updated or revoked again, and its code no longer passes [Get a gift by code](#get-gift-by-code).
+
+```bash
+curl --request PUT \
+  --url 'https://api.getroamify.com/api/gift/c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f/revoke' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "c4d5e6f7-a8b9-4c0d-9e1f-2a3b4c5d6e7f",
+    "code": "ACME-7K2M-9QX4-B1DR-T4W8",
+    "status": "VOIDED",
+    "updatedAt": 1765810800
+  },
+  "message": "Gift revoked successfully"
+}
+```
+
+The example is trimmed. `data` carries every field of the [gift object](#the-gift-object).
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Gift already used, please make sure your have provided the correct gift ID and make sure you have not used the gift before |
+| `403` | Gift not found, please make sure your have provided the correct gift ID |
+| `404` | Gift not found, please make sure your have provided the correct gift ID |
+| `500` | Failed to delete gift, please try again later |
+
+`403` means the gift belongs to another partner. Every endpoint on this page can also return the [authentication errors](/errors#authentication-errors).

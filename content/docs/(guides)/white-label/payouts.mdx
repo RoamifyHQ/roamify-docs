@@ -1,0 +1,257 @@
+---
+title: "White label: payouts"
+sidebarTitle: "Payouts"
+description: "Create and onboard the payout account that receives your white label store's sales, then check its status, balance and dashboard."
+---
+
+Use these endpoints to set up the payout account that receives the money from your white label store's sales, finish its onboarding inside your own dashboard, and keep an eye on its status and balance.
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [Create payout account](/api-reference/white-label-payouts/create-white-label-payout-account/)
+- [Create payout account session](/api-reference/white-label-payouts/create-white-label-payout-account-session/)
+- [Get payout account](/api-reference/white-label-payouts/get-white-label-payout-account/)
+- [Get payout account status](/api-reference/white-label-payouts/get-white-label-payout-account-status/)
+- [Get payout dashboard link](/api-reference/white-label-payouts/get-white-label-payout-dashboard-link/)
+</Callout>
+
+Every endpoint on this page needs your access token in the `Authorization: Bearer <token>` header. See [Authentication](/authentication). The Partner Portal's payout screens use the same endpoints; there, only team members with the **ADMIN** or **SUPER_ADMIN** role can use them.
+
+Your partner account has **one** payout account. Every endpoint except [Create a payout account](#create-a-payout-account) works on that saved account, and refuses any other account ID.
+
+## How payout setup works [#set-up-payouts]
+You create the account once, finish onboarding inside your own dashboard with embedded components, then confirm the account is ready.
+
+```mermaid
+sequenceDiagram
+    participant D as Your dashboard
+    participant R as Roamify
+    D->>R: POST /api/whitelabel/connect/onboard
+    R-->>D: accountId
+    D->>R: POST /api/whitelabel/connect/account-session
+    R-->>D: clientSecret
+    Note over D: Embedded onboarding collects business and bank details
+    D->>R: GET /api/whitelabel/connect/status
+    R-->>D: chargesEnabled, payoutsEnabled, requirements
+```
+
+## 1. Create the payout account [#step-create]
+Call [Create a payout account](#create-a-payout-account) once with your business email and country. Keep the returned `accountId`.
+
+## 2. Complete onboarding in your dashboard [#step-onboard]
+Call [Create an account session](#create-an-account-session) and pass the `clientSecret` to the **Stripe Connect embedded components** in your dashboard. The onboarding component collects your business and bank details.
+
+## 3. Confirm the account is ready [#step-confirm]
+Call [Get the payout status](#get-the-payout-status). The account is ready when `detailsSubmitted`, `chargesEnabled` and `payoutsEnabled` are all `true` and `requirements.currently_due` and `requirements.past_due` are empty.
+
+## Create a payout account [#create-a-payout-account]
+Creates your payout account and saves it on your partner account.
+
+`POST /api/whitelabel/connect/onboard`. Requires your access token.
+
+<Callout type="warn">
+**Call this once.** Every call creates a new payout account and replaces the one saved before, including one that is already onboarded. To continue an onboarding you started, use [Create an account session](#create-an-account-session) instead.
+</Callout>
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `email` | `string` | Yes | Email address for the payout account. |
+| `country` | `string` | Yes | Two-letter ISO 3166-1 country code of your business, for example `US`. Converted to uppercase. |
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/connect/onboard' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "email": "payouts@example.com",
+    "country": "US"
+}'
+```
+
+A successful request returns `201 Created`.
+
+```json
+{
+  "status": "success",
+  "data": { "accountId": "acct_1ExAmPlE0000000" }
+}
+```
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | `"email" must be a valid email`, `"country" length must be 2 characters long` and other validation errors |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions |
+| `429` | API key usage exceeded or rate limited, please try again later |
+| `500` | Internal server error, please try again later or contact support (also when the payment provider refuses the account, for example for an unsupported country) |
+
+## Create an account session [#create-an-account-session]
+Creates a short-lived client secret for the embedded payout components.
+
+`POST /api/whitelabel/connect/account-session`. Requires your access token.
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `accountId` | `string` | Yes | Your payout account ID. Any other account is refused with `403`. |
+
+The session enables these embedded components: account onboarding, account management, balances, payments and payment details (with refund and dispute management), payouts and payout details (standard and instant payouts, payout schedule), documents, tax registrations and tax settings.
+
+```bash
+curl --request POST \
+--url 'https://api.getroamify.com/api/whitelabel/connect/account-session' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{ "accountId": "acct_1ExAmPlE0000000" }'
+```
+
+```json
+{
+  "status": "success",
+  "data": { "clientSecret": "accs_secret__EXAMPLE0000000000000000" }
+}
+```
+
+<Callout type="info">
+Create a new session each time your dashboard loads the components. Hand the `clientSecret` to the browser only, and do not store or log it.
+</Callout>
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Account ID is required |
+| `400` | Stripe Connect account not configured for this partner |
+| `403` | This Stripe account does not belong to this partner |
+| `401` / `429` | Access token errors, as above |
+| `500` | Internal server error, please try again later or contact support |
+
+## Get the payout account [#get-the-payout-account]
+Returns your payout account's status, outstanding requirements and balance.
+
+`GET /api/whitelabel/connect/account`. Requires your access token. Takes no parameters.
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/connect/account' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "accountId": "acct_1ExAmPlE0000000",
+    "status": "active",
+    "chargesEnabled": true,
+    "detailsSubmitted": true,
+    "payoutsEnabled": true,
+    "requirements": {
+      "currently_due": [],
+      "eventually_due": [],
+      "past_due": [],
+      "pending_verification": []
+    },
+    "balance": {
+      "available": [{ "amount": 125000, "currency": "usd" }],
+      "pending": [{ "amount": 4200, "currency": "usd" }]
+    },
+    "country": "US",
+    "defaultCurrency": "usd",
+    "email": "payouts@example.com"
+  }
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `status` | `string` | `active`: details submitted and charges enabled. `restricted`: details submitted, charges not enabled yet. `pending`: details not submitted. |
+| `chargesEnabled` | `boolean` | The account can take payments. |
+| `detailsSubmitted` | `boolean` | Onboarding details were submitted. |
+| `payoutsEnabled` | `boolean` | Money can be paid out to your bank account. |
+| `requirements` | `object` | Lists of information still needed: `currently_due`, `eventually_due`, `past_due`, `pending_verification`. Show the onboarding component again while `currently_due` or `past_due` is not empty. |
+| `balance.available`, `balance.pending` | `array` | One entry per currency. `amount` is in the currency's smallest unit (for example cents); `currency` is a lowercase ISO 4217 code. |
+| `country` | `string` | Two-letter country code. |
+| `defaultCurrency` | `string` | The account's payout currency. |
+| `email` | `string` | The account's email address. |
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Stripe Connect account not configured for this partner |
+| `401` / `403` / `429` | Access token errors, as above |
+| `500` | Internal server error, please try again later or contact support |
+
+## Get the payout status [#get-the-payout-status]
+Reads your payout account's current status and saves it on your partner account.
+
+`GET /api/whitelabel/connect/status`. Requires your access token.
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `accountId` | `string` | No | Your payout account ID. Your saved account is always used; any other value is refused with `403`. |
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/connect/status' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "accountId": "acct_1ExAmPlE0000000",
+    "chargesEnabled": true,
+    "detailsSubmitted": true,
+    "payoutsEnabled": true,
+    "requirements": {
+      "currently_due": [],
+      "eventually_due": [],
+      "past_due": [],
+      "pending_verification": []
+    }
+  }
+}
+```
+
+The fields mean the same as in [Get the payout account](#get-the-payout-account). This response has no `status` or `balance` field.
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Stripe Connect account not configured for this partner |
+| `403` | This Stripe account does not belong to this partner |
+| `401` / `429` | Access token errors, as above |
+| `500` | Internal server error, please try again later or contact support |
+
+## Get a dashboard link [#get-a-dashboard-link]
+Creates a single-use sign-in link to the payment provider's dashboard for your payout account.
+
+`GET /api/whitelabel/connect/dashboard`. Requires your access token. Takes no parameters.
+
+```bash
+curl --request GET \
+--url 'https://api.getroamify.com/api/whitelabel/connect/dashboard' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```json
+{
+  "status": "success",
+  "data": {
+    "url": "https://connect.example.com/express/acct_1ExAmPlE0000000/EXAMPLE",
+    "expiresAt": 1765800300
+  }
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `url` | `string` | Single-use sign-in link. |
+| `expiresAt` | `integer` | Unix timestamp in seconds, 5 minutes after the link was created. |
+
+Create the link when the user clicks, and open it straight away. If this endpoint returns `500`, manage payouts with the embedded components from [Create an account session](#create-an-account-session) instead.
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Stripe Connect account not configured for this partner |
+| `401` / `403` / `429` | Access token errors, as above |
+| `500` | Internal server error, please try again later or contact support |

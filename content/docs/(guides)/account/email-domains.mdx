@@ -1,0 +1,383 @@
+---
+title: "Email domains"
+description: "Send white-label emails from your own domain: add a sending domain, publish its DNS records, validate it, and read or delete it."
+---
+
+Use these endpoints to send your white-label emails from your own domain, such as `mail.example.com`, instead of a Roamify address. You add the domain, publish the DNS records Roamify gives you, and validate it. You can do the same in the Partner Portal.
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [Add a sending domain](/api-reference/email-domains/create-email-domain/)
+- [Validate a sending domain](/api-reference/email-domains/validate-email-domain/)
+- [Get a sending domain](/api-reference/email-domains/get-email-domain/)
+- [Get your sending domain](/api-reference/email-domains/get-partner-email-domain/)
+- [Delete a sending domain](/api-reference/email-domains/delete-email-domain/)
+</Callout>
+
+## How sending domains work
+- **One domain per account.** Adding a different domain replaces the current one, and the old domain stops working. Adding the domain you already have returns its existing records unchanged, so the DNS work you have done stays valid.
+- **Verified domains only.** Roamify sends white-label emails only from a domain whose `status` is `verified` or `partially_verified` (`valid: true`). Until then, white-label emails are not sent.
+- **A domain is registered once.** If another account has already registered the same domain name, adding it fails with `409`. If the domain is yours, contact [support@getroamify.com](mailto:support@getroamify.com) to have it released.
+- **Use a subdomain.** A subdomain you use only for sending, such as `mail.example.com`, keeps these records apart from your main domain's email.
+
+Every endpoint on this page needs your access token in the `Authorization: Bearer <token>` header. See [Authentication](/authentication).
+
+## Set up a domain [#setup-flow]
+
+```mermaid
+sequenceDiagram
+    participant App as Your app
+    participant R as Roamify
+    participant DNS as Your DNS provider
+    App->>R: POST /api/email/domain
+    R-->>App: Domain id and DNS records
+    App->>DNS: Add each record (host, type, value)
+    Note over DNS: Propagation can take up to 48 hours
+    App->>R: POST /api/email/domain/{domainId}/validate
+    alt All records found
+        R-->>App: status success, valid true
+    else Some records not found yet
+        R-->>App: status partial_success, failed_records
+        App->>R: Validate again later
+    end
+```
+
+1. [Add the domain](#add-a-sending-domain). Keep `data.id`: it is the `domainId` for every other call.
+2. Add each record in `data.records` at your DNS provider. Hosts are relative to your domain: a `host` of `send` on `mail.example.com` means `send.mail.example.com`.
+3. [Validate the domain](#validate-a-sending-domain). If some records are not found yet, wait and validate again. DNS changes can take up to 48 hours to propagate.
+4. Once `valid` is `true`, white-label emails are sent from your domain.
+
+## Add a sending domain [#add-a-sending-domain]
+Registers your sending domain and returns the DNS records to publish.
+
+`POST /api/email/domain`
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `domain` | string | Yes | The domain to send from, for example `mail.example.com`. |
+
+```bash
+curl --request POST \
+  --url 'https://api.getroamify.com/api/email/domain' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{ "domain": "mail.example.com" }'
+```
+
+### Example response [#example-response-add-a-sending-domain]
+A successful request returns `201 Created`. `instructions` repeats the records in a shorter form. The values below are examples: always publish the values the API returns to you.
+
+```json
+{
+  "status": "success",
+  "message": "Domain authentication created. Please add the DNS records to your domain.",
+  "data": {
+    "id": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
+    "domain": "mail.example.com",
+    "status": "not_started",
+    "valid": false,
+    "region": "us-east-1",
+    "records": [
+      {
+        "name": "DKIM",
+        "type": "TXT",
+        "host": "mail._domainkey",
+        "value": "p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDexampleKey0123456789abcdef",
+        "purpose": "DKIM signature, so receiving servers can check the email is yours",
+        "isVerified": false,
+        "status": "not_started"
+      },
+      {
+        "name": "SPF MX",
+        "type": "MX",
+        "host": "send",
+        "value": "feedback-smtp.mail.example.com",
+        "priority": 10,
+        "purpose": "Bounce handling for the return path",
+        "isVerified": false,
+        "status": "not_started"
+      },
+      {
+        "name": "SPF TXT",
+        "type": "TXT",
+        "host": "send",
+        "value": "v=spf1 include:mail.example.com ~all",
+        "purpose": "SPF, which authorises the sending servers",
+        "isVerified": false,
+        "status": "not_started"
+      }
+    ]
+  },
+  "instructions": {
+    "step1": "Add the following DNS records to your domain:",
+    "dns_records": [
+      { "type": "TXT", "host": "mail._domainkey", "value": "p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDexampleKey0123456789abcdef", "purpose": "DKIM signature, so receiving servers can check the email is yours" },
+      { "type": "MX", "host": "send", "value": "feedback-smtp.mail.example.com", "priority": 10, "purpose": "Bounce handling for the return path" },
+      { "type": "TXT", "host": "send", "value": "v=spf1 include:mail.example.com ~all", "purpose": "SPF, which authorises the sending servers" }
+    ],
+    "step2": "After adding DNS records, validate using: POST /email/domain/4ef9a417-02e9-4d39-ad75-9611e0fcc33c/validate",
+    "note": "Hosts are relative to your domain. DNS propagation may take up to 48 hours"
+  }
+}
+```
+
+### The DNS record object [#the-dns-record-object]
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | string | What the record is, for example `DKIM`, `SPF MX` or `SPF TXT`. |
+| `type` | string | DNS record type: `TXT`, `MX` or `CNAME`. |
+| `host` | string | Host name, relative to your domain. |
+| `value` | string | The record value, without surrounding quotes. |
+| `priority` | integer | MX priority. Present on MX records only. |
+| `purpose` | string | What the record is for, in plain words. |
+| `isVerified` | boolean | Whether this record has been verified. |
+| `status` | string | Verification status of this record, for example `not_started`, `pending`, `verified` or `failed`. |
+
+### Errors [#errors-add-a-sending-domain]
+A request that breaks a parameter rule answers `400` with `{ "error": "..." }`. Other errors have the form `{ "status": "error", "message": "..." }`.
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Domain is required |
+| `400` | Please provide a valid domain name |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions |
+| `409` | This domain is already registered. If it is yours, contact support to have it released. |
+| `409` | Your email domain was changed by another request. Check your email settings and try again. |
+| `429` | Too many requests. Please try again shortly. |
+| `502` | Email provider request failed |
+
+## Validate a sending domain [#validate-a-sending-domain]
+Checks your DNS records and stores the result on your account.
+
+`POST /api/email/domain/{domainId}/validate`. No request body.
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `domainId` | string | Yes | The domain ID from [Add a sending domain](#add-a-sending-domain) (`data.id`) or [Get your sending domain](#get-your-sending-domain) (`emailId`). |
+
+The check takes a few seconds. When it runs, the answer is `200`; read the top-level `status`:
+
+| `status` | Meaning |
+| --- | --- |
+| `success` | The domain can send email (`data.valid` is `true`). If `message` says a fallback record is still pending, the domain is `partially_verified`: it sends normally. |
+| `partial_success` | Some records are not verified yet. `failed_records` lists them with a reason. Check them at your DNS provider and validate again later. |
+
+```bash
+curl --request POST \
+  --url 'https://api.getroamify.com/api/email/domain/4ef9a417-02e9-4d39-ad75-9611e0fcc33c/validate' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+### Example response: records still pending [#example-response-validate-pending]
+
+```json
+{
+  "status": "partial_success",
+  "message": "Domain validation incomplete. Some DNS records are not properly configured.",
+  "data": {
+    "id": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
+    "valid": false,
+    "status": "pending",
+    "validation_results": {
+      "dkim": { "valid": true, "reason": null },
+      "spf_mx": { "valid": false, "reason": "MX record for send is pending" },
+      "spf_txt": { "valid": false, "reason": "TXT record for send is pending" }
+    },
+    "records": [ "... the DNS record objects ..." ]
+  },
+  "failed_records": [
+    { "record": "spf_mx", "reason": "MX record for send is pending" },
+    { "record": "spf_txt", "reason": "TXT record for send is pending" }
+  ],
+  "instructions": "Please check your DNS records and allow time for propagation (up to 48 hours)."
+}
+```
+
+### Example response: domain verified [#example-response-validate-verified]
+
+```json
+{
+  "status": "success",
+  "message": "Domain is fully validated and ready to send emails!",
+  "data": {
+    "id": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
+    "valid": true,
+    "status": "verified",
+    "validation_results": {
+      "dkim": { "valid": true, "reason": null },
+      "spf_mx": { "valid": true, "reason": null },
+      "spf_txt": { "valid": true, "reason": null }
+    },
+    "records": [ "... the DNS record objects ..." ]
+  }
+}
+```
+
+### Domain statuses [#domain-statuses]
+
+| Status | Can send | Meaning |
+| --- | --- | --- |
+| `not_started` | No | Records not checked yet. |
+| `pending` | No | Check in progress, or records not found yet. |
+| `verified` | Yes | All records verified. |
+| `partially_verified` | Yes | Enough records verified to send. A fallback record is still pending. |
+| `partially_failed` | No | Some records failed. |
+| `failed` | No | The records could not be verified. Check them and validate again. |
+| `temporary_failure` | No | The check could not complete. Validate again later. |
+
+### Errors [#errors-validate-a-sending-domain]
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Domain ID is not valid |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions |
+| `404` | Domain not found |
+| `409` | This domain was set up with the previous email provider. Add the domain again to get new DNS records. |
+| `429` | Too many requests. Please try again shortly. |
+| `502` | Email provider request failed |
+
+`404` means the ID is not the sending domain on your account. `409` applies to domains set up before the current email setup: [add the domain again](#add-a-sending-domain) to get new records.
+
+## Get a sending domain [#get-a-sending-domain]
+Returns your sending domain with the live status of the domain and of each DNS record. It does not start a new check: use [Validate a sending domain](#validate-a-sending-domain) for that.
+
+`GET /api/email/domain/{domainId}`
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `domainId` | string | Yes | The domain ID. |
+
+```bash
+curl --request GET \
+  --url 'https://api.getroamify.com/api/email/domain/4ef9a417-02e9-4d39-ad75-9611e0fcc33c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+### Example response [#example-response-get-a-sending-domain]
+`data` has the same shape as in [Add a sending domain](#add-a-sending-domain).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
+    "domain": "mail.example.com",
+    "status": "pending",
+    "valid": false,
+    "region": "us-east-1",
+    "records": [ "... the DNS record objects ..." ]
+  }
+}
+```
+
+### Errors [#errors-get-a-sending-domain]
+The same as [Validate a sending domain](#errors-validate-a-sending-domain).
+
+## Get your sending domain [#get-your-sending-domain]
+Returns the sending domain stored on your account. Use it to find your `domainId` when you do not have it.
+
+`GET /api/email/partner/domain`
+
+No parameters.
+
+```bash
+curl --request GET \
+  --url 'https://api.getroamify.com/api/email/partner/domain' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+### Example response [#example-response-get-your-sending-domain]
+`data` holds one domain, or is empty (`"count": 0`) if you have none. The values are as of the last time you added or validated the domain; call [Get a sending domain](#get-a-sending-domain) for the live status.
+
+```json
+{
+  "status": "success",
+  "count": 1,
+  "data": [
+    {
+      "emailId": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
+      "domain": "mail.example.com",
+      "subdomain": "send",
+      "region": "us-east-1",
+      "status": "verified",
+      "isVerified": true,
+      "records": [ "... the DNS record objects ..." ],
+      "userId": "",
+      "customSPF": false,
+      "automaticSecurity": false,
+      "cnameRecord": { "...": "..." },
+      "dkim1Record": { "...": "..." },
+      "dkim2Record": { "...": "..." }
+    }
+  ]
+}
+```
+
+| Field | Description |
+| --- | --- |
+| `emailId` | The domain ID. Use it as `domainId`. |
+| `subdomain` | The return-path host, relative to your domain. |
+| `isVerified` | `true` when the domain can send email. |
+| `records` | Every DNS record for the domain. |
+| `cnameRecord`, `dkim1Record`, `dkim2Record` | Legacy fields kept for older integrations. They hold a subset of `records`, with an MX priority written in front of the value. Use `records` instead. |
+| `userId`, `customSPF`, `automaticSecurity` | Legacy fields with fixed values. |
+
+A domain set up before the current email setup may have a different shape and no `records`. [Add the domain again](#add-a-sending-domain) to get new records.
+
+### Errors [#errors-get-your-sending-domain]
+
+| HTTP status | Message |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions |
+| `404` | API key not found, or `PARTNER_NOT_FOUND: {partnerId}` |
+| `429` | API key usage exceeded or rate limited, please try again later |
+| `500` | Internal server error, please try again later or contact support |
+
+## Delete a sending domain [#delete-a-sending-domain]
+Removes the sending domain from your account.
+
+`DELETE /api/email/domain/{domainId}`
+
+| Path parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `domainId` | string | Yes | The domain ID. |
+
+<Callout type="warn">
+White-label emails are sent only from a verified domain, so they stop until you add and validate a domain again. After deleting, you can remove the records at your DNS provider.
+</Callout>
+
+```bash
+curl --request DELETE \
+  --url 'https://api.getroamify.com/api/email/domain/4ef9a417-02e9-4d39-ad75-9611e0fcc33c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+### Example response [#example-response-delete-a-sending-domain]
+
+```json
+{
+  "status": "success",
+  "message": "Domain authentication has been successfully removed."
+}
+```
+
+### Errors [#errors-delete-a-sending-domain]
+
+| HTTP status | Message |
+| --- | --- |
+| `400` | Domain ID is not valid |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions |
+| `404` | Domain not found |
+| `429` | Too many requests. Please try again shortly. |
+| `502` | Email provider request failed |
+
+<Cards>
+  <Card title="Account settings" href="/account/settings">Set your brand name, logo and support contacts for white-label emails.</Card>
+  <Card title="Authentication" href="/authentication">Get and use your access token.</Card>
+</Cards>
