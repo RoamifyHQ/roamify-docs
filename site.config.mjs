@@ -1,5 +1,5 @@
-// Single source of truth for site-level facts. Used by the AI-visibility generator
-// (scripts/generate-ai-files.mjs), the root layout and the page metadata.
+// Single source of truth for site-level facts. Used by the AI-visibility routes
+// (lib/ai.ts and lib/ai-files.ts), the root layout and the page metadata.
 // Change a fact here and llms.txt, llms-full.txt, ai.txt, robots.txt, sitemap.xml and
 // the JSON-LD all pick it up on the next build.
 
@@ -50,7 +50,7 @@ export const keyFacts = [
     'Errors are documented by HTTP status and module in the API Errors reference; the docs also publish a changelog, an FAQ and an OpenAPI description.',
 ]
 
-// Top-level sections of the docs in llms.txt order. `dir` is the folder under src/content,
+// Top-level sections of the docs in llms.txt order. `dir` is the folder under content/docs,
 // or null for the top-level pages listed in `pages`.
 export const sections = [
     { title: 'Getting started', dir: null, pages: ['index', 'authentication', 'about', 'health'] },
@@ -60,11 +60,12 @@ export const sections = [
     { title: 'Webhooks', dir: 'webhooks' },
     { title: 'Affiliate', dir: 'affiliate' },
     { title: 'Exchange rates', dir: 'exchange-rates' },
+    { title: 'API reference', dir: 'api-reference' },
     { title: 'Reference', dir: null, pages: ['errors', 'faq', 'changelog'] },
 ]
 
 // Pages linked as .md files in the footer ("Files for AI agents"), next to llms.txt, llms-full.txt, ai.txt
-// and openapi.json. Routes, as in src/content (empty string is the home page).
+// and openapi.json. Routes, as in content/docs (empty string is the home page).
 export const footerMarkdownPages = ['', 'authentication', 'guides/sell-esims-in-your-app', 'esims/overview', 'errors', 'faq', 'changelog']
 
 // Crawler policy. Everything is allowed: the docs are public and MIT-licensed, and the goal is
@@ -125,7 +126,7 @@ export const aiCrawlers = {
 }
 
 // Link response header values advertised on every HTML page and every markdown response (RFC 8288).
-// Shared by next.config.mjs and src/proxy.ts so they cannot drift apart.
+// Shared by next.config.mjs and lib/markdown-route.ts so they cannot drift apart.
 export function discoveryLinkHeader({ openapi }) {
     return [
         ...['/llms.txt', '/llms-full.txt', '/ai.txt'].map((path) => `<${path}>; rel="describedby"; type="text/plain"`),
