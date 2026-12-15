@@ -1,0 +1,119 @@
+---
+title: "Толуктоо агымы"
+sidebarTitle: "Толуктоо агымы"
+description: "Кардарыңызда мурунтан бар eSIM'ге маалымат кошуңуз: анын толуктоону колдоорун текшериңиз, шайкеш пакетти тандаңыз, толуктоо буйрутмасын бериңиз жана аны тастыктаңыз."
+---
+
+<Callout type="idea">
+Бул суроо-талаптарды API маалымдамасында өз кирүү токениңиз менен түз сынап көрүңүз:
+
+- [eSIM менен шайкеш толуктоолорду алуу](/api-reference/esims/get-compatible-top-up-packages/)
+- [Толуктоо буйрутмасын түзүү](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Кардарда мурунтан эле Roamify eSIM'и бар болуп, ага көбүрөөк маалымат же көбүрөөк күн керек болгондо ушул агымды аткарыңыз. Толуктоо учурдагы eSIM'ге пакет кошот, eSIM өзүнүн ICCID'ин сактап калат.
+
+## Бул агымды качан колдонуу керек [#when-to-use-this-flow]
+Төмөнкүлөрдүн баары туура болгондо аны колдонуңуз:
+
+- eSIM профили түзүлгөн. Эгер түзүлө элек болсо, адегенде [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) чакырыңыз.
+- eSIM толуктоону колдойт: `withTopUp` мааниси `true`. Муну сатуудан мурун пакетте, андан кийин eSIM'де көрө аласыз.
+- eSIM'дин `iccid` маанисин билесиз. Ал `/apply` жана [`GET /api/esim`](/esims/esims) жоопторунда бар.
+
+Эгер eSIM толуктоону колдобосо, анын ордуна кардарыңызга жаңы eSIM сатыңыз.
+
+## Агымга кыскача сереп [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp мааниси true?"}
+    B -- Жок --> X["Жаңы eSIM сунуштоо"]
+    B -- Ооба --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Пакеттер барбы?"}
+    D -- Жок --> X
+    D -- Ооба --> E["POST /api/esim/order/topup"]
+    E --> F{"status мааниси COMPLETED?"}
+    F -- Азырынча жок --> G["Күтүп, андан кийин GET /api/esim/order"]
+    G --> F
+    F -- Ооба --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Кадам-кадам [#step-by-step-flow]
+
+### 1. eSIM толуктоону колдоорун текшерүү [#step-1-verify-esim-eligibility]
+`GET /api/esim?iccid=...` чакырып, жоопто `withTopUp` мааниси `true` экенин текшериңиз. Эгер ал `false` болсо, ушул жерде токтоңуз: бул eSIM үчүн толуктоо буйрутмасы ишке ашпайт.
+
+### 2. Шайкеш толуктоо пакеттерин табуу [#step-2-find-compatible-top-up-packages]
+`GET /api/esim/topup/packages?iccid=...` чакырыңыз. Ал ушул eSIM'ге кошууга боло турган пакеттерди гана `data` ичинде массив катары кайтарат. Бош массив ал үчүн эч кандай толуктоо жеткиликсиз экенин билдирет.
+
+| Суроо параметри | Түрү | Милдеттүү | Сүрөттөмө |
+| --- | --- | --- | --- |
+| `iccid` | string | Ооба | eSIM'дин ICCID'и. |
+| `days` | number | Жок | Так ушунча күнгө жарактуу пакеттер гана. |
+| `gbs` | number | Жок | Так ушунча маалымат көлөмү бар пакеттер гана, GB менен. |
+| `isUnlimited` | boolean | Жок | Чексиз маалыматы бар пакеттерди гана кайтаруу үчүн `true` жөнөтүңүз. |
+| `packageId` | string | Жок | Ушул ID'си бар пакет гана. |
+
+Варианттарды кардарыңызга көрсөтүп, ал тандаган `packageId` маанисин сактап алыңыз. Жооптун талаалары [eSIM менен шайкеш толуктоолорду алуу](/esims/esims#get-esim-compatible-top-ups) бөлүмүндө сүрөттөлгөн.
+
+### 3. Толуктоо буйрутмасын берүү [#step-3-create-top-up-order]
+`POST /api/esim/order/topup` төмөнкүлөр менен чакырыңыз:
+
+| Тело талаасы | Түрү | Милдеттүү | Сүрөттөмө |
+| --- | --- | --- | --- |
+| `iccid` | string | Ооба | Толукталуучу eSIM'дин ICCID'и. |
+| `packageId` | string | Ооба | 2-кадамда тандаган `packageId`. |
+| `referenceId` | string | Жок | Бул буйрутма үчүн өзүңүздүн уникалдуу ID'иңиз. Сөзсүз колдонуу сунушталат. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Буйрутма [эсебиңиздин балансынан](/esims/balance) төлөнөт. Толук жоопту [Толуктоо буйрутмасын түзүү](/esims/orders#create-top-up-order) бөлүмүнөн караңыз.
+
+### 4. Буйрутманын абалын тастыктоо [#step-4-confirm-order-status]
+Буйрутманын жообундагы `status` маанисин текшериңиз. Эгер ал `COMPLETED` болсо, 5-кадамга өтүңүз. Болбосо, күтүп, ал ушундай болгонго чейин `GET /api/esim/order?orderId=...` (же `?referenceId=...`) чакырыңыз, чакыруулардын ортосундагы аралыкты акырындык менен көбөйтүңүз. [Буйрутма абалдары](/esims/orders#order-statuses) Буйрутмалар бетинде көрсөтүлгөн.
+
+### 5. Жаңы лимитти тастыктоо [#step-5-confirm-updated-usage]
+Толуктоодон кийин eSIM'дин маалыматын текшерүү үчүн `GET /api/esim/usage?iccid=...` чакырып, кардарыңызга даяр экенин билдириңиз. `withUsageCheck` мааниси `false` болгон пакеттер үчүн бул кадамды өткөрүп жибериңиз, анткени алар үчүн колдонуу маалыматы жеткиликсиз.
+
+## Каталарды иштетүү [#error-handling]
+| HTTP | Качан | Эмне кылуу керек |
+| --- | --- | --- |
+| `400` | `iccid` же `packageId` сыяктуу милдеттүү талаа жок. | Суроо-талапты оңдоңуз. |
+| `401`, `403`, `404` | Кирүү токени жок, өчүрүлгөн, бул чакырууну жасоого уруксаты жок же таанылган жок. | [Аутентификация](/authentication#response-and-error-handling) бөлүмүн караңыз. |
+| `404` | Эсебиңизде мындай ICCID'си бар eSIM жок (билдирүү: "eSIM not found..."). | ICCID'ди текшериңиз. |
+| `409` | `referenceId` мурун колдонулган же балансыңыз буйрутманы жаппайт. | Эгер `referenceId` колдонулган болсо, буйрутма мурунтан бар: кайра буйрутма бербей, аны издеп табыңыз. Эгер баланс аз болсо, каражат кошуңуз. |
+| `500` | eSIM толуктоону колдобойт (билдирүү: "eSIM topup is unavailable for this eSIM..."). | Кайра аракет кылбаңыз. Жаңы eSIM сунуштаңыз. |
+| `500` | Башка ар кандай ички ката. | Толуктоону эки жолу сатып албаш үчүн, буйрутманы кайталоодон мурун аны `referenceId` боюнча издеңиз. Андан кийин кечиктирүү менен кайра аракет кылыңыз. |
+
+[API каталары](/errors) жана [Кайра аракеттер жана идемпотенттүүлүк](/guides/retries-and-idempotency) беттерин караңыз.
+
+## Байланыштуу эндпоинттер [#related-endpoints]
+- [eSIM'дерди башкаруу](/esims/esims): eSIM'ди издөө, колдонууну текшерүү жана шайкеш толуктоолордун тизмесин алуу.
+- [Буйрутмалар](/esims/orders): толуктоо буйрутмаларын берүү жана издөө.
+- [eSIM API'ге сереп](/esims/overview): толук интеграция агымы.

@@ -1,0 +1,338 @@
+---
+title: "Tagasimaksed"
+sidebarTitle: "Tagasimaksed"
+description: "Looge, hulgi looge, hankige, loetlege ja tühistage oma tellimuste eSIM-ide tagasimaksetaotlusi. Tagasimakse toimub alles pärast seda, kui Roamify tugi taotluse heaks kiidab."
+---
+
+Kasutage tagasimaksetaotlusi, et paluda Roamifyl eSIM-i eest raha tagastada, näiteks kui klient ei saanud seda paigaldada või reis tühistati. Esitate taotluse API või Partner Portali kaudu ja Roamify tugi teeb selle kohta otsuse.
+
+<Callout type="idea">
+Proovige neid päringuid reaalajas API viites oma juurdepääsuloaga:
+
+- [Tagasimaksetaotluse loomine](/api-reference/refunds/create-refund-request/)
+- [Tagasimaksetaotluste hulgiloomine](/api-reference/refunds/create-bulk-refund-requests/)
+- [Tagasimaksetaotluse hankimine](/api-reference/refunds/get-refund-request/)
+- [Tagasimaksetaotluste loetlemine](/api-reference/refunds/list-refund-requests/)
+- [Tagasimaksetaotluse tühistamine](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Kuidas tagasimaksetaotlused toimivad [#how-refund-requests-work]
+Tagasimaksetaotlusega palute Roamify toel tagastada raha ühe teie tellimuse ühe eSIM-i eest. **Teie esitate taotluse, Roamify tugi vaatab selle üle ja tagasimakse toimub alles pärast seda, kui tugi selle heaks kiidab.** Taotluse esitamine ise ei liiguta kunagi raha ega tühista eSIM-i.
+
+```mermaid
+flowchart LR
+    S["Teie esitate taotluse"] --> P[PENDING]
+    P -->|Teie tühistate| C[CANCELLED]
+    P -->|Tugi kiidab heaks| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM deaktiveeritud, raha tagastatud"]
+    P -->|Tugi lükkab tagasi| RJ["REJECTED koos põhjusega"]
+```
+
+- Roamify tugi teeb otsuse iga taotluse kohta. Taotlus eSIM-i kohta, mis on juba paigaldatud või millega on andmesidet kasutatud, võetakse ülevaatamiseks vastu, mitte ei lükata kohe tagasi.
+- Kohe lükatakse tagasi ainult taotlus eSIM-i kohta, mille eest on **raha juba tagastatud** (`422`).
+- eSIM-il võib olla **korraga üks avatud taotlus**. Teine taotlus ajal, mil üks on olekus `PENDING` või `PROCESSING`, lükatakse tagasi koodiga `409` ja avatud taotluse väärtusega `refundId`.
+- Tagasimakse tehakse samal viisil, nagu tellimuse eest maksti. Saldost makstud tellimuse puhul kantakse summa tagasi teie saldole.
+- Partner Portalis saavad taotlusi esitada ja tühistada ainult meeskonnaliikmed, kellel on roll **ADMIN** või **OPERATION**. Teised rollid saavad neid ainult jälgida.
+
+Iga allpool kirjeldatud lõpp-punkt vajab teie juurdepääsuluba päises `Authorization: Bearer <token>`. Vt [Autentimine](/authentication).
+
+<Callout type="info">
+Jälgige taotlust lõpp-punktiga [Tagasimaksetaotluse hankimine](#get-a-refund-request) või seadistage webhooki URL, et saada [tagasimakse sündmus](/webhooks/types/refund), kui taotluse alusel raha tagastatakse või see lükatakse tagasi.
+</Callout>
+
+## Tagasimakse taotlemine Partner Portalis [#request-a-refund-in-the-partner-portal]
+Taotlusi saate esitada ja jälgida ka Roamify Partner Portalis. Seal kehtivad samad reeglid nagu API-s.
+
+- **Inventory** (veel määramata eSIM-id): valige eSIM-i juures **Request refund**. Avaneb külgpaneel, kus eSIM-i ID on juba täidetud. Valige põhjus, soovi korral lisage märkused ja esitage.
+- **eSIMs**: avage eSIM-i juures **View eSIM** ja valige **Request refund**. Avaneb paneel, kus ICCID on juba täidetud. Valige põhjus ja esitage.
+- **Refund Requests**: loetleb kõik taotlused koos nende olekuga. Otsige ICCID järgi, tühistage ootel taotlus või avage selle üksikasjad. **New refund request** esitab korraga kuni 50 ICCID-d või ühe eSIM-i ID eSIM-i jaoks, millel pole veel ICCID-d.
+
+Põhjus on kohustuslik. Kui põhjus on `OTHER`, on kohustuslikud ka vähemalt 10 märgi pikkused märkused.
+
+## Tagasimaksetaotluse loomine [#create-a-refund-request]
+Taotlege tagasimakset ühe eSIM-i eest.
+
+`POST /api/refund`
+
+| Nimi | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `productType` | string | Jah | Mille eest raha tagastatakse. Praegu on toetatud ainult `esim`; mis tahes muu väärtus annab vastuse `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | Üks väljadest `iccid` ja `esimId` | eSIM-i ICCID. Kasutage seda, kui eSIM-il on ICCID olemas. |
+| `esimId` | string | Üks väljadest `iccid` ja `esimId` | eSIM-i ID. Kasutage seda eSIM-i puhul, millel pole veel ICCID-d, näiteks sellise puhul, mida pole kunagi määratud. |
+| `reason` | string | Jah | Miks tagasimakset taotlete. Vt [Tagasimakse põhjused](#refund-reasons). |
+| `notes` | string | Ainult siis, kui `reason` on `OTHER` | Vaba tekst tugimeeskonnale, kuni 1000 märki. Väärtuse `OTHER` korral vähemalt 10 märki. |
+
+Saatke **täpselt üks** väljadest `iccid` ja `esimId`.
+
+### Näidispäring [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Vastus [#response]
+Uus taotlus annab vastuse `201`. `data` on [tagasimaksetaotluse objekt](#the-refund-request-object), millele lisandub objekt `tracking`, mis näitab, kust selle olekut pärida.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Tagasimaksetaotluste hulgiloomine [#create-refund-requests-in-bulk]
+Taotlege tagasimakseid kuni 20 eSIM-i eest ühe päringuga.
+
+`POST /api/refund/bulk`
+
+| Nimi | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `productType` | string | Jah | Nagu üksiku taotluse puhul. Kehtib iga kirje kohta. |
+| `refunds` | array | Jah | `1` kuni `20` kirjet. Igal kirjel on täpselt üks väljadest `iccid` ja `esimId` ning lisaks `reason` ja `notes`, samade reeglitega nagu [üksiku taotluse](#create-a-refund-request) puhul. |
+
+<Callout type="warn">
+Vigane kirje põhjustab **kogu päringu** ebaõnnestumise koodiga `400` ja midagi ei looda. Parandage kirje ja saatke päring uuesti. Kirjed, mis on kehtivad, kuid lükatakse ükshaaval tagasi (näiteks eSIM, millel on juba avatud taotlus), kajastuvad hoopis tulemustes.
+</Callout>
+
+### Näidispäring [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Näidisvastus [#bulk-response]
+Päring vastab koodiga `200`, objektiga `summary` ja ühe tulemusega iga kirje kohta, samas järjekorras, nagu need saatsite. Objekt `refund` on siin lühendatud; tegelikult on see täielik [tagasimaksetaotluse objekt](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Iga tulemuse `status` on üks järgmistest:
+
+| Olek | Tähendus |
+| --- | --- |
+| `CREATED` | Taotlus loodi. `refund` sisaldab seda. |
+| `FAILED` | Taotlus lükati tagasi. `error` sisaldab välju `code` ja `message` ning lisaks `reasons` (koodi `REFUND_NOT_ELIGIBLE` korral) või avatud taotluse `refundId` (koodi `REFUND_REQUEST_ALREADY_EXISTS` korral). |
+| `DUPLICATE` | Sama `iccid` või `esimId` esines päringus juba varem. Luuakse ainult esimene ja `duplicateOf` on alles jäetud kirje indeks. |
+
+## Tagasimaksetaotluse hankimine [#get-a-refund-request]
+Hankige üks taotlus selle ID või eSIM-i järgi, mille kohta see on.
+
+`GET /api/refund`
+
+Saatke **täpselt üks** neist päringuparameetritest:
+
+| Nimi | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `refundId` | string | Üks kolmest | Tagastab selle taotluse. |
+| `esimId` | string | Üks kolmest | Tagastab selle eSIM-i uusima taotluse. |
+| `iccid` | string | Üks kolmest | Tagastab selle ICCID uusima taotluse. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+See vastab koodiga `200` ja sisuga `{ "status": "success", "data": { ... } }`, kus `data` on [tagasimaksetaotluse objekt](#the-refund-request-object). Kui midagi ei vasta, on vastus `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Tagasimaksetaotluste loetlemine [#list-refund-requests]
+Loetlege oma taotlused, uusimad eespool.
+
+`GET /api/refunds`
+
+Kõik päringuparameetrid on valikulised:
+
+| Nimi | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `status` | string | Ei | Ainult selle [olekuga](#refund-statuses) taotlused. |
+| `iccid` | string | Ei | Ainult selle eSIM-i taotlused. Saatke kõige rohkem üks väljadest `iccid` ja `esimId`. |
+| `esimId` | string | Ei | Ainult selle eSIM-i taotlused. |
+| `limit` | number | Ei | Lehekülje suurus vahemikus `1` kuni `100`. |
+| `cursor` | string | Ei | Eelmise lehekülje `nextCursor`. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` sisaldab [tagasimaksetaotluste objekte](#the-refund-request-object), siin lühendatult:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Kui `nextCursor` ei ole `null`, saatke see järgmise lehekülje saamiseks tagasi parameetrina `cursor`.
+
+## Tagasimaksetaotluse tühistamine [#cancel-a-refund-request]
+Võtke tagasi taotlus, mille kohta tugi pole veel midagi ette võtnud.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Nimi | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Jah | Tühistatav taotlus. |
+
+Tühistada saab ainult olekus `PENDING` taotlust. Kui tugi on selle kohta juba midagi ette võtnud, vastab päring koodiga `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+See vastab koodiga `200` ja sisuga `{ "status": "success", "data": { ... } }`, kus `data` on tühistatud taotlus, mille `status` on `CANCELLED`. Pärast seda saate sama eSIM-i kohta uue taotluse esitada.
+
+## Tagasimaksetaotluse objekt [#the-refund-request-object]
+| Väli | Tüüp | Kirjeldus |
+| --- | --- | --- |
+| `refundId` | string | Taotluse ID. |
+| `status` | string | Vt [Tagasimaksete olekud](#refund-statuses). |
+| `productType` | string | Praegu alati `esim`. |
+| `item` | object | eSIM: `esimId` ja `orderId` ning lisaks, kui need on teada, `iccid` (kui eSIM-il see on), `referenceId`, `countryName` ja `optionName`. |
+| `reason` | string | Vt [Tagasimakse põhjused](#refund-reasons). |
+| `notes` | string | Teie märkused. |
+| `amount` | number \| null | Tagastatud summa valuutas `currency`. `null`, kuni taotlus on olekus `REFUNDED`. |
+| `currency` | string \| null | Summa `amount` valuuta. |
+| `balanceCreditUsd` | number \| null | Teie saldole USD-des kantud summa saldost makstud tellimuste puhul. |
+| `transaction` | object \| null | Makse tagasimakse: `id`, `paymentMethod`, `paymentStatus` ja `refundedAt`. |
+| `rejectionReason` | string \| null | Miks tugi selle tagasi lükkas: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` või `OTHER`. |
+| `rejectionNote` | string \| null | Toe selgitus, kui see on antud. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Unixi ajatemplid sekundites. |
+| `history` | array | Kõik olekud, mille taotlus läbis, kujul `{ status, at }`. |
+
+## Tagasimakse põhjused [#refund-reasons]
+| Põhjus | Kasutage seda, kui |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM-i ei õnnestunud seadmesse paigaldada või aktiveerida. |
+| `NO_CONNECTIVITY` | eSIM on paigaldatud, kuid sihtkohas puudub andmesideühendus. |
+| `WRONG_PACKAGE` | Osteti vale sihtkoht või andmepakett. |
+| `DUPLICATE_PURCHASE` | eSIM osteti ekslikult rohkem kui üks kord. |
+| `TRIP_CANCELLED` | Reis tühistati või seda muudeti. |
+| `DEVICE_NOT_COMPATIBLE` | Kliendi seade ei toeta eSIM-i või on lukustatud. |
+| `CUSTOMER_REQUEST` | Klient muutis meelt. |
+| `OTHER` | Mis tahes muu põhjus. Nõutav on vähemalt 10 märgi pikkune `notes`. |
+
+## Tagasimaksete olekud [#refund-statuses]
+| Olek | Tähendus |
+| --- | --- |
+| `PENDING` | Esitatud. Roamify tugi pole selle kohta veel midagi ette võtnud. Saate selle tühistada. |
+| `PROCESSING` | Heaks kiidetud. Tagasimakset töödeldakse. |
+| `REFUNDED` | Tagasimakse on tehtud ja eSIM deaktiveeriti. |
+| `REJECTED` | Tugi lükkas taotluse tagasi. Vt `rejectionReason` ja `rejectionNote`. |
+| `CANCELLED` | Tühistasite taotluse enne ülevaatamist. |
+
+## Vead [#errors]
+Igal tagasimakse veal on kuju `{ "message": "...", "status": "failed", "code": "..." }`, seega saate lähtuda väljast `code`.
+
+| HTTP | `code` | Tähendus |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parameeter puudub või on kehtetu või sisu pole kehtiv JSON. Näiteks on saadetud nii `iccid` kui ka `esimId` või mitte kumbagi, hulgitaotluses on üle 20 kirje või `limit` on kehtetu. |
+| `400` | `REFUND_INVALID_REASON` | `reason` ei ole üks [toetatud põhjustest](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` on `OTHER`, kuid puudub vähemalt 10 märgi pikkune `notes`. |
+| `404` | `ESIM_NOT_FOUND` | Ühelgi teie konto eSIM-il pole sellist väärtust `iccid` või `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Ükski taotlus ei vasta väärtusele `refundId`, `esimId` või `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM-il on juba avatud taotlus. Sisu sisaldab selle väärtust `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Tühistada saab ainult olekus `PENDING` taotlust. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM-i eest ei saa raha tagastada. `reasons` loetleb põhjused, näiteks `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Toetatud on ainult `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Ajutine tõrge. Proovige hiljem uuesti. |
+
+Autentimisvigadel on samuti väli `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` ja `429` `API_KEY_USAGE_EXCEEDED`. Vt [Autentimine](/authentication).

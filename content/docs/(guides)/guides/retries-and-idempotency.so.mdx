@@ -1,0 +1,52 @@
+---
+title: "Dib-u-isku-dayadda iyo idempotency"
+description: "Si ammaan ah ugu celi codsiyada Roamify API: khaladaadka ku meel gaarka ah, sida referenceId uga hortago dalabaad iyo voucher-yo labanlaaban, iyo sababta aan caymiska si indho la'aan ah dib loogu isku dayin."
+---
+
+Wicitaannada shabakaddu way fashilmaan, codsi waqtigiisu dhamaaday (timeout) ayaa laga yaabaa inuu weli guuleystay. Hagahan wuxuu ku tusayaa sida aad dib ugu isku dayi karto codsiyada Roamify API adigoon samayn dalab, koox voucher ah ama dammaanad caymis oo labanlaaban.
+
+## Dib u isku day kaliya khaladaadka ku meel gaarka ah [#retry-only-temporary-errors]
+
+Jawaabaha `429`, `500` iyo `503` dib ugu isku day exponential backoff, oo la xiriir taageerada haddii ay sii socdaan. `400`, `404` iyo `422` waxay sharxayaan dhibaato ku jirta codsiga, sidaas darteed hagaaji codsiga halkii aad ku celin lahayd. Akhri `409` ka hor intaadan dib u isku dayin: waxay ka dhigan tahay in kheyraadku horay ugu jiro xaalad ka hor imanaysa codsigaaga, badanaa sababtoo ah isku day hore ayaa guuleystay. Liiska buuxa wuxuu ku jiraa [Khaladaadka API](/errors#which-errors-to-retry).
+
+## Isticmaal referenceId [#use-a-referenceid]
+
+Dalabaadka iyo kooxaha voucher-yadu waxay aqbalaan `referenceId` ikhtiyaari ah oo adiga kuu gaar ah. Mar kasta dir mid. API-gu wuxuu `409` ku diidaa codsi labaad oo leh isla `referenceId`, sidaas darteed dib-u-isku-day ma abuuri karo labanlaab, waxaadna raadin kartaa waxa uu isku daygii hore abuuray.
+
+Marka codsi abuurid ah waqtigiisu dhammaado ama uu ku fashilmo `5xx`, ku raadi `referenceId` ka hor intaadan mar kale dirin:
+
+```mermaid
+flowchart TD
+    A["Codsiga abuurista waqtigiisa ayaa dhamaaday ama wuxuu ku fashilmay 5xx"] --> B["Ku raadi referenceId"]
+    B -->|"Waa la helay"| C["Isticmaal waxa isku daygii hore abuuray"]
+    B -->|"Lama helin"| D["Mar kale dir isla referenceId"]
+```
+
+- **Dalabaadka eSIM** (`POST /api/esim/order`, `POST /api/esim/order/instant` iyo `POST /api/esim/order/topup`): `referenceId` waa inuu gaar ka ahaadaa dhammaan dalabaadkaaga, oo ay ku jiraan dalabaadka caymisku. Ku celintu waxay soo celisaa `409` "Order with the same referenceId already exists". Dalab ku raadi `GET /api/esim/order?referenceId=...`. Eeg [Dalabaadka](/esims/orders).
+- **Dalabaadka caymiska** (`POST /api/insurance/order`): isla xeerka ayaa khuseeya, ku celintuna waxay soo celisaa `409`. Eeg [Dalabaadka caymiska](/insurance/orders).
+- **Voucher-yada** (`POST /api/esim/vouchers`): codsi aan lahayn `referenceId` ma aha idempotent, dib-u-isku-dayna wuxuu soo saaraa koox labaad oo dhan. Iyadoo `referenceId` la haysto, ku celinta koox horay loo abuuray waxay soo celisaa `409`, kooxdaasna waxaad ku soo qaadan kartaa `GET /api/esim/vouchers?referenceId=...`. Eeg [Voucher-yada](/esims/vouchers).
+
+### Dalabaadka degdegga ah [#instant-orders]
+
+`POST /api/esim/order/instant` wuxuu abuuraa dalabka kadibna isla wicitaankaas ku sameeyaa eSIM-yadiisa, taas oo qaadan karta waqti. Deji waqti-dhammaad (timeout) macmiil oo ugu yaraan ah 60 ilbiriqsi.
+
+Haddii wicitaanku waqtigiisu dhammaado, dalabka ku raadi `referenceId` ka hor intaadan dib u isku dayin. Haddii dalabku jiro, mar kale ha dalban: akhri `esimId` ee shay kasta, ku soo qaado eSIM-ka `GET /api/esim?esimId=...`, oo samee eSIM kasta oo aan weli diyaar ahayn adigoo isticmaalaya [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Isla sidaas ayaa khuseysa marka dalabka degdegga ahi uu ku jawaabo `400` oo leh shay `recovery`, taas oo dhacda marka baakaddu u baahan tahay taariikh safar. Dalabka waa la abuuray, sidaas darteed mar kale ha dalban. Ku dhammaystir `POST /api/esim/apply` iyo `startDate`, adigoo gudbinaya `referenceId` ka yimid `recovery`. Haddii aadan dirin `referenceId`, ku hel `esimId`-yada `GET /api/esim/order?orderId=...` oo mid kasta apply ku samee.
+
+## Bixinta caymisku ma aha idempotent [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` wuxuu bixiyaa dammaanad. In apply lagu sameeyo dammaanad horay u ahayd `ISSUED`, `ACTIVE` ama `EXPIRED` waxay soo celisaa `409`, sidaas darteed si indho la'aan ah dib ugu ha isku dayin. Halkii, akhri fariinta:
+
+- **"currently being issued"**: si joogto ah u weydii `GET /api/insurance/policy?policyId=...` ilaa dukumentiga dammaanaddu diyaar noqdo.
+- **"already been issued"**: dammaanaddu way jirtaa mana la apply-gareyn karo mar kale.
+
+`502` waxay ka dhigan tahay in bixintu fashilantay. Hubi dammaanadda adigoo isticmaalaya `GET /api/insurance/policy` ka hor intaadan mar kale apply samayn, oo raac fariinta: mar dambe isku day, ama sax faahfaahinta socotada. Eeg [Dammaanadaha caymiska](/insurance/policies).
+
+## Codsiyada lacag-celinta [#refund-requests]
+
+eSIM wuxuu yeelan karaa kaliya hal codsi lacag-celin oo furan hal mar. Codsi labaad inta mid uu yahay `PENDING` ama `PROCESSING` wuxuu soo celiyaa `409` oo leh `refundId` ee codsiga furan, sidaas darteed dib-u-isku-day ma abuuri karo labanlaab. Codsi badan (bulk) gudihiisa, `iccid` ama `esimId` soo noqnoqda wuxuu ku soo noqdaa `DUPLICATE`, kaliya galka ugu horreeya ayaana la hayaa. Eeg [Lacag-celinta](/esims/refunds).
+
+## Webhooks way soo noqnoqon karaan [#webhooks-can-repeat]
+
+Roamify wuxuu isla webhook-ga gaarsiin karaa in ka badan hal mar, sidaas darteed handler-kaaga ka dhig mid ammaan ah in laba jeer la socodsiiyo. Haddii endpoint-kaagu aanu ku jawaabin `200 OK` gudaha 3 ilbiriqsi, Roamify wuxuu webhook-ga isku dayaa ilaa 3 jeer, iyadoo muddooyinka u dhexeeyaa sii kordhayaan (eeg [Xaqiijinta webhook](/webhooks/verification)). Dhacdada lacag-celintu waxay leedahay `event_id` deggan oo isku mid ah gaarsiin kasta oo isla dhacdada ah, sidaas darteed waad iska tuuri kartaa dhacdooyinka aad horay uga shaqaysay. Eeg [Dhacdada lacag-celinta](/webhooks/types/refund#handling-duplicates).

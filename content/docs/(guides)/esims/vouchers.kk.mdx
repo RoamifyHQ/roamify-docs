@@ -1,0 +1,520 @@
+---
+title: "eSIM API: ваучерлер"
+sidebarTitle: "Ваучерлер"
+description: "Әрқайсысы оны белсендірген адамға бір eSIM беретін ваучер кодтарының топтамаларын шығарыңыз. Таңдалған серіктестерге қолжетімді, әр қол жеткізу токені үшін жеке қосылады."
+---
+
+eSIM-дерді кім пайдаланатынын білмей тарату қажет болғанда ваучерлерді пайдаланыңыз. Сіз кодтар топтамасын шығарасыз, оларды қалағаныңызша таратасыз, ал әр код оны белсендірген адам үшін бір eSIM-ге айналады.
+
+<Callout type="idea">
+Бұл сұраныстарды API анықтамалығында өз қол жеткізу токеніңізбен тікелей сынап көріңіз:
+
+- [Ваучерлер жасау](/api-reference/vouchers/create-vouchers/)
+- [Ваучерлерді алу](/api-reference/vouchers/list-vouchers/)
+- [Ваучерді алу](/api-reference/vouchers/get-voucher/)
+- [Ваучерді код бойынша алу](/api-reference/vouchers/get-voucher-by-code/)
+- [Ваучерді жою](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Тек таңдалған серіктестер үшін.** Ваучер эндпоинттері стандартты серіктес API-іне кірмейді. Roamify оларды әр қол жеткізу токені үшін (Partner Portal оны API Key деп атайды), сол токен ваучер шығара алатын нақты пакеттердің рұқсат тізімімен бірге қосады. Егер функция токеніңізде қосылмаса, осы беттегі әр эндпоинт `403` қайтарады. Оны қосу үшін [support@getroamify.com](mailto:support@getroamify.com) мекенжайына хабарласыңыз.
+</Callout>
+
+## Ваучерлер қалай жұмыс істейді [#how-vouchers-work]
+Ваучер — бір eSIM құнына тең белсендірілетін код. [Тапсырыстан](/esims/orders) айырмашылығы, ваучер жасалған кезде саяхатшыға байланыстырылмайды. Сіз топтама шығарасыз, кодтарды таратасыз (сыйлық карталары, науқандар, қонақүйге тіркелу, қолдау қызметінің ізгі ниет жомарттығы), ал кодты белсендірген адам eSIM-ді алады.
+
+Roamify әр ваучердің артындағы eSIM-ді оны шығарған кезде жасайды, сондықтан топтама 10 ваучермен шектеледі. Әр ваучерде `code` және `https://www.getroamify.com/voucher/{code}` пішініндегі `redeemUrl` болады. Клиентіңіз кодты өзі терсе, оған кодты беріңіз, ал сілтеме жіберсеңіз, URL беріңіз.
+
+```mermaid
+sequenceDiagram
+    participant App as Сіздің қолданбаңыз
+    participant R as Roamify
+    participant C as Клиент
+    App->>R: POST /api/esim/vouchers
+    R-->>App: code және redeemUrl бар ваучерлер
+    App->>C: code немесе redeemUrl жіберу
+    C->>R: Roamify сайтында белсендіру
+    Note over R: Ваучер күйі REDEEMED болады
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Ағымдағы күйі бар ваучер
+```
+
+## Қол жеткізу талаптары [#access-requirements]
+Ваучер сұраныстарында екі тексеру орындалады, екеуі де қол жеткізу токеніңізге байланысты:
+
+| Тексеру | Неге қолданылады | Сәтсіз болғандағы қате |
+| --- | --- | --- |
+| Ваучер функциясы токеніңізде қосылған | Әр ваучер эндпоинті | `403` Voucher creation is not enabled for this API key |
+| `packageId` токеніңіздің рұқсат тізімінде бар | Тек [Ваучерлер жасау](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+Рұқсат тізімі қол жеткізу береді; ол сүзгі емес. Тізімінде пакет жоқ токен ештеңе шығара алмайды. Рұқсат етілген пакеттерді функция қосылған кезде Roamify-мен келісесіз. API тізімді қайтармайды, сондықтан оның көшірмесін өзіңізде сақтаңыз.
+
+## Ваучерлер жасау [#create-vouchers]
+Бір пакет үшін ваучерлер топтамасын шығарады.
+
+`POST /api/esim/vouchers`. Қол жеткізу токеніңіз қажет.
+
+| Дене өрісі | Түрі | Міндетті | Сипаттамасы |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Иә | Ваучерлер шығарылатын eSIM пакеті. Токеніңіздің рұқсат тізімінде болуы керек. |
+| `quantity` | `integer` | Жоқ | Қанша ваучер шығару керек, `1`-ден `10`-ға дейін. Әдепкі мәні — `1`. |
+| `referenceId` | `string` | Жоқ | Топтамаға берілетін өз идентификаторыңыз. Бос болмауы және алдыңғы топтамамен сәйкес келмеуі керек. |
+| `notes` | `string` | Жоқ | Топтамадағы әр ваучерде сақталатын еркін мәтіндік ескертпе. Бос жол болуы мүмкін. |
+
+<Callout type="warn">
+**Әрдайым `referenceId` жіберіңіз.** Ваучерлер жасау өздігінен идемпотентті емес: `referenceId` жоқ қайталанған сұраныс екінші топтаманы шығарады. `referenceId` болғанда, орындалып қойған топтаманы қайталау `409` қайтарады, ал ол жасаған ваучерлерді [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers) арқылы ала аласыз.
+</Callout>
+
+### Сұраныс мысалы [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Жауап үлгісі [#sample-response]
+Сәтті сұраныс `201 Created` қайтарады.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Жауап өрістері [#response-fields]
+
+| Өріс | Түрі | Сипаттамасы |
+| --- | --- | --- |
+| `referenceId` | `string` | Сіз жіберген `referenceId`, немесе ештеңе жібермесеңіз, бос жол. |
+| `requestedQuantity` | `integer` | Қанша ваучер сұрағаныңыз. |
+| `quantity` | `integer` | Іс жүзінде қанша ваучер жасалғаны. |
+| `vouchers` | `array` | Жасалған ваучерлер. [Ваучер объектісі](#the-voucher-object) бөлімін қараңыз. |
+
+<Callout type="warn">
+Топтама бірнеше eSIM тапсырысын қамтиды, сондықтан топтама жартылай тоқтап қалса, `quantity` мәні `requestedQuantity` мәнінен аз болуы мүмкін. Екеуін әр жауапта салыстырыңыз. Айырмашылықты толтыру үшін сол сұранысты қайталамаңыз: жасалған ваучерлер сізде бар және оларды `referenceId` бойынша ала аласыз. Жетіспейтін ваучерлерді жаңа `referenceId` бар жаңа топтама ретінде шығарыңыз.
+</Callout>
+
+### Қателер [#errors]
+
+| HTTP күйі | Хабарлама |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Ваучерлерді алу [#get-vouchers]
+Ваучерлеріңізді ең жаңасынан бастап, қосымша сүзгілермен тізімдейді.
+
+`GET /api/esim/vouchers`. Қол жеткізу токеніңіз қажет.
+
+| Сұраныс параметрі | Түрі | Міндетті | Сипаттамасы |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Жоқ | Тек осы `referenceId` бойынша шығарылған ваучерлерді қайтару. |
+| `status` | `string` | Жоқ | Тек осы күйдегі ваучерлерді қайтару: `ACTIVE`, `REDEEMED` немесе `CANCELLED`, бас әріптермен. [Ваучер күйлері](#voucher-statuses) бөлімін қараңыз. |
+| `packageId` | `string` | Жоқ | Тек осы пакетке арналған ваучерлерді қайтару. |
+| `limit` | `integer` | Жоқ | Қайтарылатын ваучерлердің ең көп саны, кемінде `1`. |
+
+Нәтижелер `createdAt` бойынша, ең жаңасынан бастап сұрыпталады. `limit` сұрыптаудан кейін қолданылады, сондықтан ол ең соңғы ваучерлерді қайтарады. `limit` болмаса, барлық сәйкес ваучерлерді аласыз.
+
+<Callout type="info">
+Бұл эндпоинт беттерге бөлінбейді. Көп мөлшерде шығарсаңыз, бір уақытта бір топтаманы оқу үшін `referenceId` бойынша сүзіңіз.
+</Callout>
+
+### Сұраныс мысалы [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Жауап үлгісі [#sample-response-1]
+`data.referenceId` сүзу үшін пайдаланған `referenceId` мәнін қайталайды немесе онымен сүзбесеңіз, бос жол болады.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Қателер [#errors-1]
+
+| HTTP күйі | Хабарлама |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Ваучерді алу [#get-voucher]
+Бір ваучерді оның ID-і бойынша қайтарады.
+
+`GET /api/esim/voucher/{voucherId}`. Қол жеткізу токеніңіз қажет.
+
+| Жол параметрі | Түрі | Міндетті | Сипаттамасы |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Иә | Ваучердің `id` мәні. |
+
+### Сұраныс мысалы [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Жауап үлгісі [#sample-response-2]
+Бұл ваучер белсендірілген, сондықтан `redeemedAt` орнатылған.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Қателер [#errors-2]
+Басқа серіктеске тиесілі ваучер `403` емес, `404` қайтарады.
+
+| HTTP күйі | Хабарлама |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Ваучерді код бойынша алу [#get-voucher-by-code]
+Бір ваучерді сіз таратқан код бойынша қайтарады. Оны клиент сізге тек кодпен хабарласқанда пайдаланыңыз.
+
+`GET /api/esim/voucher/code/{code}`. Қол жеткізу токеніңіз қажет.
+
+| Жол параметрі | Түрі | Міндетті | Сипаттамасы |
+| --- | --- | --- | --- |
+| `code` | `string` | Иә | Ваучер коды. |
+
+Roamify кодты салыстырмас бұрын қалыпқа келтіреді: бос орындарды алып тастайды, бас әріптерге айналдырады және әріп немесе цифр емес әр таңбаны жояды. Сондықтан `r7k2-m9qx-4b1d` және `R7K2M9QX4B1D` бір ваучерді табады. Қалыпқа келтірілгеннен кейін код дәл **12 әріп пен цифрдан** тұруы керек; басқа кез келген мән `404` қайтарады.
+
+### Сұраныс мысалы [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Жауап үлгісі [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Қателер [#errors-3]
+
+| HTTP күйі | Хабарлама |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Ваучерді жою [#revoke-voucher]
+Ваучерді және оның артындағы eSIM-ді жояды. Оны қателесіп жіберілген, жария болып кеткен немесе енді қажет емес код үшін пайдаланыңыз.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Қол жеткізу токеніңіз қажет. Сұраныс денесі жоқ.
+
+| Жол параметрі | Түрі | Міндетті | Сипаттамасы |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Иә | Жойылатын ваучердің `id` мәні. |
+
+<Callout type="warn">
+Жою — қайтымсыз әрекет: ол кодты да, оның артындағы eSIM-ді де жояды. Тек `ACTIVE` күйіндегі ваучерлерді жоюға болады. Клиент белсендіріп қойған ваучерді қайтарып алу мүмкін емес және ол `409` қайтарады.
+</Callout>
+
+### Сұраныс мысалы [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Жауап үлгісі [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Қателер [#errors-4]
+
+| HTTP күйі | Хабарлама |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Ваучер объектісі [#the-voucher-object]
+Ваучерлер жасау, ваучерлерді алу, ваучерді алу және ваучерді код бойынша алу эндпоинттерінің барлығы ваучерлерді осы пішінде қайтарады.
+
+| Өріс | Түрі | Сипаттамасы |
+| --- | --- | --- |
+| `id` | `string` | Ваучер ID-і. Оны [ваучерді алу](#get-voucher) және [ваучерді жою](#revoke-voucher) эндпоинттерімен пайдаланыңыз. |
+| `code` | `string` | Клиентіңізге беретін 12 таңбалы код. |
+| `redeemUrl` | `string` | Белсендіру сілтемесі, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Ваучер күйі. [Ваучер күйлері](#voucher-statuses) бөлімін қараңыз. |
+| `referenceId` | `string` | Топтаманың `referenceId` мәні немесе бос жол. |
+| `packageId` | `string` | Ваучер құнына тең eSIM пакеті. |
+| `package` | `string` | Пакеттің көрсетілетін атауы, мысалы, `1 GB - 365 Days`. |
+| `destination` | `string` | Пакет қамтитын ел немесе аймақ. |
+| `price` | `number` | Пакет бағасы. |
+| `currency` | `string` | `price` валютасы. Әрдайым `USD`. |
+| `esimId` | `string` | Ваучердің артындағы eSIM ID-і. |
+| `orderId` | `string` | eSIM жасалған тапсырыстың ID-і. |
+| `notes` | `string` | Топтамада сақтаған ескертпеңіз немесе бос жол. |
+| `redeemedAt` | `number \| null` | Белсендірудің Unix уақыт белгісі немесе әлі белсендірілмесе, `null`. |
+| `createdAt` | `number` | Ваучер жасалған уақыттың Unix уақыт белгісі. |
+| `updatedAt` | `number` | Ваучердегі соңғы өзгерістің Unix уақыт белгісі. |
+
+## Ваучер күйлері [#voucher-statuses]
+
+| Күй | Мағынасы |
+| --- | --- |
+| `ACTIVE` | Шығарылған және әлі алынбаған. Кодты белсендіруге болады және ваучерді жоюға болады. |
+| `REDEEMED` | Клиент ваучерді алды. `redeemedAt` орнатылған және оны енді жою мүмкін емес. |
+| `CANCELLED` | Сіз ваучерді жойдыңыз. Код және оның артындағы eSIM енді жұмыс істемейді. |

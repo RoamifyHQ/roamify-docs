@@ -1,0 +1,153 @@
+---
+title: "Webhooks pārskats"
+sidebarTitle: "Pārskats"
+description: "Saņemiet Roamify notikumu paziņojumus par eSIM lietojumu, eSIM statusa izmaiņām, partnera bilanci, partneru programmas pasūtījumiem un atmaksām."
+---
+
+Webhooks ļauj Roamify paziņot jūsu sistēmai, kad kaut kas notiek, lai jums nebūtu regulāri jāvaicā API. Roamify nosūta HTTPS `POST` ar parakstītu JSON saturu uz webhook URL, ko konfigurējat Roamify informācijas panelī. Izlasiet šo lapu, lai uzzinātu, kā notiek piegāde un kas jādara jūsu galapunktam. Katram notikumam ir sava lapa sadaļā Veidi.
+
+## Notikumi [#events]
+
+Katram saturam ir `event_category` un `event_type`. Maršrutējiet pēc abiem.
+
+| Notikums | `event_category` | `event_type` | Tiek sūtīts, kad |
+| --- | --- | --- | --- |
+| [eSIM statuss](/webhooks/types/esim-status) | `esim` | `status` | Mainās eSIM statuss, piemēram, kad tā tiek instalēta vai aktivizēta. |
+| [eSIM lietojums](/webhooks/types/esim-usage) | `esim` | `usage` | Ik pēc 4 stundām katrai aktivizētai eSIM un kad datu lietojums sasniedz 25%, 50%, 75%, 90% un 100%. |
+| [Partnera bilance](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | Jūsu bilance kļūst zema, darījums pārsniedz jūsu bilanci vai jūs pievienojat līdzekļus. |
+| [Partneru programmas pasūtījumi](/webhooks/types/affiliate-orders) | `affiliate` | `order` | Pasūtījums tiek veikts, izmantojot jūsu partnera saites. |
+| [Atmaksa](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | Roamify atbalsts pieņem lēmumu par kādu no jūsu atmaksas pieprasījumiem. |
+
+Laika gaitā mēs pievienojam jaunus notikumus. Apstipriniet saņemšanu un ignorējiet jebkuru `event_category` vai `event_type`, ko jūsu apstrādātājs neatpazīst, nevis noraidiet to.
+
+## Kā notiek piegāde [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as Jūsu webhook galapunkts
+    participant W as Jūsu fona apstrādātājs
+    Note over R: Notiek notikums
+    R->>E: POST JSON saturs ar galveni X-Roamify-Signature
+    E->>E: Pārrēķina neapstrādātā pamatteksta HMAC-SHA256 un salīdzina
+    alt Paraksts atbilst
+        E->>W: Ievieto notikumu rindā
+        E-->>R: 200 OK 3 sekunžu laikā
+        W->>W: Apstrādā pēc event_category un event_type
+    else Paraksts neatbilst
+        E-->>R: 401 un pieprasījums tiek atmests
+    end
+```
+
+Ja jūsu galapunkts neatbild 3 sekunžu laikā, Roamify atkārto webhook līdz 3 reizēm ar pieaugošiem intervāliem. Sadaļā [Verifikācija](/webhooks/verification) paraksta pārbaude un atkārtojumi ir aprakstīti sīkāk.
+
+## Obligātās prasības [#mandatory-requirements]
+
+Jūsu webhook galapunktam:
+
+- **jāizmanto HTTPS** ar derīgu SSL sertifikātu;
+- **jāpārbauda paraksts.** Katrs pieprasījums satur galveni `X-Roamify-Signature`: pieprasījuma neapstrādātā pamatteksta HMAC-SHA256 heksadecimālā kodējumā, aprēķināts ar jūsu webhook slepeno atslēgu. Pārrēķiniet to un noraidiet pieprasījumu, ja tas neatbilst;
+- **jāatbild ātri.** Atgrieziet `200 OK` 3 sekunžu laikā, pirms jebkuras lēnas apstrādes.
+
+## Apstrādātāja piemērs [#sample-webhook-flow]
+
+Šie minimālie apstrādātāji pārbauda parakstu, apstiprina pieprasījuma saņemšanu un atstāj faktisko darbu fona uzdevumam. Nolasiet pamattekstu kā neapstrādātus baitus. Ja parsējat JSON un serializējat to vēlreiz, baiti var mainīties un paraksts vairs neatbildīs.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## Ieteicamā prakse [#recommended-practices]
+
+- **Vispirms apstipriniet, apstrādājiet vēlāk.** Ievietojiet notikumu rindā un nekavējoties atgrieziet `200 OK`. Ierakstus datubāzē un citu pakalpojumu izsaukumus veiciet fona apstrādātājā.
+- **Rēķinieties ar atkārtojumiem.** Atkārtota piegāde pienāk ar tādu pašu saturu, tāpēc padariet apstrādi idempotentu. Atmaksas notikumi satur [`event_id`](/webhooks/types/refund#handling-duplicates), ko varat izmantot dublikātu atmešanai.
+- **Reģistrējiet žurnālā katru pieprasījumu** un savu atbildi uz to, lai varētu atkļūdot neizdevušās vai noraidītās piegādes.
+- **Apstrādājiet kļūdas fona apstrādātājā.** Tur tveriet, reģistrējiet un ziņojiet par apstrādes kļūmēm, nevis lieciet webhook pieprasījumam neizdoties.
+- **Testējiet robežgadījumus:** nederīgu parakstu, nezināmu `event_type`, lēnu lejupējo pakalpojumu un vienu un to pašu notikumu, kas piegādāts divreiz.
+- **Glabājiet noslēpumu privāti.** Glabājiet webhook slepeno atslēgu ārpus koda, piemēram, vides mainīgajā, un nekad neierakstiet to žurnālā.

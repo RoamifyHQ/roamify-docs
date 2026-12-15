@@ -1,0 +1,52 @@
+---
+title: "Endurtilraunir og idempotency"
+description: "Reyndu beiðnir til Roamify API aftur á öruggan hátt: hvaða villur eru tímabundnar, hvernig referenceId kemur í veg fyrir tvíteknar pantanir og inneignarmiða, og hvers vegna ekki á að endurtaka tryggingabeiðnir í blindni."
+---
+
+Netköll mistakast og beiðni sem rennur út á tíma kann samt að hafa tekist. Þessar leiðbeiningar sýna hvernig þú reynir beiðnir til Roamify API aftur án þess að búa til tvítekna pöntun, inneignarmiðalotu eða tryggingu.
+
+## Reyndu aðeins aftur við tímabundnar villur [#retry-only-temporary-errors]
+
+Reyndu aftur við svörin `429`, `500` og `503` með veldisvaxandi biðtíma og hafðu samband við þjónustuver ef þau halda áfram. `400`, `404` og `422` lýsa vandamáli í beiðninni, svo lagaðu beiðnina í stað þess að endurtaka hana. Lestu `409` áður en þú reynir aftur: það þýðir að tilfangið er þegar í stöðu sem stangast á við beiðnina, oft vegna þess að fyrri tilraun tókst. Allur listinn er í [API-villur](/errors#which-errors-to-retry).
+
+## Notaðu referenceId [#use-a-referenceid]
+
+Pantanir og inneignarmiðalotur taka við valfrjálsu `referenceId` frá þér. Sendu það í hvert sinn. API hafnar annarri beiðni með sama `referenceId` með `409`, svo endurtilraun getur ekki búið til tvítekningu og þú getur flett upp því sem fyrsta tilraunin bjó til.
+
+Þegar stofnbeiðni rennur út á tíma eða mistekst með `5xx` skaltu fletta henni upp eftir `referenceId` áður en þú sendir hana aftur:
+
+```mermaid
+flowchart TD
+    A["Stofnbeiðni rennur út á tíma eða mistekst með 5xx"] --> B["Fletta henni upp eftir referenceId"]
+    B -->|"Fannst"| C["Nota það sem fyrsta tilraunin bjó til"]
+    B -->|"Fannst ekki"| D["Senda hana aftur með sama referenceId"]
+```
+
+- **eSIM-pantanir** (`POST /api/esim/order`, `POST /api/esim/order/instant` og `POST /api/esim/order/topup`): `referenceId` verður að vera einkvæmt meðal allra pantana þinna, tryggingapantanir meðtaldar. Endurtekning skilar `409` "Order with the same referenceId already exists". Flettu pöntun upp með `GET /api/esim/order?referenceId=...`. Sjá [Pantanir](/esims/orders).
+- **Tryggingapantanir** (`POST /api/insurance/order`): sama regla gildir og endurtekning skilar `409`. Sjá [Tryggingapantanir](/insurance/orders).
+- **Inneignarmiðar** (`POST /api/esim/vouchers`): beiðni án `referenceId` er ekki idempotent og endurtilraun býr til heila aðra lotu. Með `referenceId` skilar endurtekning á lotu sem þegar var búin til `409` og þú getur sótt þá lotu með `GET /api/esim/vouchers?referenceId=...`. Sjá [Inneignarmiðar](/esims/vouchers).
+
+### Tafarlausar pantanir [#instant-orders]
+
+`POST /api/esim/order/instant` stofnar pöntunina og býr svo til eSIM hennar í sama kalli, sem getur tekið nokkra stund. Stilltu tímamörk biðlarans á að minnsta kosti 60 sekúndur.
+
+Ef kallið rennur út á tíma skaltu fletta pöntuninni upp eftir `referenceId` áður en þú reynir aftur. Ef pöntunin er til skaltu ekki panta aftur: lestu `esimId` hvers atriðis, sæktu eSIM með `GET /api/esim?esimId=...` og búðu til hvert það eSIM sem er ekki enn tilbúið með [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Sama gildir þegar tafarlausa pöntunin svarar `400` með `recovery`-hlut, sem gerist þegar pakkinn krefst ferðadagsetningar. Pöntunin var stofnuð, svo ekki panta aftur. Kláraðu hana með `POST /api/esim/apply` og `startDate`, og sendu `referenceId` úr `recovery`. Ef þú sendir ekkert `referenceId` skaltu sækja `esimId`-gildin með `GET /api/esim/order?orderId=...` og virkja hvert þeirra.
+
+## Útgáfa trygginga er ekki idempotent [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` gefur út tryggingu. Ef reynt er að gefa út tryggingu sem er þegar `ISSUED`, `ACTIVE` eða `EXPIRED` skilar það `409`, svo ekki endurtaka það í blindni. Lestu skilaboðin í staðinn:
+
+- **"currently being issued"**: kallaðu reglulega á `GET /api/insurance/policy?policyId=...` þar til tryggingarskjalið er tilbúið.
+- **"already been issued"**: tryggingin er til og ekki er hægt að gefa hana út aftur.
+
+`502` þýðir að útgáfan mistókst. Athugaðu trygginguna með `GET /api/insurance/policy` áður en þú reynir útgáfu aftur og fylgdu skilaboðunum: reyndu aftur síðar eða leiðréttu upplýsingar ferðalangsins. Sjá [Tryggingar](/insurance/policies).
+
+## Endurgreiðslubeiðnir [#refund-requests]
+
+eSIM getur aðeins haft eina opna endurgreiðslubeiðni í einu. Önnur beiðni á meðan ein er `PENDING` eða `PROCESSING` skilar `409` með `refundId` opnu beiðninnar, svo endurtilraun getur ekki búið til tvítekningu. Í magnbeiðni kemur endurtekið `iccid` eða `esimId` til baka sem `DUPLICATE` og aðeins fyrsta færslan er haldin. Sjá [Endurgreiðslur](/esims/refunds).
+
+## Webhooks geta endurtekist [#webhooks-can-repeat]
+
+Roamify getur afhent sama webhook oftar en einu sinni, svo gerðu meðhöndlarann þinn öruggan til að keyra tvisvar. Ef endapunkturinn þinn svarar ekki með `200 OK` innan 3 sekúndna reynir Roamify að senda webhook aftur allt að 3 sinnum með vaxandi millibili (sjá [Staðfesting webhooks](/webhooks/verification)). Endurgreiðsluatburðurinn hefur stöðugt `event_id` sem er það sama við hverja afhendingu sama atburðar, svo þú getur hent atburðum sem þú hefur þegar unnið úr. Sjá [Endurgreiðsluatburður](/webhooks/types/refund#handling-duplicates).

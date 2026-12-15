@@ -1,0 +1,102 @@
+---
+title: "Верификација вебхукова"
+sidebarTitle: "Верификација"
+description: "Проверите заглавље X-Roamify-Signature на сваком Roamify вебхуку и испуните захтеве за HTTPS и одговор у року од 3 секунде."
+---
+
+Свако ко зна URL вашег вебхука може да му пошаље захтев. Проверите заглавље `X-Roamify-Signature` на сваком захтеву како бисте реаговали само на догађаје који заиста долазе од Roamify-ја и нису измењени успут. Ова страница наводи шта ваша крајња тачка мора да ради и показује како се проверава потпис.
+
+## Захтеви за крајњу тачку [#pre-requisites]
+
+1. **HTTPS.** Ваша крајња тачка за вебхукове мора бити доступна преко HTTPS-а, како би подаци били шифровани током преноса.
+2. **Важећи SSL сертификат.** Сертификат мора бити важећи и поуздан.
+3. **Брз одговор.** Одговорите са `200 OK` у року од 3 секунде да бисте потврдили пријем вебхука. Ако ваша крајња тачка не одговори у том року, Roamify понавља вебхук до 3 пута у све дужим интервалима.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Your endpoint
+    R->>E: POST event
+    alt 200 OK within 3 seconds
+        E-->>R: 200 OK
+        Note over R: Delivered, no retry
+    else No response in time
+        loop Up to 3 retries, at increasing intervals
+            R->>E: POST the same event again
+        end
+    end
+```
+
+Због понављања, исти догађај може да стигне до вас више пута. Учините обраду идемпотентном.
+
+## Поступак верификације [#verification-process]
+
+`X-Roamify-Signature` је хексадецимално кодиран HMAC-SHA256 сировог тела захтева, израчунат помоћу вашег тајног кључа за вебхукове. Чим захтев стигне до ваше крајње тачке:
+
+1. Прочитајте сирово тело захтева као бајтове, пре било каквог парсирања JSON-а.
+2. Прочитајте заглавље `X-Roamify-Signature`.
+3. Израчунајте HMAC-SHA256 сировог тела помоћу свог тајног кључа за вебхукове, као хексадецимални стринг.
+4. Упоредите га са заглављем помоћу поређења у константном времену.
+5. Ако се не поклапају, одбијте захтев, на пример са `401`. Ако се поклапају, вратите `200 OK` и обрадите догађај.
+
+<Callout type="warn">
+Израчунајте потпис над тачно оним бајтовима које сте примили. Парсирање JSON-а и поновна серијализација могу да промене размаке или редослед кључева, па се потпис више неће поклапати.
+</Callout>
+
+### Пример кода за верификацију [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+За комплетан обрађивач који проверава, потврђује и ставља догађај у ред, погледајте [пример обрађивача](/webhooks/overview#sample-webhook-flow).

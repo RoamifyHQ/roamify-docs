@@ -1,0 +1,52 @@
+---
+title: "Ponavljanje zahtjeva i idempotentnost"
+description: "Sigurno ponavljajte zahtjeve prema Roamify API-ju: koje su pogreške privremene, kako referenceId sprječava dvostruke narudžbe i vaučere te zašto ne ponavljati naslijepo zahtjeve za osiguranje."
+---
+
+Mrežni pozivi ponekad ne uspiju, a zahtjev kojem je isteklo vrijeme možda je ipak uspio. Ovaj vodič pokazuje kako ponoviti zahtjeve prema Roamify API-ju bez stvaranja dvostruke narudžbe, skupine vaučera ili police osiguranja.
+
+## Ponavljajte samo privremene pogreške [#retry-only-temporary-errors]
+
+Odgovore `429`, `500` i `503` ponovite s eksponencijalnim produljenjem čekanja (backoff) i obratite se podršci ako se nastave. `400`, `404` i `422` opisuju problem sa zahtjevom, pa ispravite zahtjev umjesto da ga ponavljate. Prije ponavljanja pročitajte odgovor `409`: on znači da je resurs već u stanju koje je u sukobu s vašim zahtjevom, često zato što je raniji pokušaj uspio. Potpuni popis nalazi se na stranici [Pogreške API-ja](/errors#which-errors-to-retry).
+
+## Koristite referenceId [#use-a-referenceid]
+
+Narudžbe i skupine vaučera prihvaćaju neobavezan vlastiti `referenceId`. Šaljite ga svaki put. API odbija drugi zahtjev s istim `referenceId` uz `409`, pa ponavljanje ne može stvoriti duplikat, a vi možete provjeriti što je stvorio prvi pokušaj.
+
+Kad zahtjevu za stvaranje istekne vrijeme ili ne uspije s `5xx`, potražite ga po `referenceId` prije nego što ga ponovno pošaljete:
+
+```mermaid
+flowchart TD
+    A["Zahtjevu za stvaranje isteklo je vrijeme ili nije uspio s 5xx"] --> B["Potražite ga po referenceId"]
+    B -->|"Pronađeno"| C["Koristite ono što je stvorio prvi pokušaj"]
+    B -->|"Nije pronađeno"| D["Pošaljite ga ponovno s istim referenceId"]
+```
+
+- **eSIM narudžbe** (`POST /api/esim/order`, `POST /api/esim/order/instant` i `POST /api/esim/order/topup`): `referenceId` mora biti jedinstven među svim vašim narudžbama, uključujući narudžbe osiguranja. Ponavljanje vraća `409` "Order with the same referenceId already exists". Narudžbu potražite pomoću `GET /api/esim/order?referenceId=...`. Pogledajte [Narudžbe](/esims/orders).
+- **Narudžbe osiguranja** (`POST /api/insurance/order`): vrijedi isto pravilo, a ponavljanje vraća `409`. Pogledajte [Narudžbe osiguranja](/insurance/orders).
+- **Vaučeri** (`POST /api/esim/vouchers`): zahtjev bez `referenceId` nije idempotentan, a ponavljanje izdaje cijelu drugu skupinu. S `referenceId` ponavljanje već stvorene skupine vraća `409`, a tu skupinu možete dohvatiti pomoću `GET /api/esim/vouchers?referenceId=...`. Pogledajte [Vaučere](/esims/vouchers).
+
+### Trenutačne narudžbe [#instant-orders]
+
+`POST /api/esim/order/instant` stvara narudžbu, a zatim u istom pozivu generira njezine eSIM-ove, što može potrajati. Postavite vrijeme čekanja klijenta na najmanje 60 sekundi.
+
+Ako pozivu istekne vrijeme, potražite narudžbu po `referenceId` prije ponavljanja. Ako narudžba postoji, ne naručujte ponovno: pročitajte `esimId` svake stavke, dohvatite eSIM pomoću `GET /api/esim?esimId=...` i generirajte svaki eSIM koji još nije spreman pomoću [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Isto vrijedi kad trenutačna narudžba odgovori s `400` i objektom `recovery`, što se događa kad paket zahtijeva datum putovanja. Narudžba je stvorena, pa ne naručujte ponovno. Dovršite je pomoću `POST /api/esim/apply` i `startDate`, uz `referenceId` iz objekta `recovery`. Ako niste poslali `referenceId`, dohvatite vrijednosti `esimId` pomoću `GET /api/esim/order?orderId=...` i aktivirajte svaku od njih.
+
+## Izdavanje osiguranja nije idempotentno [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` izdaje policu. Aktivacija police koja je već u statusu `ISSUED`, `ACTIVE` ili `EXPIRED` vraća `409`, pa je ne ponavljajte naslijepo. Umjesto toga pročitajte poruku:
+
+- **"currently being issued"**: periodično pozivajte `GET /api/insurance/policy?policyId=...` dok dokument police ne bude spreman.
+- **"already been issued"**: polica postoji i ne može se ponovno aktivirati.
+
+`502` znači da izdavanje nije uspjelo. Prije ponovne aktivacije provjerite policu pomoću `GET /api/insurance/policy` i slijedite poruku: pokušajte ponovno kasnije ili ispravite podatke o putniku. Pogledajte [Police osiguranja](/insurance/policies).
+
+## Zahtjevi za povrat novca [#refund-requests]
+
+eSIM istodobno može imati samo jedan otvoren zahtjev za povrat novca. Drugi zahtjev dok je jedan u statusu `PENDING` ili `PROCESSING` vraća `409` s vrijednošću `refundId` otvorenog zahtjeva, pa ponavljanje ne može stvoriti duplikat. U skupnom zahtjevu ponovljeni `iccid` ili `esimId` vraća se kao `DUPLICATE` i zadržava se samo prvi unos. Pogledajte [Povrate novca](/esims/refunds).
+
+## Webhookovi se mogu ponoviti [#webhooks-can-repeat]
+
+Roamify može isti webhook isporučiti više puta, pa osigurajte da se vaš rukovatelj može sigurno izvršiti dvaput. Ako vaš endpoint ne odgovori s `200 OK` unutar 3 sekunde, Roamify ponavlja webhook do 3 puta u sve duljim razmacima (pogledajte [Provjeru webhookova](/webhooks/verification)). Događaj povrata novca ima stalan `event_id` koji je isti pri svakoj isporuci istog događaja, pa možete odbaciti događaje koje ste već obradili. Pogledajte [Događaj povrata novca](/webhooks/types/refund#handling-duplicates).

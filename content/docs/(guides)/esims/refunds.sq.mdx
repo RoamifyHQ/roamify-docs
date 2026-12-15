@@ -1,0 +1,338 @@
+---
+title: "Rimbursimet"
+sidebarTitle: "Rimbursimet"
+description: "Krijoni, krijoni në grup, merrni, listoni dhe anuloni kërkesa për rimbursimin e eSIM-eve në porositë tuaja. Një rimbursim ndodh vetëm pasi mbështetja e Roamify e miraton kërkesën."
+---
+
+Përdorni kërkesat për rimbursim për t'i kërkuar Roamify kthimin e parave për një eSIM, për shembull kur klienti juaj nuk mundi ta instalonte ose kur udhëtimi u anulua. E dërgoni kërkesën përmes API-së ose Partner Portal dhe mbështetja e Roamify merr vendim për të.
+
+<Callout type="idea">
+Provojini këto kërkesa drejtpërdrejt në referencën e API-së, me token-in tuaj të aksesit:
+
+- [Krijoni një kërkesë rimbursimi](/api-reference/refunds/create-refund-request/)
+- [Krijoni kërkesa rimbursimi në grup](/api-reference/refunds/create-bulk-refund-requests/)
+- [Merrni një kërkesë rimbursimi](/api-reference/refunds/get-refund-request/)
+- [Listoni kërkesat për rimbursim](/api-reference/refunds/list-refund-requests/)
+- [Anuloni një kërkesë rimbursimi](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Si funksionojnë kërkesat për rimbursim [#how-refund-requests-work]
+Një kërkesë rimbursimi i kërkon mbështetjes së Roamify të rimbursojë një eSIM nga një prej porosive tuaja. **Ju dërgoni një kërkesë, mbështetja e Roamify e shqyrton dhe rimbursimi ndodh vetëm pasi mbështetja e miraton.** Dërgimi i një kërkese nuk lëviz kurrë para vetvetiu dhe nuk e revokon eSIM-in.
+
+```mermaid
+flowchart LR
+    S["Ju dërgoni një kërkesë"] --> P[PENDING]
+    P -->|Ju e anuloni| C[CANCELLED]
+    P -->|Mbështetja e miraton| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM-i çaktivizohet, paratë kthehen"]
+    P -->|Mbështetja e refuzon| RJ["REJECTED, me një arsye"]
+```
+
+- Mbështetja e Roamify merr vendim për çdo kërkesë. Një kërkesë për një eSIM që është instaluar tashmë ose që ka përdorur të dhëna pranohet për shqyrtim, nuk refuzohet që në fillim.
+- E vetmja kërkesë që refuzohet menjëherë është ajo për një eSIM që është **rimbursuar tashmë** (`422`).
+- Një eSIM mund të ketë **vetëm një kërkesë të hapur njëherësh**. Një kërkesë e dytë ndërkohë që një tjetër është `PENDING` ose `PROCESSING` refuzohet me `409` dhe `refundId` e kërkesës së hapur.
+- Rimbursimi kthehet në të njëjtën mënyrë si u pagua porosia. Për një porosi të paguar me bilancin tuaj, shuma kreditohet përsëri në bilancin tuaj.
+- Në Partner Portal, vetëm anëtarët e ekipit me rolin **ADMIN** ose **OPERATION** mund të dërgojnë dhe të anulojnë kërkesa. Rolet e tjera mund vetëm t'i ndjekin.
+
+Çdo endpoint më poshtë kërkon token-in tuaj të aksesit në header-in `Authorization: Bearer <token>`. Shihni [Autentifikimi](/authentication).
+
+<Callout type="info">
+Ndiqni një kërkesë me [Merrni një kërkesë rimbursimi](#get-a-refund-request), ose konfiguroni një URL webhook për të marrë një [ngjarje rimbursimi](/webhooks/types/refund) kur një kërkesë rimbursohet ose refuzohet.
+</Callout>
+
+## Kërkoni një rimbursim në Partner Portal [#request-a-refund-in-the-partner-portal]
+Mund të dërgoni dhe të ndiqni kërkesa edhe në Roamify Partner Portal. Ai zbaton të njëjtat rregulla si API.
+
+- **Inventory** (eSIM-et që ende nuk janë caktuar): zgjidhni **Request refund** te një eSIM. Hapet një panel anësor me ID-në e eSIM-it të plotësuar. Zgjidhni një arsye, shtoni shënime nëse dëshironi dhe dërgojeni.
+- **eSIMs**: hapni **View eSIM** te një eSIM dhe zgjidhni **Request refund**. Paneli hapet me ICCID-në të plotësuar. Zgjidhni një arsye dhe dërgojeni.
+- **Refund Requests**: liston çdo kërkesë me statusin e saj. Kërkoni sipas ICCID-së, anuloni një kërkesë në pritje ose hapni detajet e saj. **New refund request** dërgon deri në 50 ICCID njëherësh, ose një ID eSIM-i për një eSIM që ende nuk ka ICCID.
+
+Arsyeja është e detyrueshme. Kur arsyeja është `OTHER`, kërkohen edhe shënime prej të paktën 10 karakteresh.
+
+## Krijoni një kërkesë rimbursimi [#create-a-refund-request]
+Kërkoni një rimbursim për një eSIM.
+
+`POST /api/refund`
+
+| Emri | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `productType` | string | Po | Çfarë rimbursohet. Për momentin mbështetet vetëm `esim`; çdo vlerë tjetër përgjigjet me `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | Njëri nga `iccid` dhe `esimId` | ICCID-ja e eSIM-it. Përdoreni sapo eSIM-i të ketë një ICCID. |
+| `esimId` | string | Njëri nga `iccid` dhe `esimId` | ID-ja e eSIM-it. Përdoreni për një eSIM që ende nuk ka ICCID, si për shembull një që nuk është caktuar kurrë. |
+| `reason` | string | Po | Pse e kërkoni rimbursimin. Shihni [Arsyet e rimbursimit](#refund-reasons). |
+| `notes` | string | Vetëm kur `reason` është `OTHER` | Tekst i lirë për ekipin e mbështetjes, deri në 1000 karaktere. Me `OTHER`, të paktën 10 karaktere. |
+
+Dërgoni **saktësisht një** nga `iccid` dhe `esimId`.
+
+### Shembull kërkese [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Përgjigja [#response]
+Një kërkesë e re përgjigjet me `201`. `data` është [objekti i kërkesës për rimbursim](#the-refund-request-object), plus një objekt `tracking` që ju tregon ku ta pyesni periodikisht.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Krijoni kërkesa rimbursimi në grup [#create-refund-requests-in-bulk]
+Kërkoni rimbursime për deri në 20 eSIM në një thirrje të vetme.
+
+`POST /api/refund/bulk`
+
+| Emri | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `productType` | string | Po | Si për një kërkesë të vetme. Vlen për çdo element. |
+| `refunds` | array | Po | Midis `1` dhe `20` elementeve. Çdo element ka saktësisht një nga `iccid` dhe `esimId`, plus `reason` dhe `notes`, me të njëjtat rregulla si një [kërkesë e vetme](#create-a-refund-request). |
+
+<Callout type="warn">
+Një element i pavlefshëm e dështon **të gjithë thirrjen** me `400` dhe nuk krijohet asgjë. Korrigjoni elementin dhe dërgojeni përsëri thirrjen. Elementet që janë të vlefshme, por refuzohen një nga një (për shembull një eSIM që ka tashmë një kërkesë të hapur), raportohen në vend të kësaj te rezultatet.
+</Callout>
+
+### Shembull kërkese [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Shembull përgjigjeje [#bulk-response]
+Thirrja përgjigjet me `200` me një `summary` dhe një rezultat për çdo element, në rendin që i dërguat. Objekti `refund` është i shkurtuar këtu; ai është [objekti i plotë i kërkesës për rimbursim](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Çdo rezultat ka një `status` nga:
+
+| Statusi | Kuptimi |
+| --- | --- |
+| `CREATED` | Kërkesa u krijua. `refund` e përmban atë. |
+| `FAILED` | Kërkesa u refuzua. `error` përmban `code` dhe `message`, plus `reasons` (për `REFUND_NOT_ELIGIBLE`) ose `refundId` e hapur (për `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | I njëjti `iccid` ose `esimId` u shfaq më herët në thirrje. Krijohet vetëm i pari dhe `duplicateOf` është indeksi i elementit që u mbajt. |
+
+## Merrni një kërkesë rimbursimi [#get-a-refund-request]
+Merrni një kërkesë, sipas ID-së së saj ose sipas eSIM-it për të cilin është.
+
+`GET /api/refund`
+
+Dërgoni **saktësisht një** nga këta parametra të query-t:
+
+| Emri | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `refundId` | string | Njëri nga të tre | Kthen këtë kërkesë. |
+| `esimId` | string | Njëri nga të tre | Kthen kërkesën më të re për këtë eSIM. |
+| `iccid` | string | Njëri nga të tre | Kthen kërkesën më të re për këtë ICCID. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Përgjigjet me `200` dhe `{ "status": "success", "data": { ... } }`, ku `data` është [objekti i kërkesës për rimbursim](#the-refund-request-object). Nëse asgjë nuk përputhet, përgjigjet me `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Listoni kërkesat për rimbursim [#list-refund-requests]
+Listoni kërkesat tuaja, nga më e reja te më e vjetra.
+
+`GET /api/refunds`
+
+Të gjithë parametrat e query-t janë opsionalë:
+
+| Emri | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `status` | string | Jo | Vetëm kërkesat me këtë [status](#refund-statuses). |
+| `iccid` | string | Jo | Vetëm kërkesat për këtë eSIM. Dërgoni më së shumti një nga `iccid` dhe `esimId`. |
+| `esimId` | string | Jo | Vetëm kërkesat për këtë eSIM. |
+| `limit` | number | Jo | Madhësia e faqes, nga `1` deri në `100`. |
+| `cursor` | string | Jo | `nextCursor` i faqes së mëparshme. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` përmban [objekte kërkesash për rimbursim](#the-refund-request-object), të shkurtuara këtu:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Kur `nextCursor` nuk është `null`, dërgojeni përsëri si `cursor` për të marrë faqen e radhës.
+
+## Anuloni një kërkesë rimbursimi [#cancel-a-refund-request]
+Tërhiqni një kërkesë për të cilën mbështetja ende nuk ka vepruar.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Emri | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Po | Kërkesa që do të anulohet. |
+
+Mund të anulohet vetëm një kërkesë `PENDING`. Pasi mbështetja të ketë vepruar për të, thirrja përgjigjet me `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Përgjigjet me `200` dhe `{ "status": "success", "data": { ... } }`, ku `data` është kërkesa e anuluar me `status` `CANCELLED`. Më pas mund të dërgoni një kërkesë të re për të njëjtin eSIM.
+
+## Objekti i kërkesës për rimbursim [#the-refund-request-object]
+| Fusha | Lloji | Përshkrimi |
+| --- | --- | --- |
+| `refundId` | string | ID-ja e kërkesës. |
+| `status` | string | Shihni [Statuset e rimbursimit](#refund-statuses). |
+| `productType` | string | Për momentin gjithmonë `esim`. |
+| `item` | object | eSIM-i: `esimId` dhe `orderId`, plus, kur dihen, `iccid` (sapo eSIM-i të ketë një të tillë), `referenceId`, `countryName` dhe `optionName`. |
+| `reason` | string | Shihni [Arsyet e rimbursimit](#refund-reasons). |
+| `notes` | string | Shënimet tuaja. |
+| `amount` | number \| null | Shuma e rimbursuar, në `currency`. `null` derisa kërkesa të jetë `REFUNDED`. |
+| `currency` | string \| null | Monedha e `amount`. |
+| `balanceCreditUsd` | number \| null | Shuma e kredituar në bilancin tuaj në USD, për porositë e paguara me bilancin tuaj. |
+| `transaction` | object \| null | Rimbursimi i pagesës: `id`, `paymentMethod`, `paymentStatus` dhe `refundedAt`. |
+| `rejectionReason` | string \| null | Pse mbështetja e refuzoi: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` ose `OTHER`. |
+| `rejectionNote` | string \| null | Shpjegimi i mbështetjes, kur jepet. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Unix timestamp në sekonda. |
+| `history` | array | Çdo status nëpër të cilin kaloi kërkesa, si `{ status, at }`. |
+
+## Arsyet e rimbursimit [#refund-reasons]
+| Arsyeja | Përdoreni kur |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM-i nuk mund të instalohej ose të aktivizohej në pajisje. |
+| `NO_CONNECTIVITY` | eSIM-i është instaluar, por nuk ka lidhje të dhënash në destinacion. |
+| `WRONG_PACKAGE` | U ble destinacioni ose plani i gabuar i të dhënave. |
+| `DUPLICATE_PURCHASE` | eSIM-i u ble gabimisht më shumë se një herë. |
+| `TRIP_CANCELLED` | Udhëtimi u anulua ose u ndryshua. |
+| `DEVICE_NOT_COMPATIBLE` | Pajisja e klientit nuk mbështet eSIM ose është e bllokuar. |
+| `CUSTOMER_REQUEST` | Klienti ndërroi mendje. |
+| `OTHER` | Çdo gjë tjetër. Kërkohen `notes` prej të paktën 10 karakteresh. |
+
+## Statuset e rimbursimit [#refund-statuses]
+| Statusi | Kuptimi |
+| --- | --- |
+| `PENDING` | E dërguar. Mbështetja e Roamify ende nuk ka vepruar për të. Mund ta anuloni. |
+| `PROCESSING` | E miratuar. Rimbursimi po përpunohet. |
+| `REFUNDED` | Rimbursimi u krye dhe eSIM-i u çaktivizua. |
+| `REJECTED` | Mbështetja e refuzoi kërkesën. Shihni `rejectionReason` dhe `rejectionNote`. |
+| `CANCELLED` | E anuluat kërkesën përpara shqyrtimit. |
+
+## Gabimet [#errors]
+Çdo gabim rimbursimi ka formën `{ "message": "...", "status": "failed", "code": "..." }`, kështu që mund të degëzoni logjikën sipas `code`.
+
+| HTTP | `code` | Kuptimi |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Një parametër mungon ose është i pavlefshëm, ose trupi nuk është JSON i vlefshëm. Për shembull, të dyja ose asnjëra nga `iccid` dhe `esimId`, më shumë se 20 elemente në grup, ose një `limit` i pavlefshëm. |
+| `400` | `REFUND_INVALID_REASON` | `reason` nuk është një nga [arsyet e mbështetura](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` është `OTHER` pa `notes` prej të paktën 10 karakteresh. |
+| `404` | `ESIM_NOT_FOUND` | Asnjë eSIM i llogarisë suaj nuk e ka atë `iccid` ose `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Asnjë kërkesë nuk përputhet me `refundId`, `esimId` ose `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM-i ka tashmë një kërkesë të hapur. Trupi mban `refundId` e saj. |
+| `409` | `REFUND_INVALID_STATUS` | Mund të anulohet vetëm një kërkesë `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM-i nuk mund të rimbursohet. `reasons` rendit arsyet, për shembull `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Mbështetet vetëm `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Një dështim i përkohshëm. Provoni përsëri më vonë. |
+
+Edhe gabimet e autentifikimit mbajnë një `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` dhe `429` `API_KEY_USAGE_EXCEEDED`. Shihni [Autentifikimi](/authentication).

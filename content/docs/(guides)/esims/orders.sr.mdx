@@ -1,0 +1,477 @@
+---
+title: "Поруџбине"
+sidebarTitle: "Поруџбине"
+description: "Купујте eSIM картице и допуне са салда свог Roamify налога и потражите поруџбине које сте направили по ID-ју поруџбине или по сопственом референтном ID-ју."
+---
+
+<Callout type="idea">
+Испробајте ове захтеве уживо у API референци, са сопственим приступним токеном:
+
+- [Креирање eSIM поруџбине](/api-reference/orders/create-esim-order/)
+- [Креирање тренутне eSIM поруџбине](/api-reference/orders/create-instant-esim-order/)
+- [Креирање поруџбине допуне](/api-reference/orders/create-top-up-order/)
+- [Преузимање eSIM поруџбине](/api-reference/orders/get-esim-order/)
+- [Преузимање eSIM поруџбина](/api-reference/orders/list-esim-orders/)
+</Callout>
+
+Користите крајње тачке за поруџбине да бисте купили нове eSIM картице и допуне и потражили поруџбине које сте направили. Свака поруџбина се плаћа са вашег [салда налога](/esims/balance) по `price` пакета који видите у [каталогу](/esims/packages).
+
+## Избор начина поручивања [#choose-how-to-order]
+| Желите да | Користите | Шта добијате |
+| --- | --- | --- |
+| Купите eSIM картице и генеришете их када будете спремни | [`POST /api/esim/order`](#create-esim-order), затим [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) | `esimId` за сваку eSIM картицу. Профил добијате од `/apply`. |
+| Купите eSIM картице и добијете профиле у једном позиву | [`POST /api/esim/order/instant`](#create-instant-esim-order) | Поруџбину са спремним eSIM профилима. |
+| Додате податке eSIM картици коју клијент већ има | [`POST /api/esim/order/topup`](#create-top-up-order) | Поруџбину допуне. |
+
+Ова правила важе за сваку поруџбину:
+
+- **Референтни ID-јеви.** `referenceId` је ваш сопствени ID за поруџбину. Опциони је, али мора бити јединствен у вашем налогу: поновна употреба враћа `409`. Шаљите га уз сваку поруџбину, како бисте после истека времена могли да потражите поруџбину уместо да купите двапут. Погледајте [Понављање захтева и идемпотентност](/guides/retries-and-idempotency#use-a-referenceid).
+- **Количина.** Свака ставка мора имати `quantity` од најмање 1, а укупна количина свих ставки у једној поруџбини не сме да премаши 5.
+- **Салдо.** Ако ваш салдо не може да покрије поруџбину, она не успева са `409`.
+
+## Креирање eSIM поруџбине [#create-esim-order]
+Купује једну или више eSIM картица. Одговор вам даје `esimId` за сваку eSIM картицу; генеришите профил помоћу [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) када будете спремни да га предате клијенту.
+
+**Захтев:** `POST /api/esim/order`, са вашим приступним токеном у заглављу `Authorization`.
+
+| Поље тела | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `items` | array | Да | eSIM картице које купујете. Најмање једна ставка. |
+| `items[].packageId` | string | Да | `packageId` из [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | Да | Колико eSIM картица овог пакета купујете. |
+| `referenceId` | string | Не | Ваш сопствени јединствени ID за поруџбину. |
+
+### Пример захтева [#usage---create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Пример одговора [#sample-response]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+Поља су описана у [Објекат поруџбине](#the-order-object).
+
+### Грешке [#create-esim-order-errors]
+| HTTP | Порука |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Тело које не прође валидацију, на пример тело без `items`, враћа `400` са пољем `error` које наводи проблем.
+
+## Креирање тренутне eSIM поруџбине [#create-instant-esim-order]
+Купује eSIM картице и генерише њихове профиле у истом позиву, па не позивате `/apply`. Тело захтева је исто као за [Креирање eSIM поруџбине](#create-esim-order).
+
+**Захтев:** `POST /api/esim/order/instant`, са вашим приступним токеном у заглављу `Authorization`.
+
+<Callout type="warn">
+Подесите временско ограничење захтева на најмање 60 секунди. Време испуњења зависи од тога шта поручујете. Ако захтеву истекне време, потражите поруџбину по `referenceId` пре него што покушате поново.
+</Callout>
+
+<Callout type="warn">
+Ова крајња тачка не прима `startDate`. За пакете где је `requirements.travelDate` `true`, користите [Креирање eSIM поруџбине](#create-esim-order), а затим `/apply` са `startDate`. Ако такав пакет поручите овде, поруџбина се ипак креира, али њене eSIM картице се не генеришу, а одговор је `400`. Довршите их помоћу [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+</Callout>
+
+| Поље тела | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `items` | array | Да | eSIM картице које купујете. Најмање једна ставка. |
+| `items[].packageId` | string | Да | `packageId` из [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | Да | Колико eSIM картица овог пакета купујете. |
+| `referenceId` | string | Не | Ваш сопствени јединствени ID за поруџбину. |
+
+### Пример захтева [#usage---create-an-instant-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/instant' \
+  --max-time 60 \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/instant',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    {
+      headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+      timeout: 60000,
+    },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Пример одговора [#sample-response-2]
+Поља поруџбине су иста као код стандардне поруџбине, али уместо `items` одговор има `esims`: по један спреман профил за сваку eSIM картицу, у истом облику као [`GET /api/esim`](/esims/esims).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "esims": [
+      {
+        "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "iccid": "894000000000029365",
+        "status": "READY",
+        "activation": "first-use",
+        "withTopUp": true,
+        "withHotspot": true,
+        "withDataRoaming": true,
+        "withDestinationInstall": false,
+        "withUsageCheck": true,
+        "esim": {
+          "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+          "smdpAddress": "lpa.roamify.com",
+          "activationCode": "TEST",
+          "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+          "pin": "",
+          "puk": "",
+          "number": "",
+          "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+          "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+        },
+        "apn": {
+          "apnAutomatic": true,
+          "apnName": "",
+          "apnUsername": "",
+          "apnPassword": ""
+        },
+        "data": {
+          "isUnlimited": false
+        },
+        "call": {
+          "withCall": false,
+          "callType": "all"
+        },
+        "sms": {
+          "withSMS": false,
+          "smsType": "all"
+        },
+        "notes": [],
+        "createdAt": 1731837539,
+        "updatedAt": 1731837987,
+        "expiredAt": 1763373985
+      }
+    ]
+  }
+}
+```
+
+### Грешке [#create-instant-esim-order-errors]
+Важе грешке за [Креирање eSIM поруџбине](#create-esim-order-errors), уз следеће:
+
+| HTTP | Порука |
+| --- | --- |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+
+## Преузимање eSIM поруџбине [#get-esim-order]
+Враћа једну поруџбину. Користите је да проверите `status` поруџбине или да после истека времена пронађете поруџбину по `referenceId` који сте послали.
+
+**Захтев:** `GET /api/esim/order`, са вашим приступним токеном у заглављу `Authorization`.
+
+Пошаљите тачно један од ових параметара упита:
+
+| Параметар упита | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `orderId` | string | Један од два | `id` поруџбине. |
+| `referenceId` | string | Један од два | `referenceId` који сте послали када сте направили поруџбину. |
+
+### Пример захтева [#usage---fetch-an-esim-order]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Пример одговора [#sample-response-3]
+Одговор садржи `referenceId` само када поруџбину тражите по `referenceId`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+### Грешке [#get-esim-order-errors]
+| HTTP | Порука |
+| --- | --- |
+| `400` | Порука о валидацији, када не пошаљете ниједан или пошаљете оба од `orderId` и `referenceId` |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+## Преузимање eSIM поруџбина [#get-esim-orders]
+Враћа поруџбине које сте направили преко API-ја, од најновије.
+
+**Захтев:** `GET /api/esim/orders`, са вашим приступним токеном у заглављу `Authorization`.
+
+| Параметар упита | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `status` | string | Не | Само поруџбине са овим [статусом](#order-statuses). |
+| `limit` | number | Не | Највећи број поруџбина које се враћају. Подразумевано: `50`. |
+
+Да бисте пронашли поруџбину по сопственој референци, користите [Преузимање eSIM поруџбине](#get-esim-order) са `referenceId`. Ова крајња тачка не прихвата `referenceId`.
+
+### Пример захтева [#usage---fetch-a-list-of-esim-orders]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/orders?status=PENDING&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/orders', {
+    params: { status: 'PENDING', limit: 10 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Пример одговора [#sample-response-4]
+```json
+{
+  "status": "success",
+  "data": {
+    "orders": [
+      {
+        "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+        "orderType": "api",
+        "status": "COMPLETED",
+        "total": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539,
+        "items": [
+          {
+            "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+            "packageId": "esim-cambodia-7days-1gb-all",
+            "package": "1 GB - 7 Days",
+            "type": "esim",
+            "price": 5,
+            "currency": "USD",
+            "createdAt": 1731837535,
+            "updatedAt": 1731837539
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+## Креирање поруџбине допуне [#create-top-up-order]
+Додаје пакет допуне eSIM картици коју клијент већ има. eSIM мора да подржава допуне (`withTopUp` је `true`), а пакет мора бити једна од њених [компатибилних допуна](/esims/esims#get-esim-compatible-top-ups). [Ток допуне](/esims/topup-flow) води вас кроз цео поступак.
+
+**Захтев:** `POST /api/esim/order/topup`, са вашим приступним токеном у заглављу `Authorization`.
+
+| Поље тела | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `iccid` | string | Да | ICCID eSIM картице коју допуњујете. |
+| `packageId` | string | Да | `packageId` компатибилног пакета допуне. |
+| `referenceId` | string | Не | Ваш сопствени јединствени ID за поруџбину. |
+
+### Пример захтева [#usage---create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Пример одговора [#sample-response-1]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "0501aef3-7cf1-4b4c-a293-c03a6bd7a8ab",
+    "referenceId": "ref-topup-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731838277,
+    "updatedAt": 1731838280,
+    "items": [
+      {
+        "esimId": "22dcdb84-968b-415c-bb70-79e2f3ffc296",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731838277,
+        "updatedAt": 1731838280
+      }
+    ]
+  }
+}
+```
+
+### Грешке [#create-top-up-order-errors]
+| HTTP | Порука |
+| --- | --- |
+| `404` | eSIM not found, please make sure your have provided the correct ICCID or eSIM ID |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+| `500` | eSIM topup is unavailable for this eSIM, we are sorry for the inconvenience |
+
+Последња грешка значи да eSIM не подржава допуне. Не понављајте захтев; уместо тога понудите клијенту нову eSIM картицу.
+
+## Објекат поруџбине [#the-order-object]
+| Поље | Тип | Опис |
+| --- | --- | --- |
+| `id` | string | ID поруџбине. |
+| `referenceId` | string | Ваш референтни ID, ако сте га послали. |
+| `orderType` | string | `api` за поруџбине направљене преко API-ја. |
+| `status` | string | [Статус поруџбине](#order-statuses). |
+| `total` | number | Укупан износ наплаћен са вашег салда. |
+| `currency` | string | Валута за `total`, на пример `USD`. |
+| `createdAt`, `updatedAt` | number | Unix временске ознаке у секундама. |
+| `items` | array | Један унос по eSIM картици или допуни у поруџбини. |
+| `items[].esimId` | string | ID eSIM картице. Користите га са [`POST /api/esim/apply`](/esims/esims#generate-esim-profile). |
+| `items[].packageId` | string | Поручени пакет. |
+| `items[].package` | string | Назив пакета. |
+| `items[].type` | string | Тип ставке, `esim`. |
+| `items[].price`, `items[].currency` | number, string | Цена ставке. |
+
+## Статуси поруџбине [#order-statuses]
+| Статус | Значење |
+| --- | --- |
+| `PENDING` | Поруџбина се обрађује. |
+| `COMPLETED` | Поруџбина је завршена. |
+| `REQUIRE_ACTION` | Поруџбина захтева радњу пре него што може да се заврши. |
+| `CANCELLED` | Поруџбина је отказана. |
+| `REFUNDED` | За поруџбину је извршен повраћај новца. |
+| `ARCHIVED` | Поруџбина је архивирана. |

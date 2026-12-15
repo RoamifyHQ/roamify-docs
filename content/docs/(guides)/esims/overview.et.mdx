@@ -1,0 +1,283 @@
+---
+title: "eSIM API ülevaade"
+sidebarTitle: "Ülevaade"
+description: "Mida Roamify eSIM API hõlmab ja tüüpiline integratsioon: leidke pakett, tellige, looge eSIM, jälgige kasutust ja täiendage."
+---
+
+eSIM API võimaldab teil müüa reisi-eSIM-e oma tootest. Te sirvite kataloogi, ostate eSIM-e oma ettemakstud saldost, annate iga eSIM-i kliendile ja täiendate seda, kui klient vajab rohkem andmemahtu. See leht annab ülevaate lõpp-punktidest ja juhatab läbi tüüpilise integratsiooni. Lühema, ülesandele keskendunud versiooni leiate juhendist [Kuidas müüa eSIM-e oma rakenduses](/guides/sell-esims-in-your-app).
+
+## Mida eSIM API hõlmab [#roamify-esim-overview]
+<Cards>
+<Card title="Riigid" href="/esims/countries">Loetlege sihtkohad ja väärtused, mille järgi pakette filtreerida.</Card>
+<Card title="Paketid" href="/esims/packages">Sirvige kataloogi ja valige müüdav pakett.</Card>
+<Card title="Tellimused" href="/esims/orders">Ostke eSIM-e ja täiendusi ning otsige oma tellimusi.</Card>
+<Card title="eSIM-id" href="/esims/esims">Looge eSIM-i profiile, otsige eSIM-e ja kontrollige kasutust.</Card>
+<Card title="Täiendamise voog" href="/esims/topup-flow">Lisage andmemahtu eSIM-ile, mis kliendil juba on.</Card>
+<Card title="eSIMs Link" href="/esims/esims-link">Andke kliendile majutatud leht oma eSIM-i paigaldamiseks.</Card>
+<Card title="eSIM-i sündmused" href="/esims/events">Vaadake eSIM-i elutsükli ajalugu.</Card>
+<Card title="Tagasimaksed" href="/esims/refunds">Taotlege ostetud eSIM-ide eest raha tagastamist.</Card>
+<Card title="Vautšerid" href="/esims/vouchers">Looge lunastatavaid eSIM-i koode. Ainult valitud partneritele.</Card>
+<Card title="Ühilduvad seadmed" href="/esims/compatible-devices">Kontrollige, millised seadmed toetavad eSIM-i.</Card>
+<Card title="Saldo" href="/esims/balance">Kontrollige vahendeid, millest teie tellimuste eest makstakse.</Card>
+</Cards>
+
+## Integratsiooni voog [#recommended-steps-to-use-esim-api]
+Iga päring läheb ühte kahest keskkonnast. Ehitage ja testige arenduskeskkonna vastu ning vahetage seejärel host tootmiskeskkonna oma vastu:
+
+| Keskkond | Baas-URL |
+| --- | --- |
+| Development | `https://api-dev.getroamify.com` |
+| Production | `https://api.getroamify.com` |
+
+### Kuidas päringud omavahel seostuvad [#step-0-flow-diagram]
+```mermaid
+sequenceDiagram
+    participant App as Teie rakendus
+    participant API as Roamify API
+    participant C as Klient
+    App->>API: GET /api/esim/packages
+    API-->>App: Paketid, igaühel packageId
+    App->>API: POST /api/esim/order
+    API-->>App: Tellimus, iga eSIM-i kohta esimId
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM-i profiil koos ICCID ja QR-koodiga
+    App->>C: QR-kood või paigalduslink
+    Note over C: Paigaldab eSIM-i ja reisib
+    App->>API: GET /api/esim/usage?iccid=...
+    API-->>App: Kasutatud ja allesjäänud andmemaht
+    App->>API: GET /api/esim/topup/packages?iccid=...
+    API-->>App: Ühilduvad täienduspaketid
+    App->>API: POST /api/esim/order/topup
+    API-->>App: Täienduse tellimus
+```
+
+Allolevad sammud järgivad sama järjekorda. Iga samm viitab viitelehele, kus on kõik väljad ja vead.
+
+### 1. Hankige juurdepääsuluba [#step-1-authentication]
+Kopeerige oma juurdepääsuluba [Roamify Partner Portalist](https://partner.getroamify.com/sign-in), kus seda nimetatakse API võtmeks (API Key). Kui teil pole kontot, [registreeruge](https://partner.getroamify.com/sign-up) või võtke ühendust aadressil [support@getroamify.com](mailto:support@getroamify.com).
+
+Saatke luba Bearer-loana iga päringu päises `Authorization`. Selle lehe näited loevad seda keskkonnamuutujast `ROAMIFY_API_KEY`. Vt [Autentimine](/authentication).
+
+### 2. Leidke pakett [#step-2-get-esim-packages]
+Kutsuge välja `GET /api/esim/packages` kataloogi sirvimiseks ja jätke meelde kliendi valitud paketi `packageId`.
+
+- Tulemused on jaotatud lehekülgedeks. Edastage `page` ja `pageSize` ning pärige lehekülgi seni, kuni `pagination.hasNextPage` on `true`.
+- Sihtkoha järgi filtreerimiseks kutsuge esmalt välja [`GET /api/esim/countries`](/esims/countries). Edastage selle väärtus `name` parameetrina `country` või väärtus `code` parameetrina `countryCode`.
+- Samuti saate filtreerida parameetritega `geography`, `days`, `gbs` ja `isUnlimited`.
+
+#### Päringu näide [#usage---how-to-get-esim-packages]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/packages?countryCode=US&page=1&pageSize=50' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/packages', {
+    params: { countryCode: 'US', page: 1, pageSize: 50 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täielik viide: [Paketid](/esims/packages).
+
+### 3. Kontrollige oma saldot [#step-8-get-balance]
+Tellimuste eest makstakse teie ettemakstud konto saldost ja tellimus ebaõnnestub koodiga `409`, kui saldo seda ei kata. Kutsuge enne suuri tellimusi välja `GET /api/balance` või tellige [partneri saldo webhook](/webhooks/types/partner-balance).
+
+#### Päringu näide [#usage---how-to-check-your-balance]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/balance' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/balance', {
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täielik viide: [Saldo](/esims/balance).
+
+### 4. Esitage tellimus [#step-3-submit-an-esim-order]
+Kutsuge välja `POST /api/esim/order` massiiviga `items`, mis sisaldab väärtusi `packageId` ja `quantity`. Lisage oma `referenceId`: see peab olema unikaalne ja võimaldab teil tellimuse pärast ajalõppu uuesti üles leida, selle asemel et kaks korda osta. Vastus sisaldab iga eSIM-i kohta väärtust `esimId`.
+
+eSIM-ide tellimiseks ja loomiseks ühe päringuga kasutage selle asemel [kiirtellimust](/esims/orders#create-instant-esim-order) ja jätke 5. samm vahele.
+
+#### Päringu näide [#usage---how-to-create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täielik viide: [Tellimused](/esims/orders).
+
+### 5. Looge eSIM-i profiil [#step-4-generate-esim]
+Kutsuge välja `POST /api/esim/apply`, et muuta tellitud eSIM profiiliks, mille klient saab paigaldada. Saatke täpselt üks järgmistest:
+
+- `esimId` tellimuse vastusest, et luua üks eSIM.
+- `referenceId` teie tellimusest, et luua kõik selle tellimuse eSIM-id.
+
+Vastus sisaldab eSIM-i väärtust `iccid`, selle QR-koodi ja LPA aktiveerimiskoodi. Andke need kliendile või looge talle [eSIMs Link](/esims/esims-link).
+
+<Callout type="warn">
+Kui paketi `requirements.travelDate` on `true`, peate saatma ka väärtuse `startDate`, reisi esimese päeva, kujul `YYYY-MM-DD` (näiteks `2026-07-01`). Vt [eSIM-i profiili loomine](/esims/esims#generate-esim-profile).
+</Callout>
+
+#### Päringu näide [#usage---how-to-generate-an-esim-profile]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/apply',
+    { esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täielik viide: [eSIM-id](/esims/esims#generate-esim-profile).
+
+### 6. Jälgige kasutust [#step-5-get-esim-usage]
+Kutsuge välja `GET /api/esim/usage` eSIM-i väärtusega `iccid`, et näha, kui palju andmemahtu klient on kasutanud. Kasutus pole saadaval pakettide puhul, mille `withUsageCheck` on `false`. Pideva pärimise asemel teavituste saamiseks tellige [eSIM-i kasutuse webhook](/webhooks/types/esim-usage).
+
+#### Päringu näide [#usage---how-to-check-esim-usage]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/usage', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täielik viide: [eSIM-id](/esims/esims#get-esim-usage).
+
+### 7. Leidke ühilduvad täiendused [#step-6-get-compatible-top-up-packages-for-an-esim]
+Kui klient vajab rohkem andmemahtu, kutsuge välja `GET /api/esim/topup/packages` eSIM-i väärtusega `iccid`. See tagastab ainult paketid, mida saab sellele eSIM-ile lisada. Täiendada saab ainult eSIM-e, mille `withTopUp` on `true`.
+
+| Päringuparameeter | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `iccid` | string | Jah | eSIM-i ICCID. |
+| `days` | number | Ei | Ainult paketid, mis kehtivad täpselt nii mitu päeva. |
+| `gbs` | number | Ei | Ainult paketid, millel on täpselt nii palju andmemahtu gigabaitides (GB). |
+| `isUnlimited` | boolean | Ei | Saatke `true`, et tagastada ainult piiramatu andmemahuga paketid. |
+| `packageId` | string | Ei | Ainult selle ID-ga pakett. |
+
+#### Päringu näide [#usage---fetch-compatible-top-ups]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/topup/packages', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+[Täiendamise voog](/esims/topup-flow) käsitleb otsustuskohti ja vigu algusest lõpuni.
+
+### 8. Täiendage eSIM-i [#step-7-top-up-an-esim]
+Kutsuge välja `POST /api/esim/order/topup` väärtusega `iccid` ja ühilduva täienduse väärtusega `packageId`. Lisage unikaalne `referenceId` nagu iga tellimuse puhul.
+
+#### Päringu näide [#usage---how-to-create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täielik viide: [Tellimused](/esims/orders#create-top-up-order).
+
+## Järgmised sammud [#the-end]
+- Asendage pidev pärimine [webhookidega](/webhooks/overview) eSIM-i oleku, kasutuse ja saldo muutuste jaoks.
+- Enne tootmisse minekut lugege juhendit [Korduskatsed ja idempotentsus](/guides/retries-and-idempotency).
+- Otsige mis tahes veateadet lehelt [API vead](/errors).
+
+Küsimusi? Võtke ühendust aadressil [support@getroamify.com](mailto:support@getroamify.com).

@@ -1,0 +1,119 @@
+---
+title: "Тек на дополнување"
+sidebarTitle: "Тек на дополнување"
+description: "Додајте податоци на eSIM што вашиот клиент веќе ја има: проверете дали поддржува дополнувања, изберете компатибилен пакет, направете нарачка за дополнување и потврдете ја."
+---
+
+<Callout type="idea">
+Испробајте ги овие барања во живо во референцата за API, со вашиот сопствен токен за пристап:
+
+- [Преземање на компатибилните дополнувања за eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Создавање нарачка за дополнување](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Следете го овој тек кога клиентот веќе има Roamify eSIM и му требаат повеќе податоци или повеќе денови. Дополнувањето додава пакет на постоечката eSIM, која го задржува својот ICCID.
+
+## Кога да го користите овој тек [#when-to-use-this-flow]
+Користете го кога сите овие услови се исполнети:
+
+- eSIM профилот е генериран. Ако не е, прво повикајте [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM поддржува дополнувања: `withTopUp` е `true`. Ова можете да го видите на пакетот пред да го продадете, а на eSIM потоа.
+- Го знаете `iccid` на eSIM. Се наоѓа во одговорот на `/apply` и на [`GET /api/esim`](/esims/esims).
+
+Ако eSIM не поддржува дополнувања, наместо тоа продајте му на клиентот нова eSIM.
+
+## Текот накратко [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp е true?"}
+    B -- Не --> X["Понудете нова eSIM"]
+    B -- Да --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Има ли пакети?"}
+    D -- Не --> X
+    D -- Да --> E["POST /api/esim/order/topup"]
+    E --> F{"status е COMPLETED?"}
+    F -- Сè уште не --> G["Почекајте, потоа GET /api/esim/order"]
+    G --> F
+    F -- Да --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Чекор по чекор [#step-by-step-flow]
+
+### 1. Проверете дали eSIM поддржува дополнувања [#step-1-verify-esim-eligibility]
+Повикајте `GET /api/esim?iccid=...` и проверете дали одговорот има `withTopUp` поставено на `true`. Ако е `false`, запрете тука: нарачка за дополнување за оваа eSIM не успева.
+
+### 2. Пронајдете компатибилни пакети за дополнување [#step-2-find-compatible-top-up-packages]
+Повикајте `GET /api/esim/topup/packages?iccid=...`. Ги враќа само пакетите што може да се додадат на оваа eSIM, како низа во `data`. Празна низа значи дека нема достапно дополнување за неа.
+
+| Параметар во барањето | Тип | Задолжителен | Опис |
+| --- | --- | --- | --- |
+| `iccid` | string | Да | ICCID на eSIM. |
+| `days` | number | Не | Само пакети што важат точно толку денови. |
+| `gbs` | number | Не | Само пакети со точно толку податоци, во GB. |
+| `isUnlimited` | boolean | Не | Испратете `true` за да се вратат само пакети со неограничени податоци. |
+| `packageId` | string | Не | Само пакетот со овој ID. |
+
+Прикажете ги опциите на вашиот клиент и зачувајте го `packageId` што ќе го избере. Полињата на одговорот се опишани во [Преземање на компатибилните дополнувања за eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Направете ја нарачката за дополнување [#step-3-create-top-up-order]
+Повикајте `POST /api/esim/order/topup` со:
+
+| Поле во телото | Тип | Задолжителен | Опис |
+| --- | --- | --- | --- |
+| `iccid` | string | Да | ICCID на eSIM што се дополнува. |
+| `packageId` | string | Да | `packageId` што сте го избрале во чекор 2. |
+| `referenceId` | string | Не | Ваш сопствен единствен ID за оваа нарачка. Силно се препорачува. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Нарачката се плаќа од [салдото на вашата сметка](/esims/balance). Видете [Создавање нарачка за дополнување](/esims/orders#create-top-up-order) за целосниот одговор.
+
+### 4. Потврдете го статусот на нарачката [#step-4-confirm-order-status]
+Проверете го `status` во одговорот на нарачката. Ако е `COMPLETED`, преминете на чекор 5. Во спротивно, почекајте и повикувајте `GET /api/esim/order?orderId=...` (или `?referenceId=...`) сè додека не стане, со сè подолги паузи меѓу повиците. [Статусите на нарачките](/esims/orders#order-statuses) се наведени на страницата Нарачки.
+
+### 5. Потврдете го новиот обем [#step-5-confirm-updated-usage]
+Повикајте `GET /api/esim/usage?iccid=...` за да ги проверите податоците на eSIM по дополнувањето и известете го клиентот дека е подготвено. Прескокнете го овој чекор за пакети кај кои `withUsageCheck` е `false`, бидејќи за нив потрошувачката не е достапна.
+
+## Справување со грешки [#error-handling]
+| HTTP | Кога | Што да направите |
+| --- | --- | --- |
+| `400` | Недостасува задолжително поле како `iccid` или `packageId`. | Поправете го барањето. |
+| `401`, `403`, `404` | Токенот за пристап недостасува, е оневозможен, нема дозвола за овој повик или не е препознаен. | Видете [Автентикација](/authentication#response-and-error-handling). |
+| `404` | Во вашата сметка не постои eSIM со овој ICCID (порака: „eSIM not found...“). | Проверете го ICCID. |
+| `409` | `referenceId` е веќе искористен или вашето салдо не може да ја покрие нарачката. | Ако `referenceId` е искористен, нарачката веќе постои: пронајдете ја наместо повторно да нарачувате. Ако салдото е ниско, додадете средства. |
+| `500` | eSIM не поддржува дополнувања (порака: „eSIM topup is unavailable for this eSIM...“). | Не обидувајте се повторно. Понудете нова eSIM. |
+| `500` | Која било друга внатрешна грешка. | Пред повторно да ја испратите нарачката, пронајдете ја по `referenceId` за да не го купите дополнувањето двапати. Потоа обидете се повторно со постепено зголемување на паузата. |
+
+Видете [Грешки на API](/errors) и [Повторни обиди и идемпотентност](/guides/retries-and-idempotency).
+
+## Поврзани крајни точки [#related-endpoints]
+- [Управување со eSIM](/esims/esims): пронајдете eSIM, проверете ја потрошувачката и прикажете ги компатибилните дополнувања.
+- [Нарачки](/esims/orders): правете и пребарувајте нарачки за дополнување.
+- [Преглед на eSIM API](/esims/overview): целосниот тек на интеграција.

@@ -1,0 +1,520 @@
+---
+title: "eSIM API: vauçerët"
+sidebarTitle: "Vauçerët"
+description: "Krijoni grupe kodesh vauçeri që mund të shfrytëzohen, secili prej të cilëve i jep një eSIM kujtdo që e shfrytëzon. E disponueshme për partnerë të përzgjedhur, e aktivizuar për çdo token aksesi veç e veç."
+---
+
+Përdorni vauçerët kur dëshironi të jepni eSIM pa e ditur se kush do t'i përdorë. Krijoni një grup kodesh, i shpërndani si të dëshironi dhe çdo kod bëhet një eSIM për personin që e shfrytëzon.
+
+<Callout type="idea">
+Provojini këto kërkesa drejtpërdrejt në referencën e API-së, me token-in tuaj të aksesit:
+
+- [Krijoni vauçerë](/api-reference/vouchers/create-vouchers/)
+- [Merrni vauçerët](/api-reference/vouchers/list-vouchers/)
+- [Merrni një vauçer](/api-reference/vouchers/get-voucher/)
+- [Merrni një vauçer sipas kodit](/api-reference/vouchers/get-voucher-by-code/)
+- [Revokoni një vauçer](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Vetëm për partnerë të përzgjedhur.** Endpoint-et e vauçerëve nuk janë pjesë e API-së standarde për partnerët. Roamify i aktivizon ato për çdo token aksesi veç e veç (Partner Portal e quan atë API Key), së bashku me një listë të lejuar të paketave të sakta për të cilat ai token mund të krijojë vauçerë. Nëse veçoria nuk është e aktivizuar në token-in tuaj, çdo endpoint në këtë faqe kthen `403`. Kontaktoni [support@getroamify.com](mailto:support@getroamify.com) për ta aktivizuar.
+</Callout>
+
+## Si funksionojnë vauçerët [#how-vouchers-work]
+Një vauçer është një kod që mund të shfrytëzohet dhe vlen një eSIM. Ndryshe nga një [porosi](/esims/orders), një vauçer nuk lidhet me një udhëtar kur e krijoni. Krijoni një grup, shpërndani kodet (karta dhuratë, fushata, check-in në hotel, gjeste dashamirësie nga mbështetja) dhe personi që shfrytëzon një kod e merr eSIM-in.
+
+Roamify krijon eSIM-in pas çdo vauçeri kur e krijoni vauçerin, prandaj një grup kufizohet në 10 vauçerë. Çdo vauçer ka një `code` dhe një `redeemUrl` në formën `https://www.getroamify.com/voucher/{code}`. Jepini klientit tuaj kodin nëse do ta shkruajë vetë, ose URL-në nëse po dërgoni një lidhje.
+
+```mermaid
+sequenceDiagram
+    participant App as Aplikacioni juaj
+    participant R as Roamify
+    participant C as Klienti
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Vauçerët me code dhe redeemUrl
+    App->>C: Dërgoni code ose redeemUrl
+    C->>R: Shfrytëzojeni në faqen e internetit të Roamify
+    Note over R: Statusi i vauçerit bëhet REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Vauçeri me statusin e tij aktual
+```
+
+## Kërkesat për akses [#access-requirements]
+Për kërkesat e vauçerëve ekzekutohen dy kontrolle, të dyja të lidhura me token-in tuaj të aksesit:
+
+| Kontrolli | Vlen për | Gabimi kur dështon |
+| --- | --- | --- |
+| Veçoria e vauçerëve është e aktivizuar në token-in tuaj | Çdo endpoint të vauçerëve | `403` Voucher creation is not enabled for this API key |
+| `packageId` është në listën e lejuar të token-it tuaj | Vetëm [Krijoni vauçerë](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+Lista e lejuar jep akses; ajo nuk filtron. Një token pa asnjë paketë në listën e tij nuk mund të krijojë asgjë. Paketat e lejuara i bini dakord me Roamify kur aktivizohet veçoria. API nuk e kthen listën, prandaj mbani një kopje në anën tuaj.
+
+## Krijoni vauçerë [#create-vouchers]
+Krijon një grup vauçerësh për një paketë.
+
+`POST /api/esim/vouchers`. Kërkon token-in tuaj të aksesit.
+
+| Fusha e trupit | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Po | Paketa eSIM për të cilën krijohen vauçerët. Duhet të jetë në listën e lejuar të token-it tuaj. |
+| `quantity` | `integer` | Jo | Sa vauçerë të krijohen, nga `1` deri në `10`. Parazgjedhja është `1`. |
+| `referenceId` | `string` | Jo | Identifikuesi juaj për grupin. Nuk duhet të jetë bosh dhe nuk duhet të përputhet me një grup të mëparshëm. |
+| `notes` | `string` | Jo | Një shënim me tekst të lirë që ruhet në çdo vauçer të grupit. Mund të jetë string bosh. |
+
+<Callout type="warn">
+**Dërgoni gjithmonë një `referenceId`.** Krijimi i vauçerëve nuk është idempotent vetvetiu: një kërkesë e riprovuar pa `referenceId` krijon një grup të dytë. Me një `referenceId`, përsëritja e një grupi që është krijuar tashmë kthen `409` dhe mund t'i merrni vauçerët që ai krijoi me [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Shembull kërkese [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Shembull përgjigjeje [#sample-response]
+Një kërkesë e suksesshme kthen `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Fushat e përgjigjes [#response-fields]
+
+| Fusha | Lloji | Përshkrimi |
+| --- | --- | --- |
+| `referenceId` | `string` | `referenceId` që dërguat, ose një string bosh nëse nuk dërguat asnjë. |
+| `requestedQuantity` | `integer` | Sa vauçerë kërkuat. |
+| `quantity` | `integer` | Sa vauçerë u krijuan në të vërtetë. |
+| `vouchers` | `array` | Vauçerët e krijuar. Shihni [objektin e vauçerit](#the-voucher-object). |
+
+<Callout type="warn">
+Një grup përfshin disa porosi eSIM, kështu që `quantity` mund të jetë më i ulët se `requestedQuantity` nëse grupi u ndal në mes. Krahasojini të dyja në çdo përgjigje. Mos e riprovoni të njëjtën kërkesë për të plotësuar diferencën: vauçerët që u krijuan janë tashmë tuajt dhe mund t'i merrni sipas `referenceId`. Krijoni pjesën që mungon si një grup të ri me një `referenceId` të re.
+</Callout>
+
+### Gabimet [#errors]
+
+| Statusi HTTP | Mesazhi |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Merrni vauçerët [#get-vouchers]
+Liston vauçerët tuaj, nga më i riu te më i vjetri, me filtra opsionalë.
+
+`GET /api/esim/vouchers`. Kërkon token-in tuaj të aksesit.
+
+| Parametri i query-t | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Jo | Kthen vetëm vauçerët e krijuar me këtë `referenceId`. |
+| `status` | `string` | Jo | Kthen vetëm vauçerët në këtë status: `ACTIVE`, `REDEEMED` ose `CANCELLED`, me shkronja të mëdha. Shihni [statuset e vauçerëve](#voucher-statuses). |
+| `packageId` | `string` | Jo | Kthen vetëm vauçerët për këtë paketë. |
+| `limit` | `integer` | Jo | Numri maksimal i vauçerëve për t'u kthyer, të paktën `1`. |
+
+Rezultatet renditen sipas `createdAt`, nga më i riu te më i vjetri. `limit` aplikohet pas renditjes, kështu që kthen vauçerët më të fundit. Pa `limit`, merrni çdo vauçer që përputhet.
+
+<Callout type="info">
+Ky endpoint nuk është i faqosur. Nëse krijoni sasi të mëdha, filtroni sipas `referenceId` për të lexuar një grup në një kohë.
+</Callout>
+
+### Shembull kërkese [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Shembull përgjigjeje [#sample-response-1]
+`data.referenceId` përsërit `referenceId` sipas së cilës filtruat, ose është një string bosh nëse nuk filtruat sipas saj.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Gabimet [#errors-1]
+
+| Statusi HTTP | Mesazhi |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Merrni një vauçer [#get-voucher]
+Kthen një vauçer sipas ID-së së tij.
+
+`GET /api/esim/voucher/{voucherId}`. Kërkon token-in tuaj të aksesit.
+
+| Parametri i shtegut | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Po | `id` e vauçerit. |
+
+### Shembull kërkese [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Shembull përgjigjeje [#sample-response-2]
+Ky vauçer është shfrytëzuar, prandaj `redeemedAt` është i vendosur.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Gabimet [#errors-2]
+Një vauçer që i përket një partneri tjetër kthen `404`, jo `403`.
+
+| Statusi HTTP | Mesazhi |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Merrni një vauçer sipas kodit [#get-voucher-by-code]
+Kthen një vauçer sipas kodit që shpërndatë. Përdoreni kur një klient ju kontakton vetëm me një kod.
+
+`GET /api/esim/voucher/code/{code}`. Kërkon token-in tuaj të aksesit.
+
+| Parametri i shtegut | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `code` | `string` | Po | Kodi i vauçerit. |
+
+Roamify e normalizon kodin përpara se ta krahasojë: heq hapësirat në skaje, e kthen në shkronja të mëdha dhe heq çdo karakter që nuk është shkronjë ose shifër. Kështu, `r7k2-m9qx-4b1d` dhe `R7K2M9QX4B1D` gjejnë të njëjtin vauçer. Pas normalizimit, kodi duhet të jetë saktësisht **12 shkronja dhe shifra**; çdo gjë tjetër kthen `404`.
+
+### Shembull kërkese [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Shembull përgjigjeje [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Gabimet [#errors-3]
+
+| Statusi HTTP | Mesazhi |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Revokoni një vauçer [#revoke-voucher]
+Anulon një vauçer dhe eSIM-in pas tij. Përdoreni për një kod që u dërgua gabimisht, që është zbuluar ose që nuk nevojitet më.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Kërkon token-in tuaj të aksesit. Pa trup kërkese.
+
+| Parametri i shtegut | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Po | `id` e vauçerit që do të revokohet. |
+
+<Callout type="warn">
+Revokimi është i përhershëm: anulon edhe kodin edhe eSIM-in pas tij. Mund të revokoni vetëm vauçerë `ACTIVE`. Një vauçer që një klient e ka shfrytëzuar tashmë nuk mund të merret mbrapsht dhe kthen `409`.
+</Callout>
+
+### Shembull kërkese [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Shembull përgjigjeje [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Gabimet [#errors-4]
+
+| Statusi HTTP | Mesazhi |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Objekti i vauçerit [#the-voucher-object]
+Krijoni vauçerë, merrni vauçerët, merrni një vauçer dhe merrni një vauçer sipas kodit i kthejnë të gjithë vauçerët në këtë formë.
+
+| Fusha | Lloji | Përshkrimi |
+| --- | --- | --- |
+| `id` | `string` | ID-ja e vauçerit. Përdoreni me [merrni një vauçer](#get-voucher) dhe [revokoni një vauçer](#revoke-voucher). |
+| `code` | `string` | Kodi me 12 karaktere që i jepni klientit tuaj. |
+| `redeemUrl` | `string` | Lidhja e shfrytëzimit, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Statusi i vauçerit. Shihni [statuset e vauçerëve](#voucher-statuses). |
+| `referenceId` | `string` | `referenceId` e grupit, ose një string bosh. |
+| `packageId` | `string` | Paketa eSIM që vlen vauçeri. |
+| `package` | `string` | Emri i shfaqur i paketës, për shembull `1 GB - 365 Days`. |
+| `destination` | `string` | Vendi ose rajoni që mbulon paketa. |
+| `price` | `number` | Çmimi i paketës. |
+| `currency` | `string` | Monedha e `price`. Gjithmonë `USD`. |
+| `esimId` | `string` | ID-ja e eSIM-it pas vauçerit. |
+| `orderId` | `string` | ID-ja e porosisë nën të cilën u krijua eSIM-i. |
+| `notes` | `string` | Shënimi që ruajtët në grup, ose një string bosh. |
+| `redeemedAt` | `number \| null` | Unix timestamp i shfrytëzimit, ose `null` nëse ende nuk është shfrytëzuar. |
+| `createdAt` | `number` | Unix timestamp i krijimit të vauçerit. |
+| `updatedAt` | `number` | Unix timestamp i ndryshimit të fundit të vauçerit. |
+
+## Statuset e vauçerëve [#voucher-statuses]
+
+| Statusi | Kuptimi |
+| --- | --- |
+| `ACTIVE` | I krijuar dhe ende i pamarrë. Kodi mund të shfrytëzohet dhe ju mund ta revokoni vauçerin. |
+| `REDEEMED` | Një klient e ka marrë vauçerin. `redeemedAt` është i vendosur dhe nuk mund ta revokoni më. |
+| `CANCELLED` | E keni revokuar vauçerin. Kodi dhe eSIM-i pas tij nuk funksionojnë më. |

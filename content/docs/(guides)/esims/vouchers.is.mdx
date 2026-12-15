@@ -1,0 +1,520 @@
+---
+title: "eSIM API: inneignarmiðar"
+sidebarTitle: "Inneignarmiðar"
+description: "Búðu til lotur af innleysanlegum inneignarmiðakóðum sem hver um sig afhendir einni eSIM þeim sem innleysir hann. Í boði fyrir valda samstarfsaðila og virkjað fyrir hvern aðgangslykil."
+---
+
+Notaðu inneignarmiða þegar þú vilt gefa eSIM án þess að vita hver mun nota þau. Þú býrð til lotu af kóðum, dreifir þeim eins og þér hentar og hver kóði verður að einni eSIM fyrir þann sem innleysir hann.
+
+<Callout type="idea">
+Prófaðu þessar beiðnir í rauntíma í API-tilvísuninni með þínum eigin aðgangslykli:
+
+- [Búa til inneignarmiða](/api-reference/vouchers/create-vouchers/)
+- [Sækja inneignarmiða](/api-reference/vouchers/list-vouchers/)
+- [Sækja inneignarmiða](/api-reference/vouchers/get-voucher/)
+- [Sækja inneignarmiða eftir kóða](/api-reference/vouchers/get-voucher-by-code/)
+- [Afturkalla inneignarmiða](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Aðeins fyrir valda samstarfsaðila.** Endapunktar inneignarmiða eru ekki hluti af hefðbundnu API fyrir samstarfsaðila. Roamify virkjar þá fyrir hvern aðgangslykil (Partner Portal kallar hann API Key), ásamt leyfislista yfir nákvæmlega þá pakka sem sá lykill má búa til inneignarmiða fyrir. Ef eiginleikinn er ekki virkur á lyklinum þínum skila allir endapunktar á þessari síðu `403`. Hafðu samband við [support@getroamify.com](mailto:support@getroamify.com) til að fá hann virkjaðan.
+</Callout>
+
+## Hvernig inneignarmiðar virka [#how-vouchers-work]
+Inneignarmiði er innleysanlegur kóði sem jafngildir einni eSIM. Ólíkt [pöntun](/esims/orders) er inneignarmiði ekki tengdur ferðalangi þegar þú býrð hann til. Þú býrð til lotu, dreifir kóðunum (gjafakort, herferðir, innritun á hóteli, sárabætur frá þjónustuveri) og sá sem innleysir kóða fær eSIM-ið.
+
+Roamify stofnar eSIM-ið á bak við hvern inneignarmiða þegar þú býrð hann til, svo hámark er 10 inneignarmiðar í lotu. Hver inneignarmiði hefur `code` og `redeemUrl` á forminu `https://www.getroamify.com/voucher/{code}`. Gefðu viðskiptavininum kóðann ef hann á að slá hann inn, eða slóðina ef þú sendir tengil.
+
+```mermaid
+sequenceDiagram
+    participant App as Forritið þitt
+    participant R as Roamify
+    participant C as Viðskiptavinur
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Inneignarmiðar með code og redeemUrl
+    App->>C: Senda code eða redeemUrl
+    C->>R: Innleysa á vefsíðu Roamify
+    Note over R: Staða inneignarmiðans verður REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Inneignarmiði með núverandi stöðu
+```
+
+## Aðgangskröfur [#access-requirements]
+Tvær athuganir eru gerðar á beiðnum um inneignarmiða, báðar bundnar við aðgangslykilinn þinn:
+
+| Athugun | Á við um | Villa þegar hún stenst ekki |
+| --- | --- | --- |
+| Eiginleikinn fyrir inneignarmiða er virkur á lyklinum þínum | Alla endapunkta inneignarmiða | `403` Voucher creation is not enabled for this API key |
+| `packageId` er á leyfislista lykilsins þíns | Aðeins [Búa til inneignarmiða](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+Leyfislistinn veitir aðgang; hann síar ekki. Lykill án pakka á listanum getur ekkert búið til. Þú semur um leyfðu pakkana við Roamify þegar kveikt er á eiginleikanum. API skilar ekki listanum, svo geymdu afrit hjá þér.
+
+## Búa til inneignarmiða [#create-vouchers]
+Býr til lotu af inneignarmiðum fyrir einn pakka.
+
+`POST /api/esim/vouchers`. Krefst aðgangslykilsins þíns.
+
+| Reitur í meginmáli | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Já | eSIM-pakkinn sem búa á til inneignarmiða fyrir. Verður að vera á leyfislista lykilsins þíns. |
+| `quantity` | `integer` | Nei | Hversu marga inneignarmiða á að búa til, frá `1` til `10`. Sjálfgefið `1`. |
+| `referenceId` | `string` | Nei | Þitt eigið auðkenni fyrir lotuna. Má ekki vera tómt og má ekki vera það sama og í fyrri lotu. |
+| `notes` | `string` | Nei | Frjáls texti sem er vistaður á hverjum inneignarmiða í lotunni. Má vera tómur strengur. |
+
+<Callout type="warn">
+**Sendu alltaf `referenceId`.** Það að búa til inneignarmiða er ekki idempotent eitt og sér: endurtekin beiðni án `referenceId` býr til aðra lotu. Með `referenceId` skilar endurtekning lotu sem þegar gekk í gegn `409`, og þú getur sótt inneignarmiðana sem hún bjó til með [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Dæmi um beiðni [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Dæmi um svar [#sample-response]
+Vel heppnuð beiðni skilar `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Reitir svars [#response-fields]
+
+| Reitur | Tegund | Lýsing |
+| --- | --- | --- |
+| `referenceId` | `string` | `referenceId` sem þú sendir, eða tómur strengur ef þú sendir ekkert. |
+| `requestedQuantity` | `integer` | Hversu marga inneignarmiða þú baðst um. |
+| `quantity` | `integer` | Hversu margir inneignarmiðar voru í raun búnir til. |
+| `vouchers` | `array` | Inneignarmiðarnir sem voru búnir til. Sjá [inneignarmiðahlutinn](#the-voucher-object). |
+
+<Callout type="warn">
+Lota nær yfir nokkrar eSIM-pantanir, svo `quantity` getur verið lægra en `requestedQuantity` ef lotan stöðvaðist í miðjum klíðum. Berðu þetta tvennt saman í hverju svari. Endurtaktu ekki sömu beiðni til að bæta upp mismuninn: inneignarmiðarnir sem voru búnir til eru þegar þínir og þú getur sótt þá eftir `referenceId`. Búðu til það sem vantar sem nýja lotu með nýju `referenceId`.
+</Callout>
+
+### Villur [#errors]
+
+| HTTP-staða | Skilaboð |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Sækja inneignarmiða [#get-vouchers]
+Telur upp inneignarmiðana þína, nýjustu fyrst, með valfrjálsum síum.
+
+`GET /api/esim/vouchers`. Krefst aðgangslykilsins þíns.
+
+| Fyrirspurnarfæribreyta | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Nei | Skilar aðeins inneignarmiðunum sem voru búnir til undir þessu `referenceId`. |
+| `status` | `string` | Nei | Skilar aðeins inneignarmiðum með þessa stöðu: `ACTIVE`, `REDEEMED` eða `CANCELLED`, í hástöfum. Sjá [stöður inneignarmiða](#voucher-statuses). |
+| `packageId` | `string` | Nei | Skilar aðeins inneignarmiðunum fyrir þennan pakka. |
+| `limit` | `integer` | Nei | Hámarksfjöldi inneignarmiða sem á að skila, að minnsta kosti `1`. |
+
+Niðurstöðum er raðað eftir `createdAt`, nýjustu fyrst. `limit` er beitt eftir röðun, svo það skilar nýjustu inneignarmiðunum. Án `limit` færðu alla inneignarmiða sem passa.
+
+<Callout type="info">
+Þessi endapunktur er ekki síðuskiptur. Ef þú býrð til mikið magn skaltu sía eftir `referenceId` til að lesa eina lotu í einu.
+</Callout>
+
+### Dæmi um beiðni [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Dæmi um svar [#sample-response-1]
+`data.referenceId` endurspeglar `referenceId` sem þú síaðir eftir, eða er tómur strengur ef þú síaðir ekki eftir því.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Villur [#errors-1]
+
+| HTTP-staða | Skilaboð |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Sækja inneignarmiða [#get-voucher]
+Skilar einum inneignarmiða eftir auðkenni hans.
+
+`GET /api/esim/voucher/{voucherId}`. Krefst aðgangslykilsins þíns.
+
+| Slóðarfæribreyta | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Já | `id` inneignarmiðans. |
+
+### Dæmi um beiðni [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Dæmi um svar [#sample-response-2]
+Þessi inneignarmiði hefur verið innleystur, svo `redeemedAt` er stillt.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Villur [#errors-2]
+Inneignarmiði sem tilheyrir öðrum samstarfsaðila skilar `404`, ekki `403`.
+
+| HTTP-staða | Skilaboð |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Sækja inneignarmiða eftir kóða [#get-voucher-by-code]
+Skilar einum inneignarmiða eftir kóðanum sem þú afhentir. Notaðu þetta þegar viðskiptavinur hefur samband við þig og er aðeins með kóða.
+
+`GET /api/esim/voucher/code/{code}`. Krefst aðgangslykilsins þíns.
+
+| Slóðarfæribreyta | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `code` | `string` | Já | Kóði inneignarmiðans. |
+
+Roamify staðlar kóðann áður en hann er borinn saman: bil eru fjarlægð af endum, honum er breytt í hástafi og öll tákn sem eru hvorki bókstafir né tölustafir eru fjarlægð. Því finna `r7k2-m9qx-4b1d` og `R7K2M9QX4B1D` sama inneignarmiðann. Eftir stöðlun verður kóðinn að vera nákvæmlega **12 bókstafir og tölustafir**; allt annað skilar `404`.
+
+### Dæmi um beiðni [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Dæmi um svar [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Villur [#errors-3]
+
+| HTTP-staða | Skilaboð |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Afturkalla inneignarmiða [#revoke-voucher]
+Ógildir inneignarmiða og eSIM-ið á bak við hann. Notaðu þetta fyrir kóða sem var sendur fyrir mistök, hefur lekið út eða er ekki lengur óskað eftir.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Krefst aðgangslykilsins þíns. Ekkert meginmál beiðnar.
+
+| Slóðarfæribreyta | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Já | `id` inneignarmiðans sem á að afturkalla. |
+
+<Callout type="warn">
+Afturköllun er varanleg: hún ógildir bæði kóðann og eSIM-ið á bak við hann. Þú getur aðeins afturkallað inneignarmiða með stöðuna `ACTIVE`. Inneignarmiða sem viðskiptavinur hefur þegar innleyst er ekki hægt að taka til baka og hann skilar `409`.
+</Callout>
+
+### Dæmi um beiðni [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Dæmi um svar [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Villur [#errors-4]
+
+| HTTP-staða | Skilaboð |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Inneignarmiðahluturinn [#the-voucher-object]
+Búa til inneignarmiða, sækja inneignarmiða, sækja inneignarmiða og sækja inneignarmiða eftir kóða skila allir inneignarmiðum á þessu formi.
+
+| Reitur | Tegund | Lýsing |
+| --- | --- | --- |
+| `id` | `string` | Auðkenni inneignarmiðans. Notaðu það með [sækja inneignarmiða](#get-voucher) og [afturkalla inneignarmiða](#revoke-voucher). |
+| `code` | `string` | 12 stafa kóðinn sem þú gefur viðskiptavininum. |
+| `redeemUrl` | `string` | Innlausnartengillinn, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Staða inneignarmiðans. Sjá [stöður inneignarmiða](#voucher-statuses). |
+| `referenceId` | `string` | `referenceId` lotunnar, eða tómur strengur. |
+| `packageId` | `string` | eSIM-pakkinn sem inneignarmiðinn jafngildir. |
+| `package` | `string` | Birtingarheiti pakkans, til dæmis `1 GB - 365 Days`. |
+| `destination` | `string` | Landið eða svæðið sem pakkinn nær yfir. |
+| `price` | `number` | Verð pakkans. |
+| `currency` | `string` | Gjaldmiðill `price`. Alltaf `USD`. |
+| `esimId` | `string` | Auðkenni eSIM-sins á bak við inneignarmiðann. |
+| `orderId` | `string` | Auðkenni pöntunarinnar sem eSIM-ið var stofnað undir. |
+| `notes` | `string` | Athugasemdin sem þú vistaðir á lotunni, eða tómur strengur. |
+| `redeemedAt` | `number \| null` | Unix-tímastimpill innlausnar, eða `null` ef hann hefur ekki enn verið innleystur. |
+| `createdAt` | `number` | Unix-tímastimpill fyrir hvenær inneignarmiðinn var búinn til. |
+| `updatedAt` | `number` | Unix-tímastimpill síðustu breytingar á inneignarmiðanum. |
+
+## Stöður inneignarmiða [#voucher-statuses]
+
+| Staða | Merking |
+| --- | --- |
+| `ACTIVE` | Búinn til og ekki enn innleystur. Hægt er að innleysa kóðann og þú getur afturkallað inneignarmiðann. |
+| `REDEEMED` | Viðskiptavinur hefur innleyst inneignarmiðann. `redeemedAt` er stillt og þú getur ekki lengur afturkallað hann. |
+| `CANCELLED` | Þú afturkallaðir inneignarmiðann. Kóðinn og eSIM-ið á bak við hann virka ekki lengur. |

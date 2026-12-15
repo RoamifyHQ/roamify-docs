@@ -1,0 +1,119 @@
+---
+title: "Procesi i rimbushjes"
+sidebarTitle: "Procesi i rimbushjes"
+description: "Shtoni të dhëna në një eSIM që klienti juaj e ka tashmë: kontrolloni nëse mbështet rimbushje, zgjidhni një paketë të përputhshme, bëni porosinë e rimbushjes dhe konfirmojeni."
+---
+
+<Callout type="idea">
+Provojini këto kërkesa drejtpërdrejt në referencën e API-së, me token-in tuaj të aksesit:
+
+- [Merrni rimbushjet e përputhshme për eSIM-in](/api-reference/esims/get-compatible-top-up-packages/)
+- [Krijoni porosi rimbushjeje](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Ndiqni këtë proces kur një klient ka tashmë një eSIM nga Roamify dhe ka nevojë për më shumë të dhëna ose më shumë ditë. Një rimbushje i shton një paketë eSIM-it ekzistues, i cili e ruan ICCID-në e tij.
+
+## Kur ta përdorni këtë proces [#when-to-use-this-flow]
+Përdoreni kur janë të vërteta të gjitha këto:
+
+- Profili eSIM është gjeneruar. Nëse jo, thërrisni fillimisht [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM-i mbështet rimbushje: `withTopUp` është `true`. Këtë mund ta shihni te paketa përpara se ta shisni dhe te eSIM-i më pas.
+- E dini `iccid` e eSIM-it. Ajo gjendet në përgjigjen e `/apply` dhe të [`GET /api/esim`](/esims/esims).
+
+Nëse eSIM-i nuk mbështet rimbushje, shitjani klientit tuaj një eSIM të ri.
+
+## Procesi me një shikim [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp është true?"}
+    B -- Jo --> X["Ofroni një eSIM të ri"]
+    B -- Po --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Ka paketa?"}
+    D -- Jo --> X
+    D -- Po --> E["POST /api/esim/order/topup"]
+    E --> F{"status është COMPLETED?"}
+    F -- Ende jo --> G["Prisni, pastaj GET /api/esim/order"]
+    G --> F
+    F -- Po --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Hap pas hapi [#step-by-step-flow]
+
+### 1. Kontrolloni që eSIM-i mbështet rimbushje [#step-1-verify-esim-eligibility]
+Thërrisni `GET /api/esim?iccid=...` dhe kontrolloni që përgjigja ka `withTopUp` të vendosur në `true`. Nëse është `false`, ndaloni këtu: një porosi rimbushjeje për këtë eSIM dështon.
+
+### 2. Gjeni paketat e përputhshme të rimbushjes [#step-2-find-compatible-top-up-packages]
+Thërrisni `GET /api/esim/topup/packages?iccid=...`. Ai kthen vetëm paketat që mund t'i shtohen këtij eSIM-i, si varg në `data`. Një varg bosh do të thotë që nuk ka rimbushje të disponueshme për të.
+
+| Parametri i query-t | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `iccid` | string | Po | ICCID-ja e eSIM-it. |
+| `days` | number | Jo | Vetëm paketat e vlefshme për saktësisht kaq ditë. |
+| `gbs` | number | Jo | Vetëm paketat me saktësisht kaq të dhëna, në GB. |
+| `isUnlimited` | boolean | Jo | Dërgoni `true` për të kthyer vetëm paketat me të dhëna të pakufizuara. |
+| `packageId` | string | Jo | Vetëm paketa me këtë ID. |
+
+Shfaqjani opsionet klientit tuaj dhe ruani `packageId` që zgjedh klienti. Fushat e përgjigjes përshkruhen te [Merrni rimbushjet e përputhshme për eSIM-in](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Bëni porosinë e rimbushjes [#step-3-create-top-up-order]
+Thërrisni `POST /api/esim/order/topup` me:
+
+| Fusha e trupit | Lloji | I detyrueshëm | Përshkrimi |
+| --- | --- | --- | --- |
+| `iccid` | string | Po | ICCID-ja e eSIM-it që do të rimbushet. |
+| `packageId` | string | Po | `packageId` që zgjodhët në hapin 2. |
+| `referenceId` | string | Jo | ID-ja juaj unike për këtë porosi. Rekomandohet fuqimisht. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Porosia paguhet nga [bilanci i llogarisë suaj](/esims/balance). Shihni [Krijoni porosi rimbushjeje](/esims/orders#create-top-up-order) për përgjigjen e plotë.
+
+### 4. Konfirmoni statusin e porosisë [#step-4-confirm-order-status]
+Kontrolloni `status` në përgjigjen e porosisë. Nëse është `COMPLETED`, kaloni te hapi 5. Përndryshe, prisni dhe thërrisni `GET /api/esim/order?orderId=...` (ose `?referenceId=...`) derisa të bëhet, duke rritur pritjen midis thirrjeve. [Statuset e porosisë](/esims/orders#order-statuses) renditen në faqen Porositë.
+
+### 5. Konfirmoni sasinë e re të lejuar [#step-5-confirm-updated-usage]
+Thërrisni `GET /api/esim/usage?iccid=...` për të kontrolluar të dhënat e eSIM-it pas rimbushjes dhe njoftojeni klientin tuaj që është gati. Kapërceni këtë hap për paketat ku `withUsageCheck` është `false`, sepse për to përdorimi nuk është i disponueshëm.
+
+## Trajtimi i gabimeve [#error-handling]
+| HTTP | Kur | Çfarë të bëni |
+| --- | --- | --- |
+| `400` | Mungon një fushë e detyrueshme si `iccid` ose `packageId`. | Korrigjoni kërkesën. |
+| `401`, `403`, `404` | Token-i i aksesit mungon, është i çaktivizuar, nuk lejohet ta bëjë këtë thirrje ose nuk njihet. | Shihni [Autentifikimi](/authentication#response-and-error-handling). |
+| `404` | Në llogarinë tuaj nuk ekziston asnjë eSIM me këtë ICCID (mesazhi: "eSIM not found..."). | Kontrolloni ICCID-në. |
+| `409` | `referenceId` është përdorur tashmë, ose bilanci juaj nuk mund ta mbulojë porosinë. | Nëse `referenceId` është përdorur, porosia ekziston tashmë: kërkojeni në vend që të porositni përsëri. Nëse bilanci është i ulët, shtoni fonde. |
+| `500` | eSIM-i nuk mbështet rimbushje (mesazhi: "eSIM topup is unavailable for this eSIM..."). | Mos provoni përsëri. Ofroni një eSIM të ri. |
+| `500` | Çdo gabim tjetër i brendshëm. | Përpara se ta riprovoni porosinë, kërkojeni sipas `referenceId` që të mos e blini rimbushjen dy herë. Pastaj provoni përsëri me backoff. |
+
+Shihni [Gabimet e API-së](/errors) dhe [Ripërpjekjet dhe idempotenca](/guides/retries-and-idempotency).
+
+## Endpoint-e të lidhura [#related-endpoints]
+- [Menaxhoni eSIM-et](/esims/esims): kërkoni një eSIM, kontrolloni përdorimin dhe listoni rimbushjet e përputhshme.
+- [Porositë](/esims/orders): bëni dhe kërkoni porosi rimbushjeje.
+- [Përmbledhje e eSIM API](/esims/overview): procesi i plotë i integrimit.

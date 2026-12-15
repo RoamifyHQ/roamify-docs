@@ -1,0 +1,119 @@
+---
+title: "Toʻldirish jarayoni"
+sidebarTitle: "Toʻldirish jarayoni"
+description: "Mijozingizda allaqachon mavjud boʻlgan eSIMga internet qoʻshing: u toʻldirishni qoʻllab-quvvatlashini tekshiring, mos paketni tanlang, toʻldirish buyurtmasini bering va uni tasdiqlang."
+---
+
+<Callout type="idea">
+Bu soʻrovlarni API maʼlumotnomasida oʻz kirish tokeningiz bilan jonli sinab koʻring:
+
+- [eSIMga mos toʻldirish paketlarini olish](/api-reference/esims/get-compatible-top-up-packages/)
+- [Toʻldirish buyurtmasini yaratish](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Mijozda allaqachon Roamify eSIMi boʻlsa va unga koʻproq internet yoki koʻproq kun kerak boʻlsa, ushbu jarayonga amal qiling. Toʻldirish mavjud eSIMga paket qoʻshadi va eSIM oʻz ICCID raqamini saqlab qoladi.
+
+## Bu jarayondan qachon foydalanish kerak [#when-to-use-this-flow]
+Quyidagilarning barchasi bajarilganda undan foydalaning:
+
+- eSIM profili yaratilgan. Agar yaratilmagan boʻlsa, avval [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) ni chaqiring.
+- eSIM toʻldirishni qoʻllab-quvvatlaydi: `withTopUp` qiymati `true`. Buni paketni sotishdan oldin paketda, keyin esa eSIMda koʻrishingiz mumkin.
+- Siz eSIMning `iccid` qiymatini bilasiz. U `/apply` va [`GET /api/esim`](/esims/esims) javoblarida mavjud.
+
+Agar eSIM toʻldirishni qoʻllab-quvvatlamasa, buning oʻrniga mijozingizga yangi eSIM soting.
+
+## Jarayon bir qarashda [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp qiymati true mi?"}
+    B -- Yoʻq --> X["Yangi eSIM taklif qilish"]
+    B -- Ha --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Paketlar bormi?"}
+    D -- Yoʻq --> X
+    D -- Ha --> E["POST /api/esim/order/topup"]
+    E --> F{"status COMPLETED mi?"}
+    F -- Hali emas --> G["Kuting, soʻng GET /api/esim/order"]
+    G --> F
+    F -- Ha --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Bosqichma-bosqich [#step-by-step-flow]
+
+### 1. eSIM toʻldirishni qoʻllab-quvvatlashini tekshiring [#step-1-verify-esim-eligibility]
+`GET /api/esim?iccid=...` ni chaqiring va javobda `withTopUp` qiymati `true` ekanini tekshiring. Agar u `false` boʻlsa, shu yerda toʻxtang: bu eSIM uchun toʻldirish buyurtmasi muvaffaqiyatsiz tugaydi.
+
+### 2. Mos toʻldirish paketlarini toping [#step-2-find-compatible-top-up-packages]
+`GET /api/esim/topup/packages?iccid=...` ni chaqiring. U faqat shu eSIMga qoʻshilishi mumkin boʻlgan paketlarni `data` dagi massiv koʻrinishida qaytaradi. Boʻsh massiv u uchun toʻldirish mavjud emasligini bildiradi.
+
+| Query parametri | Turi | Majburiy | Tavsif |
+| --- | --- | --- | --- |
+| `iccid` | string | Ha | eSIMning ICCID raqami. |
+| `days` | number | Yoʻq | Faqat aynan shuncha kun amal qiladigan paketlar. |
+| `gbs` | number | Yoʻq | Faqat aynan shuncha internet hajmiga ega paketlar, GB da. |
+| `isUnlimited` | boolean | Yoʻq | Faqat cheksiz internetli paketlarni olish uchun `true` yuboring. |
+| `packageId` | string | Yoʻq | Faqat shu ID ga ega paket. |
+
+Variantlarni mijozingizga koʻrsating va u tanlagan `packageId` ni saqlab qoʻying. Javob maydonlari [eSIMga mos toʻldirish paketlarini olish](/esims/esims#get-esim-compatible-top-ups) boʻlimida tavsiflangan.
+
+### 3. Toʻldirish buyurtmasini bering [#step-3-create-top-up-order]
+`POST /api/esim/order/topup` ni quyidagilar bilan chaqiring:
+
+| Tana maydoni | Turi | Majburiy | Tavsif |
+| --- | --- | --- | --- |
+| `iccid` | string | Ha | Toʻldiriladigan eSIMning ICCID raqami. |
+| `packageId` | string | Ha | 2-qadamda tanlagan `packageId` qiymatingiz. |
+| `referenceId` | string | Yoʻq | Ushbu buyurtma uchun oʻzingizning noyob ID qiymatingiz. Qatʼiy tavsiya etiladi. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Buyurtma [hisob balansingizdan](/esims/balance) toʻlanadi. Toʻliq javob uchun [Toʻldirish buyurtmasini yaratish](/esims/orders#create-top-up-order) boʻlimiga qarang.
+
+### 4. Buyurtma holatini tasdiqlang [#step-4-confirm-order-status]
+Buyurtma javobidagi `status` ni tekshiring. Agar u `COMPLETED` boʻlsa, 5-qadamga oʻting. Aks holda, kuting va u shu holatga kelguncha chaqiruvlar orasida kechikishni oshirib, `GET /api/esim/order?orderId=...` (yoki `?referenceId=...`) ni chaqiring. [Buyurtma holatlari](/esims/orders#order-statuses) Buyurtmalar sahifasida keltirilgan.
+
+### 5. Yangi limitni tasdiqlang [#step-5-confirm-updated-usage]
+Toʻldirishdan keyin eSIMdagi internet hajmini tekshirish uchun `GET /api/esim/usage?iccid=...` ni chaqiring va mijozingizga u tayyor ekanini bildiring. `withUsageCheck` qiymati `false` boʻlgan paketlar uchun bu qadamni oʻtkazib yuboring, chunki ular uchun sarf maʼlumotlari mavjud emas.
+
+## Xatolarni qayta ishlash [#error-handling]
+| HTTP | Qachon | Nima qilish kerak |
+| --- | --- | --- |
+| `400` | `iccid` yoki `packageId` kabi majburiy maydon yetishmayapti. | Soʻrovni tuzating. |
+| `401`, `403`, `404` | Kirish tokeni yoʻq, oʻchirilgan, bu chaqiruvni bajarishga ruxsati yoʻq yoki tanilmadi. | [Autentifikatsiya](/authentication#response-and-error-handling) sahifasiga qarang. |
+| `404` | Hisobingizda bunday ICCID ga ega eSIM mavjud emas (xabar: "eSIM not found..."). | ICCID ni tekshiring. |
+| `409` | `referenceId` allaqachon ishlatilgan yoki balansingiz buyurtmani qoplay olmaydi. | Agar `referenceId` ishlatilgan boʻlsa, buyurtma allaqachon mavjud: qayta buyurtma berish oʻrniga uni qidiring. Agar balans kam boʻlsa, mablagʻ qoʻshing. |
+| `500` | eSIM toʻldirishni qoʻllab-quvvatlamaydi (xabar: "eSIM topup is unavailable for this eSIM..."). | Qayta urinmang. Yangi eSIM taklif qiling. |
+| `500` | Boshqa har qanday ichki xato. | Buyurtmani qayta yuborishdan oldin toʻldirishni ikki marta sotib olmaslik uchun uni `referenceId` boʻyicha qidiring. Soʻng kechikish bilan qayta urining. |
+
+[API xatolari](/errors) va [Qayta urinishlar va idempotentlik](/guides/retries-and-idempotency) sahifalariga qarang.
+
+## Tegishli endpointlar [#related-endpoints]
+- [eSIMlarni boshqarish](/esims/esims): eSIMni qidirish, sarfni tekshirish va mos toʻldirish paketlari roʻyxatini olish.
+- [Buyurtmalar](/esims/orders): toʻldirish buyurtmalarini berish va qidirish.
+- [eSIM API: umumiy maʼlumot](/esims/overview): toʻliq integratsiya jarayoni.

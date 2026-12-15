@@ -1,0 +1,119 @@
+---
+title: "Postupak nadoplate"
+sidebarTitle: "Postupak nadoplate"
+description: "Dodajte podatke eSIM-u koji kupac već ima: provjerite podržava li nadoplate, odaberite kompatibilan paket, naručite nadoplatu i potvrdite je."
+---
+
+<Callout type="idea">
+Isprobajte ove zahtjeve uživo u API referenci, sa svojim pristupnim tokenom:
+
+- [Dohvaćanje kompatibilnih nadoplata za eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Izrada narudžbe nadoplate](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Slijedite ovaj postupak kad kupac već ima Roamify eSIM i treba mu više podataka ili više dana. Nadoplata dodaje paket postojećem eSIM-u, koji zadržava svoj ICCID.
+
+## Kada koristiti ovaj postupak [#when-to-use-this-flow]
+Koristite ga kad je ispunjeno sve sljedeće:
+
+- eSIM profil je generiran. Ako nije, najprije pozovite [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM podržava nadoplate: `withTopUp` je `true`. To vidite na paketu prije prodaje i na eSIM-u nakon nje.
+- Znate `iccid` eSIM-a. Nalazi se u odgovoru na `/apply` i na [`GET /api/esim`](/esims/esims).
+
+Ako eSIM ne podržava nadoplate, umjesto toga prodajte kupcu novi eSIM.
+
+## Pregled postupka [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp je true?"}
+    B -- Ne --> X["Ponudite novi eSIM"]
+    B -- Da --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Ima li paketa?"}
+    D -- Ne --> X
+    D -- Da --> E["POST /api/esim/order/topup"]
+    E --> F{"status je COMPLETED?"}
+    F -- Još ne --> G["Pričekajte, zatim GET /api/esim/order"]
+    G --> F
+    F -- Da --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Korak po korak [#step-by-step-flow]
+
+### 1. Provjerite podržava li eSIM nadoplate [#step-1-verify-esim-eligibility]
+Pozovite `GET /api/esim?iccid=...` i provjerite je li u odgovoru `withTopUp` postavljen na `true`. Ako je `false`, ovdje stanite: narudžba nadoplate za ovaj eSIM neće uspjeti.
+
+### 2. Pronađite kompatibilne pakete za nadoplatu [#step-2-find-compatible-top-up-packages]
+Pozovite `GET /api/esim/topup/packages?iccid=...`. Vraća samo pakete koji se mogu dodati ovom eSIM-u, kao polje u `data`. Prazno polje znači da za njega nema dostupne nadoplate.
+
+| Parametar upita | Vrsta | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID eSIM-a. |
+| `days` | number | Ne | Samo paketi koji vrijede točno ovoliko dana. |
+| `gbs` | number | Ne | Samo paketi s točno ovoliko podataka, u GB. |
+| `isUnlimited` | boolean | Ne | Pošaljite `true` da biste dobili samo pakete s neograničenim podacima. |
+| `packageId` | string | Ne | Samo paket s ovim ID-om. |
+
+Prikažite mogućnosti kupcu i zapamtite `packageId` koji odabere. Polja odgovora opisana su u odjeljku [Dohvaćanje kompatibilnih nadoplata za eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Naručite nadoplatu [#step-3-create-top-up-order]
+Pozovite `POST /api/esim/order/topup` sa sljedećim:
+
+| Polje tijela | Vrsta | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID eSIM-a koji nadoplaćujete. |
+| `packageId` | string | Da | `packageId` koji ste odabrali u 2. koraku. |
+| `referenceId` | string | Ne | Vaš vlastiti jedinstveni ID za ovu narudžbu. Snažno preporučeno. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Narudžba se plaća iz [salda vašeg računa](/esims/balance). Potpuni odgovor pogledajte u odjeljku [Izrada narudžbe nadoplate](/esims/orders#create-top-up-order).
+
+### 4. Potvrdite status narudžbe [#step-4-confirm-order-status]
+Provjerite `status` u odgovoru na narudžbu. Ako je `COMPLETED`, prijeđite na 5. korak. U suprotnom pričekajte i pozivajte `GET /api/esim/order?orderId=...` (ili `?referenceId=...`) dok ne bude, uz postupno produljenje čekanja između poziva. [Statusi narudžbe](/esims/orders#order-statuses) navedeni su na stranici Narudžbe.
+
+### 5. Potvrdite novu količinu [#step-5-confirm-updated-usage]
+Pozovite `GET /api/esim/usage?iccid=...` kako biste provjerili podatke eSIM-a nakon nadoplate i javite kupcu da je spreman. Preskočite ovaj korak za pakete kod kojih je `withUsageCheck` `false` jer za njih potrošnja nije dostupna.
+
+## Obrada pogrešaka [#error-handling]
+| HTTP | Kada | Što učiniti |
+| --- | --- | --- |
+| `400` | Nedostaje obavezno polje poput `iccid` ili `packageId`. | Ispravite zahtjev. |
+| `401`, `403`, `404` | Pristupni token nedostaje, onemogućen je, nema dopuštenje za ovaj poziv ili nije prepoznat. | Pogledajte [Autentikaciju](/authentication#response-and-error-handling). |
+| `404` | Na vašem računu ne postoji eSIM s ovim ICCID-om (poruka: "eSIM not found..."). | Provjerite ICCID. |
+| `409` | `referenceId` je već iskorišten ili saldo ne može pokriti narudžbu. | Ako je `referenceId` iskorišten, narudžba već postoji: potražite je umjesto ponovnog naručivanja. Ako je saldo nizak, uplatite sredstva. |
+| `500` | eSIM ne podržava nadoplate (poruka: "eSIM topup is unavailable for this eSIM..."). | Ne ponavljajte. Ponudite novi eSIM. |
+| `500` | Bilo koja druga interna pogreška. | Prije ponavljanja narudžbe potražite je po `referenceId` kako ne biste dvaput kupili nadoplatu. Zatim ponovite s postupnim produljenjem čekanja. |
+
+Pogledajte [Pogreške API-ja](/errors) i [Ponavljanje zahtjeva i idempotentnost](/guides/retries-and-idempotency).
+
+## Povezani endpointi [#related-endpoints]
+- [Upravljanje eSIM-ovima](/esims/esims): dohvatite eSIM, provjerite potrošnju i dohvatite popis kompatibilnih nadoplata.
+- [Narudžbe](/esims/orders): naručite i pregledajte narudžbe nadoplate.
+- [Pregled eSIM API-ja](/esims/overview): cijeli tijek integracije.

@@ -1,0 +1,87 @@
+---
+title: "Kuidas müüa eSIM-e oma rakenduses"
+sidebarTitle: "eSIM-ide müümine rakenduses"
+description: "Samm-sammuline juhend reisi-eSIM-ide müümiseks oma rakenduses Roamify API abil: leidke pakett, tellige, looge profiil, jagage seda ja jälgige kasutust."
+---
+
+See juhend näitab lühimat teed juurdepääsuloast eSIM-ini, mille teie klient saab paigaldada. See kasutab samu lõpp-punkte nagu viitelehed, seega järgige iga välja ja vastuse kohta linke.
+
+```mermaid
+sequenceDiagram
+    participant App as Teie rakendus
+    participant API as Roamify API
+    participant C as Klient
+    App->>API: GET /api/esim/packages
+    API-->>App: Paketid
+    App->>API: POST /api/esim/order
+    API-->>App: Tellimus, iga eSIM-i kohta esimId
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM-i profiil
+    App->>API: POST /api/esim/link
+    API-->>App: Paigalduslink ja juurdepääsukood
+    App->>C: Saada paigalduslink
+    API--)App: Webhookid oleku ja kasutuse kohta
+```
+
+## Enne alustamist [#before-you-start]
+
+1. Registreeruge [Roamify Partner Portalis](https://partner.getroamify.com/sign-up) ja kopeerige oma juurdepääsuluba jaotisest **API Keys** (Partner Portal nimetab seda API võtmeks ehk API Key).
+2. Ehitage arenduskeskkonna `https://api-dev.getroamify.com` vastu. Tootmisse minekul lülituge aadressile `https://api.getroamify.com`.
+3. Saatke iga päringuga `Authorization: Bearer <token>`. Vt [Autentimine](/authentication).
+
+## 1. Leidke pakett [#1-find-the-package]
+
+Kutsuge välja [`GET /api/esim/countries`](/esims/countries), et loetleda sihtkohad, mida saate müüa. Seejärel pärige [`GET /api/esim/packages`](/esims/packages), edastades tagastatud väärtuse `name` parameetrina `country` või tagastatud väärtuse `code` parameetrina `countryCode`.
+
+Paketid on jaotatud lehekülgedeks: edastage `page` ja `pageSize` ning käige lehed läbi, kui vajate kogu kataloogi. Samuti saate filtreerida parameetritega `geography`, `days`, `gbs` ja `isUnlimited`. Jätke meelde kliendi valitud paketi `packageId`.
+
+Hindade kuvamiseks kliendi valuutas kasutage [vahetuskursside API-t](/exchange-rates/overview).
+
+## 2. Esitage tellimus [#2-place-the-order]
+
+Tellida saate kahel viisil. Mõlemad võtavad massiivi `items` kujul `{ packageId, quantity }` ja valikulise omaenda väärtuse `referenceId`.
+
+| | Tellimus, seejärel rakendamine | Kiirtellimus |
+| --- | --- | --- |
+| Lõpp-punkt | `POST /api/esim/order`, seejärel `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Päringud | Kaks | Üks: vastus sisaldab juba eSIM-e |
+| Kasutage seda, kui | Soovite eSIM-i luua hiljem või pakett vajab reisi kuupäeva | Soovite eSIM-i kohe |
+| Märkused | Tagastab iga eSIM-i väärtuse `esimId`, mille edastate lõpp-punktile `/apply` | Määrake kliendi ajalõpuks vähemalt 60 sekundit, sest täitmise aeg sõltub tellitust |
+
+Tellimuste eest makstakse teie partneri saldost. Kontrollige seda päringuga [`GET /api/balance`](/esims/balance) või tellige [partneri saldo webhookid](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Saatke iga tellimusega `referenceId`. See peab olema teie tellimuste seas unikaalne (kordus tagastab `409`) ja tellimuse saate üles otsida päringuga `GET /api/esim/order?referenceId=...`. Kui päring aegub, otsige tellimus enne uuesti saatmist üles. Vt [Korduskatsed ja idempotentsus](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Looge eSIM-i profiil [#3-generate-the-esim-profile]
+
+Jätke see samm vahele, kui kasutasite kiirtellimust.
+
+Muul juhul kutsuge välja [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) tellimuse kaupade väärtusega `esimId` või tellimuse väärtusega `referenceId`, et luua kõik selle eSIM-id korraga. Vastus sisaldab eSIM-i profiili.
+
+Kui pakett nõuab reisi kuupäeva (`requirements.travelDate` on `true`), saatke ka `startDate` kujul `YYYY-MM-DD`. Kiirtellimus ei saa võtta väärtust `startDate`, seega kasutage nende pakettide puhul tellimist koos järgneva rakendamisega. Kui teete sellise paketi kohta siiski kiirtellimuse, luuakse tellimus ikkagi: vastus `400` sisaldab objekti `recovery` väärtustega `orderId` ja `referenceId` ning lõpetate päringuga `POST /api/esim/apply`.
+
+## 4. Andke kliendile eSIM [#4-give-the-customer-the-esim]
+
+Looge paigalduslink päringuga [`POST /api/esim/link`](/esims/esims-link) ja saatke see kliendile. Vastus sisaldab linki, juurdepääsukoodi ja valmis WhatsAppi jagamise URL-i.
+
+Et kontrollida, kas kliendi telefon toetab eSIM-i, kasutage päringut [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Jälgige kasutust ja täiendage [#5-track-usage-and-top-up]
+
+Lugege allesjäänud andmemahtu päringuga `GET /api/esim/usage?iccid=...` ja päevast jaotust päringuga `GET /api/esim/usage/details?iccid=...`. Vt [eSIM-id](/esims/esims).
+
+Kui klient vajab rohkem andmemahtu, järgige [täiendamise voogu](/esims/topup-flow). Täiendamine töötab ainult eSIM-idega, mis seda toetavad (`withTopUp` on `true`).
+
+## 6. Kuulake sündmusi [#6-listen-for-events]
+
+Pideva pärimise asemel seadistage webhooki URL ja laske Roamifyl end teavitada. Roamify saadab allkirjastatud sündmusi [eSIM-i oleku](/webhooks/types/esim-status), [eSIM-i kasutuse](/webhooks/types/esim-usage), [partneri saldo](/webhooks/types/partner-balance), [sidusturunduse tellimuste](/webhooks/types/affiliate-orders) ja [tagasimaksete](/webhooks/types/refund) kohta. Vt [Webhookid](/webhooks/overview).
+
+Kontrollige iga päringut päise `X-Roamify-Signature` (HMAC-SHA256) abil ja vastake koodiga `200 OK` 3 sekundi jooksul. Vt [Webhookide kontrollimine](/webhooks/verification).
+
+## Kui midagi läheb valesti [#if-something-goes-wrong]
+
+- Otsige olekut ja teadet lehelt [API vead](/errors).
+- Kui klient ei saa eSIM-i kasutada, esitage [tagasimaksetaotlus](/esims/refunds). Roamify tugi vaatab selle üle ja tagasimakse toimub alles pärast heakskiitu.
+- Kõige muu kohta kirjutage aadressil [support@getroamify.com](mailto:support@getroamify.com) või vaadake [KKK-d](/faq).

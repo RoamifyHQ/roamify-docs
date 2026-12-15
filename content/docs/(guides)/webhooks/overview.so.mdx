@@ -1,0 +1,153 @@
+---
+title: "Guudmarka webhooks"
+sidebarTitle: "Guudmar"
+description: "Hel ogeysiisyada dhacdooyinka Roamify ee isticmaalka eSIM, isbeddellada xaaladda eSIM, haraaga lammaanaha, dalabaadka affiliate iyo lacag-celinta."
+---
+
+Webhooks waxay u oggolaanayaan Roamify inuu nidaamkaaga u sheego marka wax dhacaan, sidaas darteed uma baahnid inaad API-ga si joogto ah u weydiiso. Roamify wuxuu u diraa HTTPS `POST` oo leh payload JSON ah oo la saxeexay URL-ka webhook-ga ee aad ku dejisay dashboard-ka Roamify. Akhri boggan si aad u barato sida gaarsiintu u shaqayso iyo waxa endpoint-kaagu waajib ku yahay inuu sameeyo. Dhacdo kasta waxay leedahay bog u gaar ah oo hoos yimaada Noocyada.
+
+## Dhacdooyinka [#events]
+
+Payload kasta wuxuu leeyahay `event_category` iyo `event_type`. Labadaba ku hago (route).
+
+| Dhacdo | `event_category` | `event_type` | Waxaa la diraa marka |
+| --- | --- | --- | --- |
+| [Xaaladda eSIM](/webhooks/types/esim-status) | `esim` | `status` | Xaaladda eSIM ay isbeddesho, tusaale ahaan marka la rakibo ama la hawlgeliyo. |
+| [Isticmaalka eSIM](/webhooks/types/esim-usage) | `esim` | `usage` | 4-tii saacadoodba mar eSIM kasta oo la hawlgeliyay, iyo marka isticmaalka xogtu gaaro 25%, 50%, 75%, 90% iyo 100%. |
+| [Haraaga lammaanaha](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | Haraagaagu yaraado, macaamil uu ka badnaado haraagaaga, ama aad lacag ku darto. |
+| [Dalabaadka affiliate](/webhooks/types/affiliate-orders) | `affiliate` | `order` | Dalab lagu sameeyo link-yadaada affiliate. |
+| [Lacag-celinta](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | Taageerada Roamify ay go'aan ka gaarto mid ka mid ah codsiyadaada lacag-celinta. |
+
+Waqti ka waqti ayaan dhacdooyin ku darnaa. Qir oo iska indho tir `event_category` ama `event_type` kasta oo handler-kaagu aanu aqoonsan, halkii aad diidi lahayd.
+
+## Sida gaarsiintu u shaqayso [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as Endpoint-ka webhook-gaaga
+    participant W as Shaqaalahaaga gadaal
+    Note over R: Dhacdo ayaa dhacda
+    R->>E: POST payload JSON oo leh header-ka X-Roamify-Signature
+    E->>E: Dib u xisaabi HMAC-SHA256 ee body-ga cayriinka ah oo barbardhig
+    alt Saxeexu waa is leeyahay
+        E->>W: Dhacdada geli safka
+        E-->>R: 200 OK gudaha 3 ilbiriqsi
+        W->>W: Uga shaqee event_category iyo event_type
+    else Saxeexu isma laha
+        E-->>R: 401 oo iska tuur codsiga
+    end
+```
+
+Haddii endpoint-kaagu aanu ku jawaabin 3 ilbiriqsi gudahood, Roamify wuxuu webhook-ga isku dayaa ilaa 3 jeer, iyadoo muddooyinka u dhexeeyaa sii kordhayaan. [Xaqiijinta](/webhooks/verification) ayaa si faahfaahsan u sharaxda hubinta saxeexa iyo dib-u-isku-dayadda.
+
+## Shuruudaha qasabka ah [#mandatory-requirements]
+
+Endpoint-ka webhook-gaagu waa inuu:
+
+- **Isticmaalo HTTPS** oo leh shahaado SSL oo ansax ah.
+- **Xaqiijiyo saxeexa.** Codsi kasta wuxuu sidaa header-ka `X-Roamify-Signature`: HMAC-SHA256 hex-encoded ah oo laga xisaabiyay body-ga cayriinka ah ee codsiga, iyadoo la isticmaalayo furahaaga sirta ah ee webhook-ga. Dib u xisaabi oo diid codsiga haddii aanu is lahayn.
+- **Si degdeg ah u jawaabo.** Soo celi `200 OK` gudaha 3 ilbiriqsi, ka hor wax kasta oo shaqo gaabis ah.
+
+## Tusaale handler [#sample-webhook-flow]
+
+Handler-yadan yar yari waxay xaqiijiyaan saxeexa, qirtaan codsiga, shaqada dhabta ahna u daayaan hawl gadaal ah (background job). Body-ga u akhri bytes cayriin ah. Haddii aad JSON-ka parse-gareyso oo mar kale serialize-gareyso, bytes-ku way isbeddeli karaan, saxeexuna ma waafaqi doono.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## Dhaqannada lagu taliyo [#recommended-practices]
+
+- **Marka hore qir, hadhow ka shaqee.** Dhacdada geli saf oo isla markiiba soo celi `200 OK`. Qorista database-ka iyo wicitaannada adeegyada kale ku samee shaqaale gadaal ah (background worker).
+- **Filo ku celin.** Gaarsiin dib loo isku dayay waxay la timaadaa isla payload-kii, sidaas darteed habka aad u farsamayso ka dhig mid idempotent ah. Dhacdooyinka lacag-celinta waxay sidaan [`event_id`](/webhooks/types/refund#handling-duplicates) aad u isticmaali karto inaad iska tuurto labanlaabka.
+- **Diiwaangeli codsi kasta** iyo jawaabtaada, si aad u baarto gaarsiinta fashilantay ama la diiday.
+- **Khaladaadka ku maamul shaqaalaha.** Halkaas ku qabso, ku diiwaangeli oo ka dig fashilka farsamaynta, halkii aad fashilin lahayd codsiga webhook-ga.
+- **Tijaabi xaaladaha dhinacyada:** saxeex xun, `event_type` aan la aqoon, adeeg hoose oo gaabis ah iyo isla dhacdada oo laba jeer la gaarsiiyay.
+- **Furaha sirta ah ka dhig mid gaar ah.** Furahaaga sirta ah ee webhook-ga ku kaydi meel ka baxsan koodhkaaga, tusaale ahaan environment variable, weligaana ha diiwaangelin.

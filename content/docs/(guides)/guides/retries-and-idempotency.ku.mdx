@@ -1,0 +1,52 @@
+---
+title: "Dubarekirin û idempotency"
+description: "Daxwazên Roamify API bi ewlehî dubare bikin: kîjan xeletî demkî ne, referenceId çawa pêşî li siparîş û voucherên dubare digire, û çima sîgorta divê bê kontrol neyê dubarekirin."
+---
+
+Bangên torê têk diçin, û daxwazeke ku dema wê derbas dibe dibe ku dîsa jî serketî bûbe. Ev rêber nîşan dide ka hûn çawa dikarin daxwazên Roamify API dubare bikin bêyî ku siparîşeke dubare, komeke voucher an polîçeyeke sîgortayê çêbikin.
+
+## Tenê xeletiyên demkî dubare bikin [#retry-only-temporary-errors]
+
+Bersivên `429`, `500` û `503` bi backoffa eksponansiyel dubare bikin, û heke berdewam bikin bi piştgiriyê re têkilî daynin. `400`, `404` û `422` pirsgirêkeke di daxwazê de diyar dikin, ji ber vê yekê li şûna dubarekirinê daxwazê rast bikin. Berî dubarekirinê `409` bixwînin: ew tê wê wateyê ku çavkanî jixwe di rewşekê de ye ku bi daxwaza we re li hev nake, pir caran ji ber ku hewldaneke berê serketî bûye. Lîsteya tevahî di [Xeletiyên API](/errors#which-errors-to-retry) de ye.
+
+## referenceId bikar bînin [#use-a-referenceid]
+
+Siparîş û komên voucher `referenceId`-yeke vebijarkî ya we qebûl dikin. Her car yekê bişînin. API daxwaza duyem a bi heman `referenceId` bi `409` red dike, ji ber vê yekê dubarekirinek nikare dubareyekê çêbike, û hûn dikarin bibînin ka hewldana yekem çi çêkiriye.
+
+Dema ku daxwazeke çêkirinê dema wê derbas dibe an bi `5xx` têk diçe, berî ku hûn wê dîsa bişînin, wê bi `referenceId` bibînin:
+
+```mermaid
+flowchart TD
+    A["Dema daxwaza çêkirinê derbas dibe an bi 5xx têk diçe"] --> B["Wê bi referenceId bibînin"]
+    B -->|"Hate dîtin"| C["Tiştê ku hewldana yekem çêkiriye bikar bînin"]
+    B -->|"Nehate dîtin"| D["Wê bi heman referenceId dîsa bişînin"]
+```
+
+- **Siparîşên eSIM** (`POST /api/esim/order`, `POST /api/esim/order/instant` û `POST /api/esim/order/topup`): divê `referenceId` di nav hemû siparîşên we de yekta be, siparîşên sîgortayê jî tê de. Dubarekirinek `409` "Order with the same referenceId already exists" vedigerîne. Siparîşekê bi `GET /api/esim/order?referenceId=...` bibînin. Li [Siparîş](/esims/orders) binêrin.
+- **Siparîşên sîgortayê** (`POST /api/insurance/order`): heman qeyde derbasdar e, û dubarekirinek `409` vedigerîne. Li [Siparîşên sîgortayê](/insurance/orders) binêrin.
+- **Voucher** (`POST /api/esim/vouchers`): daxwazeke bê `referenceId` ne idempotent e, û dubarekirinek komeke duyem a tevahî çêdike. Bi `referenceId`, dubarekirina komeke ku jixwe hatiye çêkirin `409` vedigerîne, û hûn dikarin wê komê bi `GET /api/esim/vouchers?referenceId=...` bistînin. Li [Voucher](/esims/vouchers) binêrin.
+
+### Siparîşên tavilê [#instant-orders]
+
+`POST /api/esim/order/instant` siparîşê çêdike û paşê di heman bangê de eSIM-ên wê çêdike, ku dikare demekê bigire. Dema derbasbûnê ya xerîdar herî kêm 60 saniye deynin.
+
+Heke dema bangê derbas bibe, berî dubarekirinê siparîşê bi `referenceId` bibînin. Heke siparîş hebe, dîsa siparîş nekin: `esimId` ya her hêmanê bixwînin, eSIM-ê bi `GET /api/esim?esimId=...` bistînin, û her eSIM-a ku hê ne amade ye bi [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) çêbikin.
+
+Heman tişt derbasdar e dema ku siparîşa tavilê bi `400` û objekteke `recovery` bersiv dide, ku dema pakêt dîroka rêwîtiyê hewce dike pêk tê. Siparîş hate çêkirin, ji ber vê yekê dîsa siparîş nekin. Wê bi `POST /api/esim/apply` û `startDate` biqedînin, û `referenceId` ji `recovery` derbas bikin. Heke we `referenceId` neşandibe, `esimId`-yan bi `GET /api/esim/order?orderId=...` bistînin û her yekê bisepînin.
+
+## Derxistina sîgortayê ne idempotent e [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` polîçeyekê derdixe. Sepandina li ser polîçeyeke ku jixwe `ISSUED`, `ACTIVE` an `EXPIRED` e `409` vedigerîne, ji ber vê yekê wê bê kontrol dubare nekin. Li şûna wê peyamê bixwînin:
+
+- **"currently being issued"**: `GET /api/insurance/policy?policyId=...` dubare bipirsin heta ku belgeya polîçeyê amade be.
+- **"already been issued"**: polîçe heye û nikare dîsa were sepandin.
+
+`502` tê wê wateyê ku derxistin têk çû. Berî ku hûn dîsa bisepînin, polîçeyê bi `GET /api/insurance/policy` kontrol bikin, û peyamê bişopînin: paşê dîsa biceribînin, an hûrguliyên rêwî rast bikin. Li [Polîçeyên sîgortayê](/insurance/policies) binêrin.
+
+## Daxwazên vegerandinê [#refund-requests]
+
+eSIM-ek di yek demê de tenê dikare yek daxwaza vegerandinê ya vekirî hebe. Daxwazeke duyem dema ku yek `PENDING` an `PROCESSING` e, `409` bi `refundId` ya daxwaza vekirî vedigerîne, ji ber vê yekê dubarekirinek nikare dubareyekê çêbike. Di daxwazeke komî de, `iccid` an `esimId`-yeke dubare wekî `DUPLICATE` vedigere û tenê tomara yekem tê parastin. Li [Vegerandin](/esims/refunds) binêrin.
+
+## Webhook dikarin dubare bibin [#webhooks-can-repeat]
+
+Roamify dikare heman webhookê ji carekê zêdetir bigihîne, ji ber vê yekê handlera xwe wisa bikin ku du caran xebitandina wê ewle be. Heke endpointa we di nav 3 saniyeyan de bi `200 OK` bersiv nede, Roamify webhookê heta 3 caran bi navberên ku dirêjtir dibin dubare dike (li [Piştrastkirina webhook](/webhooks/verification) binêrin). Bûyera vegerandinê `event_id`-yeke domdar heye ku di her gihandina heman bûyerê de heman e, ji ber vê yekê hûn dikarin bûyerên ku we berê pêvajo kirine bavêjin. Li [Bûyera vegerandinê](/webhooks/types/refund#handling-duplicates) binêrin.

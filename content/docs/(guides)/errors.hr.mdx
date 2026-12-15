@@ -1,0 +1,153 @@
+---
+title: "Pogreške API-ja"
+description: "Pogreške Roamify API-ja po HTTP statusu i modulu: formati odgovora, pogreške autentikacije, eSIM narudžbi, povrata novca, vaučera i osiguranja te koje treba ponoviti."
+---
+
+Na ovoj stranici na jednom su mjestu prikupljene pogreške Roamify API-ja, grupirane po modulima. Pomoću nje potražite pogrešku koju ste primili i odlučite što dalje. Stranica svakog modula također navodi svoje pogreške uz endpointe.
+
+## Čitanje pogreške [#reading-an-error]
+
+Svaka pogreška ima HTTP statusni kod u rasponu `4xx` ili `5xx`. Logiku najprije granajte prema statusu, a poruku smatrajte tekstom namijenjenim ljudima. Tijelo ima jedan od tri oblika:
+
+| Oblik | Kada | Primjer |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Većina pogrešaka. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Sve pogreške na [endpointima za povrat novca](/esims/refunds#errors). Granajte prema `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Parametar upita ili polje tijela ne prođe validaciju prije izvršavanja endpointa (`400`) ili neočekivana pogreška poslužitelja (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Poruke u tablicama u nastavku navedene su točno onako kako ih API šalje, uključujući tipfelere.
+
+## Koje pogreške ponoviti [#which-errors-to-retry]
+
+| HTTP | Što znači | Što učiniti |
+| --- | --- | --- |
+| `400`, `404`, `422` | Nešto nije u redu sa samim zahtjevom. | Ispravite zahtjev. Ponovno slanje nepromijenjenog zahtjeva vraća istu pogrešku. |
+| `401`, `403` | Token nedostaje, nije valjan ili nema dopuštenje za ovu radnju. | Ispravite token ili zatražite od podrške da omogući značajku. Pogledajte [Pogreške autentikacije](#authentication-errors). |
+| `409` | Resurs je u stanju koje je u sukobu sa zahtjevom, na primjer `referenceId` koji je već iskorišten. | Pročitajte poruku prije ponavljanja. Često znači da je raniji pokušaj već uspio. |
+| `429` | Dosegnuli ste ograničenje korištenja ili broja zahtjeva. | Pričekajte, a zatim ponovite s postupnim produljenjem čekanja (backoff). |
+| `500`, `503` | Privremeni kvar na strani Roamifyja. | Ponovite s postupnim produljenjem čekanja i obratite se podršci ako se problem nastavi. |
+| `502` | Samo na `POST /api/insurance/apply`: izdavanje police nije uspjelo. | Poruka kaže treba li pokušati ponovno kasnije ili provjeriti podatke o putniku. Provjerite policu prije ponavljanja. |
+
+Ponavljanje zahtjeva koji nešto stvara može to stvoriti dvaput. Pročitajte [Ponavljanje zahtjeva i idempotentnost](/guides/retries-and-idempotency) prije nego što ponovite narudžbu, skupinu vaučera ili policu osiguranja.
+
+## Pogreške autentikacije [#authentication-errors]
+
+Mogu doći s bilo kojeg endpointa koji zahtijeva autentikaciju. Pogledajte [Autentikaciju](/authentication#response-and-error-handling).
+
+| HTTP | Poruka | Što učiniti |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Pošaljite `Authorization: Bearer <token>`. Zaglavlje nedostaje ili je neispravno, ili je token onemogućen. |
+| `404` | API key not found, please make sure you have provided a valid API key | Token nije prepoznat. Provjerite ima li tipfelera i koristite trenutačni token: rotirani token odmah prestaje raditi. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Token je valjan, ali nema dopuštenje za korištenje ovog endpointa. Obratite se podršci ako bi ga trebao imati. |
+| `429` | API key usage exceeded or rate limited, please try again later | Pričekajte, a zatim ponovite s postupnim produljenjem čekanja. |
+
+## Pogreške eSIM narudžbi [#esim-order-errors]
+
+Sa stranice [Narudžbe](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` i `GET /api/esim/order`.
+
+| HTTP | Poruka |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Pogreška o datumu početka putovanja dolazi od trenutačne narudžbe, koja ne može primiti `startDate`. Narudžba je u tom trenutku već stvorena, pa odgovor sadrži i objekt `recovery` s vrijednostima `orderId`, `referenceId` i savjetom. Umjesto ponovnog naručivanja generirajte eSIM pomoću [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) i `startDate`.
+
+## Pogreške povrata novca [#refund-errors]
+
+Sa stranice [Povrati novca](/esims/refunds#errors). Granajte prema `code`.
+
+| HTTP | `code` | Značenje |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parametar nedostaje ili nije valjan. Na primjer, poslana su oba ili nijedan od `iccid` i `esimId`, više od 20 skupnih unosa ili nevaljan `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` nije jedan od podržanih razloga. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` je `OTHER` bez `notes` od najmanje 10 znakova. |
+| `404` | `ESIM_NOT_FOUND` | Nijedan eSIM vašeg računa nema taj `iccid` ili `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Nijedan zahtjev ne odgovara vrijednosti `refundId`, `esimId` ili `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM već ima otvoren zahtjev. Tijelo sadrži njegov `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Otkazati se može samo zahtjev u statusu `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | Za eSIM nije moguć povrat novca. `reasons` navodi zašto, na primjer `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Podržan je samo `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Privremeni kvar. Pokušajte ponovno kasnije. |
+
+Pogreške autentikacije na endpointima za povrat novca također sadrže `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` ili `API_KEY_USAGE_EXCEEDED`.
+
+## Pogreške vaučera [#voucher-errors]
+
+Sa stranice [Vaučeri](/esims/vouchers). Endpointi za vaučere omogućuju se po pristupnom tokenu za odabrane partnere.
+
+| HTTP | Poruka | Endpointi |
+| --- | --- | --- |
+| `400` | "packageId" is required | Izrada vaučera |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Izrada vaučera |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Izrada vaučera |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Popis vaučera |
+| `400` | "limit" must be greater than or equal to 1 | Popis vaučera |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Svi endpointi za vaučere |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Svi endpointi za vaučere |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Izrada vaučera |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Dohvaćanje, dohvaćanje po kodu, opoziv |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Izrada vaučera |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Opoziv |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Opoziv |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Svi endpointi za vaučere |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Izrada vaučera |
+
+Poruke `400` u navodnicima su pogreške validacije, pa stižu u polju `error`. Vaučer koji pripada drugom partneru vraća `404`, a ne `403`.
+
+## Pogreške osiguranja [#insurance-errors]
+
+Sa stranica [Narudžbe osiguranja](/insurance/orders#errors), [police](/insurance/policies#errors) i [paketi](/insurance/packages#errors). Osiguranje je dostupno putnicima koji su državljani ili rezidenti Saudijske Arabije.
+
+### Narudžbe [#orders]
+
+| HTTP | Poruka |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+ID eSIM narudžbe vraća `404` na endpointu za narudžbe osiguranja, iako narudžba postoji.
+
+### Aktivacija i čitanje polica [#applying-and-reading-policies]
+
+| HTTP | Poruka |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Polica koja pripada drugom partneru vraća `404`, a ne `403`.
+
+### Paketi [#packages]
+
+| HTTP | Poruka |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

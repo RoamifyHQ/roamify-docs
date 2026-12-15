@@ -1,0 +1,102 @@
+---
+title: "Вебхукты тексеру"
+sidebarTitle: "Тексеру"
+description: "Әр Roamify вебхугындағы X-Roamify-Signature тақырыбын тексеріңіз және HTTPS пен 3 секундтық жауап талаптарын орындаңыз."
+---
+
+Вебхук URL-іңізді білетін кез келген адам оған сұраныс жібере алады. Тек шынымен Roamify-дан келген және жолда өзгертілмеген оқиғалар бойынша әрекет ету үшін әр сұраныстағы `X-Roamify-Signature` тақырыбын тексеріңіз. Бұл бетте эндпоинтіңіз нені орындауы керектігі келтіріліп, қолтаңбаны тексеру жолы көрсетілген.
+
+## Эндпоинтке қойылатын талаптар [#pre-requisites]
+
+1. **HTTPS.** Деректер тасымалдау кезінде шифрлануы үшін вебхук эндпоинтіңіз HTTPS арқылы қолжетімді болуы керек.
+2. **Жарамды SSL сертификаты.** Сертификат жарамды және сенімді болуы керек.
+3. **Жылдам жауап.** Вебхуктың қабылданғанын растау үшін 3 секунд ішінде `200 OK` деп жауап беріңіз. Эндпоинтіңіз осы уақыт ішінде жауап бермесе, Roamify вебхукты артып отыратын аралықтармен 3 ретке дейін қайта жібереді.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Сіздің эндпоинтіңіз
+    R->>E: Оқиғаны POST арқылы жіберу
+    alt 3 секунд ішінде 200 OK
+        E-->>R: 200 OK
+        Note over R: Жеткізілді, қайталау жоқ
+    else Уақытында жауап жоқ
+        loop Артып отыратын аралықтармен 3 қайталауға дейін
+            R->>E: Сол оқиғаны қайта POST арқылы жіберу
+        end
+    end
+```
+
+Қайталаулар салдарынан бір оқиға сізге бірнеше рет жетуі мүмкін. Өңдеуіңізді идемпотентті етіңіз.
+
+## Тексеру процесі [#verification-process]
+
+`X-Roamify-Signature` — вебхуктың құпия кілтімен есептелген, сұраныстың өңделмеген денесінің hex кодталған HMAC-SHA256 мәні. Сұраныс эндпоинтіңізге жеткен бойда:
+
+1. Сұраныстың өңделмеген денесін кез келген JSON талдауынан бұрын байттар ретінде оқыңыз.
+2. `X-Roamify-Signature` тақырыбын оқыңыз.
+3. Өңделмеген дененің HMAC-SHA256 мәнін вебхуктың құпия кілтімен hex жолы ретінде есептеңіз.
+4. Оны тұрақты уақытта салыстыру әдісімен тақырыппен салыстырыңыз.
+5. Сәйкес келмесе, сұранысты қабылдамаңыз, мысалы, `401` қайтарыңыз. Сәйкес келсе, `200 OK` қайтарып, оқиғаны өңдеңіз.
+
+<Callout type="warn">
+Қолтаңбаны дәл өзіңіз алған байттар бойынша есептеңіз. JSON-ды талдап, оны қайта сериялау бос орындарды немесе кілттер ретін өзгертуі мүмкін, сонда қолтаңба енді сәйкес келмейді.
+</Callout>
+
+### Тексеру кодының үлгісі [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Оқиғаны тексеретін, қабылданғанын растайтын және кезекке қоятын толық өңдегішті [өңдегіш мысалынан](/webhooks/overview#sample-webhook-flow) қараңыз.

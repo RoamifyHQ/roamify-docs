@@ -1,0 +1,102 @@
+---
+title: "Piştrastkirina webhook"
+sidebarTitle: "Piştrastkirin"
+description: "Sernavê X-Roamify-Signature li ser her webhooka Roamify kontrol bikin û pêdiviyên HTTPS û bersiva di nav 3 saniyeyan de bicîh bînin."
+---
+
+Her kesê ku URL-ya webhooka we dizane dikare daxwazekê jê re bişîne. Sernavê `X-Roamify-Signature` li ser her daxwazê piştrast bikin da ku hûn tenê li ser bûyerên ku bi rastî ji Roamify tên û di rê de nehatine guhertin tevbigerin. Ev rûpel tiştên ku divê endpointa we bike rêz dike û nîşan dide ka meriv çawa îmzeyê kontrol dike.
+
+## Pêdiviyên endpointê [#pre-requisites]
+
+1. **HTTPS.** Divê endpointa we ya webhook bi HTTPS were gihîştin, da ku dane di dema veguhastinê de şîfrekirî bin.
+2. **Sertîfîkaya SSL ya derbasdar.** Divê sertîfîka derbasdar û pêbawer be.
+3. **Bersiva bilez.** Ji bo qebûlkirina webhookê di nav 3 saniyeyan de bi `200 OK` bersiv bidin. Heke endpointa we di wê demê de bersiv nede, Roamify webhookê heta 3 caran bi navberên ku dirêjtir dibin dubare dike.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Endpointa we
+    R->>E: POST bûyer
+    alt 200 OK di nav 3 saniyeyan de
+        E-->>R: 200 OK
+        Note over R: Hate gihandin, dubarekirin tune
+    else Di wextê de bersiv tune
+        loop Heta 3 dubarekirinan, bi navberên ku dirêjtir dibin
+            R->>E: Heman bûyerê dîsa POST bike
+        end
+    end
+```
+
+Ji ber dubarekirinan, heman bûyer dikare ji carekê zêdetir bigihîje we. Pêvajoya xwe idempotent bikin.
+
+## Pêvajoya piştrastkirinê [#verification-process]
+
+`X-Roamify-Signature` HMAC-SHA256 ya bi hex kodkirî ya naveroka xav a daxwazê ye, ku bi mifteya we ya veşartî ya webhook hatiye hesabkirin. Gava ku daxwazek digihîje endpointa we:
+
+1. Berî her parsekirina JSON, naveroka xav a daxwazê wekî bayt bixwînin.
+2. Sernavê `X-Roamify-Signature` bixwînin.
+3. HMAC-SHA256 ya naveroka xav bi mifteya xwe ya veşartî ya webhook, wekî stringeke hex, hesab bikin.
+4. Wê bi berawirdkirineke dem-domdar (constant-time) bi sernavê re bidin ber hev.
+5. Heke li hev nekin, daxwazê red bikin, mînak bi `401`. Heke li hev bikin, `200 OK` vegerînin û bûyerê pêvajo bikin.
+
+<Callout type="warn">
+Îmzeyê li ser baytên tam ên ku we stendine hesab bikin. Parsekirina JSON-ê û serialîzekirina wê ya dubare dikare valahî an rêza mifteyan biguherîne, û îmze êdî li hev nake.
+</Callout>
+
+### Mînaka koda piştrastkirinê [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Ji bo handlereke tevahî ku bûyerê piştrast dike, qebûl dike û dixe rêzê, li [mînaka handlerê](/webhooks/overview#sample-webhook-flow) binêrin.

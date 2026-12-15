@@ -1,0 +1,283 @@
+---
+title: "eSIM API pārskats"
+sidebarTitle: "Pārskats"
+description: "Ko aptver Roamify eSIM API un kā izskatās tipiska integrācija: atrodiet paketi, pasūtiet, ģenerējiet eSIM, sekojiet lietojumam un papildiniet."
+---
+
+eSIM API ļauj pārdot ceļojumu eSIM no jūsu produkta. Jūs pārlūkojat katalogu, iegādājaties eSIM no savas priekšapmaksas bilances, nododat katru eSIM klientam un papildināt to, kad klientam nepieciešams vairāk datu. Šajā lapā ir parādīti galapunkti un aprakstīta tipiska integrācija. Īsāku, uz uzdevumu vērstu versiju skatiet sadaļā [Kā pārdot eSIM jūsu lietotnē](/guides/sell-esims-in-your-app).
+
+## Ko aptver eSIM API [#roamify-esim-overview]
+<Cards>
+<Card title="Valstis" href="/esims/countries">Galamērķu saraksts un vērtības pakešu filtrēšanai.</Card>
+<Card title="Paketes" href="/esims/packages">Pārlūkojiet katalogu un izvēlieties pārdodamo paketi.</Card>
+<Card title="Pasūtījumi" href="/esims/orders">Iegādājieties eSIM un papildināšanas paketes un atrodiet savus pasūtījumus.</Card>
+<Card title="eSIM" href="/esims/esims">Ģenerējiet eSIM profilus, atrodiet eSIM un pārbaudiet lietojumu.</Card>
+<Card title="Papildināšanas plūsma" href="/esims/topup-flow">Pievienojiet datus klienta jau esošai eSIM.</Card>
+<Card title="eSIMs Link" href="/esims/esims-link">Nodrošiniet klientam mitinātu lapu eSIM instalēšanai.</Card>
+<Card title="eSIM notikumi" href="/esims/events">Apskatiet eSIM dzīves cikla vēsturi.</Card>
+<Card title="Atmaksas" href="/esims/refunds">Pieprasiet atmaksu par iegādātām eSIM.</Card>
+<Card title="Vaučeri" href="/esims/vouchers">Izveidojiet izmantojamus eSIM kodus. Tikai atsevišķiem partneriem.</Card>
+<Card title="Saderīgās ierīces" href="/esims/compatible-devices">Pārbaudiet, kuras ierīces atbalsta eSIM.</Card>
+<Card title="Bilance" href="/esims/balance">Pārbaudiet līdzekļus, no kuriem tiek apmaksāti jūsu pasūtījumi.</Card>
+</Cards>
+
+## Integrācijas plūsma [#recommended-steps-to-use-esim-api]
+Katrs pieprasījums tiek sūtīts uz vienu no divām vidēm. Veidojiet un testējiet izstrādes vidē, pēc tam produkcijai nomainiet resursdatoru:
+
+| Vide | Bāzes URL |
+| --- | --- |
+| Izstrāde | `https://api-dev.getroamify.com` |
+| Produkcija | `https://api.getroamify.com` |
+
+### Kā izsaukumi savienojas [#step-0-flow-diagram]
+```mermaid
+sequenceDiagram
+    participant App as Jūsu lietotne
+    participant API as Roamify API
+    participant C as Klients
+    App->>API: GET /api/esim/packages
+    API-->>App: Paketes, katra ar packageId
+    App->>API: POST /api/esim/order
+    API-->>App: Pasūtījums ar esimId katrai eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM profils ar ICCID un QR kodu
+    App->>C: QR kods vai instalēšanas saite
+    Note over C: Instalē eSIM un ceļo
+    App->>API: GET /api/esim/usage?iccid=...
+    API-->>App: Izlietotie un atlikušie dati
+    App->>API: GET /api/esim/topup/packages?iccid=...
+    API-->>App: Saderīgās papildināšanas paketes
+    App->>API: POST /api/esim/order/topup
+    API-->>App: Papildināšanas pasūtījums
+```
+
+Tālāk aprakstītie soļi seko tai pašai secībai. Katrs ved uz atsauces lapu ar visiem laukiem un kļūdām.
+
+### 1. Iegūstiet piekļuves marķieri [#step-1-authentication]
+Nokopējiet piekļuves marķieri no [Roamify Partner Portal](https://partner.getroamify.com/sign-in), kur to sauc par API Key. Ja jums nav konta, [reģistrējieties](https://partner.getroamify.com/sign-up) vai sazinieties ar [support@getroamify.com](mailto:support@getroamify.com).
+
+Sūtiet marķieri kā Bearer marķieri galvenē `Authorization` katrā pieprasījumā. Šīs lapas piemēri to nolasa no vides mainīgā `ROAMIFY_API_KEY`. Skatiet [Autentifikācija](/authentication).
+
+### 2. Atrodiet paketi [#step-2-get-esim-packages]
+Izsauciet `GET /api/esim/packages`, lai pārlūkotu katalogu, un saglabājiet klienta izvēlētās paketes `packageId`.
+
+- Rezultāti tiek lapoti. Nododiet `page` un `pageSize` un turpiniet pieprasīt lapas, kamēr `pagination.hasNextPage` ir `true`.
+- Lai filtrētu pēc galamērķa, vispirms izsauciet [`GET /api/esim/countries`](/esims/countries). Nododiet tā `name` vērtību kā `country` vai `code` vērtību kā `countryCode`.
+- Varat filtrēt arī pēc `geography`, `days`, `gbs` un `isUnlimited`.
+
+#### Pieprasījuma piemērs [#usage---how-to-get-esim-packages]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/packages?countryCode=US&page=1&pageSize=50' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/packages', {
+    params: { countryCode: 'US', page: 1, pageSize: 50 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Pilna atsauce: [Paketes](/esims/packages).
+
+### 3. Pārbaudiet bilanci [#step-8-get-balance]
+Pasūtījumi tiek apmaksāti no jūsu priekšapmaksas konta bilances, un pasūtījums neizdodas ar `409`, ja bilance to nevar segt. Izsauciet `GET /api/balance` pirms lieliem pasūtījumiem vai abonējiet [partnera bilances webhook](/webhooks/types/partner-balance).
+
+#### Pieprasījuma piemērs [#usage---how-to-check-your-balance]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/balance' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/balance', {
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Pilna atsauce: [Bilance](/esims/balance).
+
+### 4. Veiciet pasūtījumu [#step-3-submit-an-esim-order]
+Izsauciet `POST /api/esim/order` ar masīvu `items`, kas satur `packageId` un `quantity`. Pievienojiet savu `referenceId`: tam jābūt unikālam, un tas ļauj pēc noildzes atrast pasūtījumu, nevis pirkt divreiz. Atbilde satur `esimId` katrai eSIM.
+
+Lai pasūtītu un ģenerētu eSIM vienā izsaukumā, izmantojiet [tūlītējo pasūtījumu](/esims/orders#create-instant-esim-order) un izlaidiet 5. soli.
+
+#### Pieprasījuma piemērs [#usage---how-to-create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Pilna atsauce: [Pasūtījumi](/esims/orders).
+
+### 5. Ģenerējiet eSIM profilu [#step-4-generate-esim]
+Izsauciet `POST /api/esim/apply`, lai pārvērstu pasūtītu eSIM profilā, ko klients var instalēt. Nosūtiet tieši vienu no:
+
+- `esimId` no pasūtījuma atbildes, lai ģenerētu vienu eSIM;
+- `referenceId` no jūsu pasūtījuma, lai ģenerētu visas šī pasūtījuma eSIM.
+
+Atbilde satur eSIM `iccid`, tās QR kodu un LPA aktivizācijas kodu. Nododiet tos klientam vai izveidojiet viņam [eSIMs Link](/esims/esims-link).
+
+<Callout type="warn">
+Ja paketes `requirements.travelDate` ir `true`, jānosūta arī `startDate` — pirmā ceļojuma diena formātā `YYYY-MM-DD` (piemēram, `2026-07-01`). Skatiet [eSIM profila ģenerēšana](/esims/esims#generate-esim-profile).
+</Callout>
+
+#### Pieprasījuma piemērs [#usage---how-to-generate-an-esim-profile]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/apply',
+    { esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Pilna atsauce: [eSIM](/esims/esims#generate-esim-profile).
+
+### 6. Sekojiet lietojumam [#step-5-get-esim-usage]
+Izsauciet `GET /api/esim/usage` ar eSIM `iccid`, lai redzētu, cik datu klients ir izlietojis. Lietojums nav pieejams paketēm, kurām `withUsageCheck` ir `false`. Lai saņemtu paziņojumus, nevis regulāri vaicātu, abonējiet [eSIM lietojuma webhook](/webhooks/types/esim-usage).
+
+#### Pieprasījuma piemērs [#usage---how-to-check-esim-usage]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/usage', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Pilna atsauce: [eSIM](/esims/esims#get-esim-usage).
+
+### 7. Atrodiet saderīgas papildināšanas paketes [#step-6-get-compatible-top-up-packages-for-an-esim]
+Kad klientam nepieciešams vairāk datu, izsauciet `GET /api/esim/topup/packages` ar eSIM `iccid`. Tas atgriež tikai tās paketes, ko var pievienot šai eSIM. Papildināt var tikai eSIM, kurām `withTopUp` ir `true`.
+
+| Vaicājuma parametrs | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `iccid` | string | Jā | eSIM ICCID. |
+| `days` | number | Nē | Tikai paketes, kas derīgas tieši šādu dienu skaitu. |
+| `gbs` | number | Nē | Tikai paketes ar tieši šādu datu apjomu GB. |
+| `isUnlimited` | boolean | Nē | Nosūtiet `true`, lai atgrieztu tikai neierobežotu datu paketes. |
+| `packageId` | string | Nē | Tikai pakete ar šo ID. |
+
+#### Pieprasījuma piemērs [#usage---fetch-compatible-top-ups]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/topup/packages', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Lapā [Papildināšanas plūsma](/esims/topup-flow) ir aprakstīti visi lēmumu punkti un kļūdas no sākuma līdz beigām.
+
+### 8. Papildiniet eSIM [#step-7-top-up-an-esim]
+Izsauciet `POST /api/esim/order/topup` ar `iccid` un saderīgas papildināšanas paketes `packageId`. Pievienojiet unikālu `referenceId`, tāpat kā jebkuram pasūtījumam.
+
+#### Pieprasījuma piemērs [#usage---how-to-create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Pilna atsauce: [Pasūtījumi](/esims/orders#create-top-up-order).
+
+## Nākamie soļi [#the-end]
+- Aizstājiet regulāru vaicāšanu ar [webhooks](/webhooks/overview) eSIM statusa, lietojuma un bilances izmaiņām.
+- Pirms darba uzsākšanas izlasiet [Atkārtoti mēģinājumi un idempotence](/guides/retries-and-idempotency).
+- Atrodiet jebkuru kļūdas ziņojumu lapā [API kļūdas](/errors).
+
+Jautājumi? Sazinieties ar [support@getroamify.com](mailto:support@getroamify.com).

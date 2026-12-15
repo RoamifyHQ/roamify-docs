@@ -1,0 +1,698 @@
+---
+title: "Umsjón með eSIM"
+sidebarTitle: "eSIM"
+description: "Búðu til eSIM-snið eftir pöntun, flettu upp eSIM, athugaðu gagnanotkun, finndu samhæfar áfyllingar, skoðaðu pakkasögu og sendu SMS."
+---
+
+Notaðu þessa endapunkta eftir að þú hefur sent [eSIM-pöntun](/esims/orders#create-esim-order). Þeir breyta hverri pantaðri eSIM í uppsetjanlegt snið fyrir viðskiptavininn og gera þér svo kleift að fletta eSIM-inu upp, fylgjast með notkun þess og finna áfyllingar fyrir það.
+
+<Callout type="idea">
+Prófaðu þessar beiðnir í rauntíma í API-tilvísuninni með þínum eigin aðgangslykli:
+
+- [Sækja lista yfir eSIM](/api-reference/esims/list-esims/)
+- [Sækja eSIM eftir ICCID eða eSIM-auðkenni](/api-reference/esims/get-esim/)
+- [Búa til eSIM-snið](/api-reference/esims/apply-esim-profile/)
+- [Sækja eSIM-notkun](/api-reference/esims/get-esim-usage/)
+- [Sækja ítarlega eSIM-notkun](/api-reference/esims/get-esim-usage-details/)
+- [Sækja pakkasögu eSIM](/api-reference/esims/get-esim-packages-history/)
+- [Senda SMS](/api-reference/esims/send-esim-sms/)
+</Callout>
+
+## Hvernig eSIM eru auðkennd [#how-esims-are-identified]
+
+Þrjú auðkenni vísa á eSIM. Hver endapunktur hér að neðan segir hvert þeirra hann tekur.
+
+| Auðkenni | Hvaðan það kemur | Notaðu það til að |
+| --- | --- | --- |
+| `esimId` | Roamify skilar einu fyrir hverja eSIM þegar þú sendir pöntun. | Búa til sniðið og sækja eSIM-ið ef gerð þess rennur út á tíma. |
+| `iccid` | Úthlutað þegar sniðið er búið til. | Fletta eSIM-inu upp, athuga notkun, finna áfyllingar, skoða sögu og senda SMS. |
+| `referenceId` | Þitt eigið auðkenni, sent þegar þú stofnaðir pöntunina. | Búa til snið fyrir, eða telja upp, hverja eSIM í þeirri pöntun. |
+
+Allir endapunktar á þessari síðu þurfa aðgangslykilinn þinn í hausnum `Authorization: Bearer <token>`. Sjá [Auðkenning](/authentication). Dæmin kalla á þróunarumhverfið, `https://api-dev.getroamify.com`. Í raunumhverfi skaltu nota `https://api.getroamify.com`.
+
+## Búa til eSIM-snið [#generate-esim-profile]
+Búðu til uppsetjanlega sniðið (QR-kóða, LPA-kóða og flýtiuppsetningartengla) fyrir eSIM sem þú pantaðir.
+
+`POST /api/esim/apply`
+
+Sendu **nákvæmlega eitt** af `esimId` og `referenceId`:
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `esimId` | string | Annað af tvennu | Býr til snið einnar eSIM. |
+| `referenceId` | string | Annað af tvennu | Býr til snið allra eSIM í pöntuninni sem þú stofnaðir með þessu `referenceId`. Svarið er þá fylki. |
+| `startDate` | string | Þegar `requirements.travelDate` pakkans er `true` | Upphafsdagur ferðar viðskiptavinarins, á sniðinu `YYYY-MM-DD` (til dæmis `2026-07-01`). Hann verður að vera að minnsta kosti tveimur dögum eftir daginn í dag. |
+
+Það getur tekið nokkurn tíma að búa til snið. Ef það er ekki tilbúið í tæka tíð mistekst beiðnin og þú sækir eSIM-ið aftur eftir `esimId` þess:
+
+```mermaid
+sequenceDiagram
+    participant App as Forritið þitt
+    participant R as Roamify
+    App->>R: POST /api/esim/apply með esimId
+    alt Snið tilbúið
+        R-->>App: 200 með eSIM og sniði þess
+    else Enn í vinnslu eða rann út á tíma
+        R-->>App: "eSIM is still pending processing"
+        App->>R: GET /api/esim?esimId=...
+        R-->>App: 200 með eSIM og sniði þess
+    end
+```
+
+<Callout type="warn">
+Gerð sniðs getur tekið allt að 90 sekúndur. Stilltu tímamörk beiðnarinnar á að minnsta kosti 90 sekúndur.
+</Callout>
+
+<Callout type="error">
+Ef beiðnin rennur út á tíma, eða mistekst með skilaboðunum "eSIM is still pending processing", skaltu ekki panta aftur. Sæktu eSIM-ið með [Sækja eSIM eftir eSIM-auðkenni](#get-esim-by-esimid).
+</Callout>
+
+### Dæmi um beiðni [#usage---generate-esim-profile]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/esim/apply', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' }),
+  signal: AbortSignal.timeout(90_000),
+});
+const { data: esim } = await response.json();
+```
+
+### Dæmi um svar með esimId [#sample-response-with-esimid]
+`data` er [eSIM-hluturinn](#the-esim-object). Gefðu viðskiptavininum `esim.qrCodeUrl`, eða tenglana `esim.iosQuickInstall` og `esim.androidQuickInstall`, til að setja hana upp. Til að deila henni sem hýstri síðu í staðinn skaltu nota [eSIMs Link](/esims/esims-link).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "iccid": "894000000000029365",
+    "status": "READY",
+    "activation": "first-use",
+    "withTopUp": true,
+    "withHotspot": true,
+    "withDataRoaming": true,
+    "withDestinationInstall": false,
+    "withUsageCheck": true,
+    "esim": {
+      "status": "READY",
+      "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+      "smdpAddress": "lpa.roamify.com",
+      "activationCode": "TEST",
+      "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+      "pin": "",
+      "puk": "",
+      "number": "",
+      "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+      "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+    },
+    "apn": {
+      "apnAutomatic": true,
+      "apnName": "",
+      "apnUsername": "",
+      "apnPassword": ""
+    },
+    "data": {
+      "isUnlimited": false
+    },
+    "call": {
+      "withCall": false,
+      "callType": "all"
+    },
+    "sms": {
+      "withSMS": false,
+      "smsType": "all"
+    },
+    "requirements": {
+      "travelDate": false
+    },
+    "notes": [],
+    "createdAt": 1731837539,
+    "updatedAt": 1731837987,
+    "expiredAt": 1763373985
+  }
+}
+```
+
+### Dæmi um svar með referenceId [#sample-response-with-referenceid-array-of-esims]
+Með `referenceId` er `data` fylki með einum [eSIM-hlut](#the-esim-object) fyrir hverja eSIM í pöntuninni. Hluturinn hér að neðan er styttur; hver og einn hefur alla reitina sem sýndir eru hér að ofan.
+
+```json
+{
+  "status": "success",
+  "data": [
+    { "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec", "iccid": "894000000000029365", "status": "READY" }
+  ]
+}
+```
+
+### Villur [#errors-generate-esim-profile]
+- `400` með `{ "error": "..." }`: þú sendir bæði `esimId` og `referenceId`, eða hvorugt.
+- `404`: engin eSIM eða pöntun á reikningnum þínum passar við auðkennið.
+- "eSIM is still pending processing": sniðið er ekki tilbúið enn. Sæktu það með [Sækja eSIM eftir eSIM-auðkenni](#get-esim-by-esimid).
+- "This eSIM requires a travel start date": pakkinn þarf `startDate` og það vantar eða er ekki á sniðinu `YYYY-MM-DD`. `startDate` sem er minna en tveimur dögum eftir daginn í dag er einnig hafnað.
+
+## eSIM-hluturinn [#the-esim-object]
+
+Búa til eSIM-snið, Sækja eSIM eftir ICCID, Sækja eSIM eftir eSIM-auðkenni og Sækja lista yfir eSIM skila öll eSIM á þessu formi.
+
+| Reitur | Tegund | Lýsing |
+| --- | --- | --- |
+| `id` | string | `esimId`. |
+| `iccid` | string | ICCID eSIM-sins. |
+| `status` | string | `NEW`, `READY`, `INSTALLED`, `REVOKED`, `EXPIRED` eða `UNKNOWN`. |
+| `activation` | string | Hvenær gildistíminn hefst, til dæmis `first-use`. |
+| `withTopUp` | boolean | Hvort hægt sé að fylla á eSIM-ið. |
+| `withHotspot`, `withDataRoaming`, `withDestinationInstall` | boolean | Eiginleikar pakkans. |
+| `withUsageCheck` | boolean | Hvort hægt sé að athuga [notkun](#get-esim-usage). Ef `false`, útskýrir `notes` hvað eigi að gera í staðinn. |
+| `esim` | object | Uppsetjanlega sniðið: `status` (`PENDING` á meðan verið er að búa það til), `lpaCode`, `smdpAddress`, `activationCode`, `qrCodeUrl`, `pin`, `puk`, `number`, `iosQuickInstall` og `androidQuickInstall`. |
+| `apn` | object | APN-stillingar: `apnAutomatic`, `apnName`, `apnUsername` og `apnPassword`. |
+| `data` | object | `isUnlimited`. |
+| `call`, `sms` | object | `withCall` og `callType`; `withSMS` og `smsType`. |
+| `requirements` | object | Hvað pakkinn þarf þegar þú býrð til sniðið, til dæmis `travelDate`. |
+| `notes` | array | Viðbótarleiðbeiningar fyrir þessa eSIM. Sýndu viðskiptavininum þær. |
+| `createdAt`, `updatedAt`, `expiredAt` | number | Unix-tímastimplar í sekúndum. |
+
+## Sækja eSIM eftir ICCID [#get-esim-by-iccid]
+Sæktu eina eSIM eftir ICCID hennar.
+
+`GET /api/esim`
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `iccid` | string | Já, nema þú sendir `esimId` | ICCID eSIM-sins. |
+
+<Callout type="warn">
+`GET /api/esim` tekur annaðhvort `iccid` eða `esimId`, aldrei bæði.
+</Callout>
+
+### Dæmi um beiðni [#usage---fetch-an-esim]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: esim } = await response.json();
+```
+
+### Dæmi um svar [#sample-response-4]
+`data` er [eSIM-hluturinn](#the-esim-object). `404` þýðir að engin eSIM á reikningnum þínum hefur þetta ICCID.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "iccid": "894000000000029365",
+    "status": "READY",
+    "activation": "first-use",
+    "withTopUp": true,
+    "withHotspot": true,
+    "withDataRoaming": true,
+    "withDestinationInstall": false,
+    "withUsageCheck": true,
+    "esim": {
+      "status": "READY",
+      "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+      "smdpAddress": "lpa.roamify.com",
+      "activationCode": "TEST",
+      "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+      "pin": "",
+      "puk": "",
+      "number": "",
+      "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+      "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+    },
+    "apn": {
+      "apnAutomatic": true,
+      "apnName": "",
+      "apnUsername": "",
+      "apnPassword": ""
+    },
+    "data": {
+      "isUnlimited": false
+    },
+    "call": {
+      "withCall": false,
+      "callType": "all"
+    },
+    "sms": {
+      "withSMS": false,
+      "smsType": "all"
+    },
+    "requirements": {
+      "travelDate": false
+    },
+    "notes": [],
+    "createdAt": 1731837539,
+    "updatedAt": 1731838043,
+    "expiredAt": 1732442794
+  }
+}
+```
+
+## Sækja eSIM eftir eSIM-auðkenni [#get-esim-by-esimid]
+Sæktu eina eSIM eftir `esimId` hennar. Notaðu þetta til að bregðast við þegar [Búa til eSIM-snið](#generate-esim-profile) rennur út á tíma eða svarar "eSIM is still pending processing".
+
+`GET /api/esim`
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `esimId` | string | Já, nema þú sendir `iccid` | Auðkenni eSIM-sins. |
+
+Ef enn er verið að búa til sniðið bíður beiðnin eftir því í stuttan tíma. Ef það er enn ekki tilbúið mistekst beiðnin með "eSIM is still pending processing": bíddu í nokkrar sekúndur og reyndu aftur. Ef þú bjóst sniðið aldrei til mistekst beiðnin og biður þig um að kalla fyrst á [Búa til eSIM-snið](#generate-esim-profile).
+
+### Dæmi um beiðni [#usage---fetch-an-esim-by-esim-id]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim?esimId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const esimId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+const response = await fetch(
+  `https://api-dev.getroamify.com/api/esim?esimId=${encodeURIComponent(esimId)}`,
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: esim } = await response.json();
+```
+
+### Dæmi um svar [#sample-response-5]
+Svarið er það sama og fyrir [Sækja eSIM eftir ICCID](#sample-response-4).
+
+## Sækja lista yfir eSIM [#get-esims-list]
+Teldu upp eSIM reikningsins þíns, eða allar eSIM einnar pöntunar.
+
+`GET /api/esims`
+
+Allar færibreytur eru valfrjálsar.
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `status` | string | Nei | Aðeins eSIM með þessa stöðu: `NEW` (ekki enn unnið), `READY` (tilbúið til niðurhals), `INSTALLED`, `REVOKED`, `EXPIRED` eða `UNKNOWN`. |
+| `limit` | number | Nei | Hámarksfjöldi eSIM sem á að skila. Sjálfgefið `50`. |
+| `referenceId` | string | Nei | Aðeins eSIM pöntunarinnar sem þú stofnaðir með þessu `referenceId`. |
+
+<Callout type="warn">
+Form svarsins fer eftir `referenceId`:
+
+- Án þess er `data` fylki af [eSIM-hlutum](#the-esim-object). eSIM þar sem sniðið hefur ekki enn verið búið til (ekkert ICCID) eru undanskilin, svo þú getur fengið færri eSIM en `limit`.
+- Með því eru `status` og `limit` hunsuð og `data` er hlutur, `{ "esims": [ ... ] }`, með öllum eSIM pöntunarinnar. Óþekkt `referenceId` svarar `404` "Order not found".
+</Callout>
+
+### Dæmi um beiðni [#usage---fetch-a-list-of-esims]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esims?status=READY&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const params = new URLSearchParams({ status: 'READY', limit: '20' });
+const response = await fetch(`https://api-dev.getroamify.com/api/esims?${params}`, {
+  headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` },
+});
+const { data: esims } = await response.json();
+```
+
+### Dæmi um svar [#sample-response-6]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+      "iccid": "894000000000029365",
+      "status": "READY",
+      "activation": "first-use",
+      "withTopUp": true,
+      "withHotspot": true,
+      "withDataRoaming": true,
+      "withDestinationInstall": false,
+      "withUsageCheck": true,
+      "esim": {
+        "status": "READY",
+        "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+        "smdpAddress": "lpa.roamify.com",
+        "activationCode": "TEST",
+        "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+        "pin": "",
+        "puk": "",
+        "number": "",
+        "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+        "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+      },
+      "apn": {
+        "apnAutomatic": true,
+        "apnName": "",
+        "apnUsername": "",
+        "apnPassword": ""
+      },
+      "data": {
+        "isUnlimited": false
+      },
+      "call": {
+        "withCall": false,
+        "callType": "all"
+      },
+      "sms": {
+        "withSMS": false,
+        "smsType": "all"
+      },
+      "requirements": {
+        "travelDate": false
+      },
+      "notes": [],
+      "createdAt": 1731837539,
+      "updatedAt": 1731838043,
+      "expiredAt": 1732442794
+    }
+  ]
+}
+```
+
+## Sækja eSIM-notkun [#get-esim-usage]
+Athugaðu hversu mikið gagnamagn, SMS og símtöl eSIM á eftir.
+
+`GET /api/esim/usage`
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `iccid` | string | Já | ICCID eSIM-sins. |
+
+<Callout type="warn">
+Athugaðu fyrst `withUsageCheck` á eSIM-inu. Ef það er `false` er ekki hægt að athuga notkun í gegnum API, og `notes` eSIM-sins útskýra hvernig viðskiptavinurinn getur athugað hana.
+</Callout>
+
+Til að fá tilkynningar um notkun í stað þess að kalla reglulega eftir henni, sjá [eSIM-notkunaratburðinn](/webhooks/types/esim-usage).
+
+### Dæmi um beiðni [#usage---fetch-esim-usage]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: usage } = await response.json();
+```
+
+### Dæmi um svar [#sample-response]
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
+    "iccid": "894000000000029365",
+    "status": "INSTALLED",
+    "startedAt": 1732442794,
+    "expiredAt": 1732442794,
+    "allowedData": 1024,
+    "remainingData": 924,
+    "allowedSms": 0,
+    "remainingSms": 0,
+    "allowedVoice": 0,
+    "remainingVoice": 0
+  }
+}
+```
+
+| Reitur | Lýsing |
+| --- | --- |
+| `startedAt`, `expiredAt` | Upphaf og lok gildistímans, sem Unix-tímastimplar í sekúndum. |
+| `allowedData`, `remainingData` | Gagnamagn innifalið í pakkanum og gagnamagn sem eftir er. |
+| `allowedSms`, `remainingSms` | SMS innifalin og SMS sem eftir eru. |
+| `allowedVoice`, `remainingVoice` | Símtöl innifalin og símtöl sem eftir eru. |
+
+Ef ekki er hægt að lesa notkunina mistekst beiðnin með "Usage not available or found": annaðhvort hefur eSIM-ið notað allt gagnamagn sitt eða það fannst ekki.
+
+## Sækja ítarlega eSIM-notkun [#get-esim-usage-details]
+Fáðu sömu notkun og í [Sækja eSIM-notkun](#get-esim-usage), auk gagnanotkunar eftir degi og staðsetningu.
+
+`GET /api/esim/usage/details`
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `iccid` | string | Já | ICCID eSIM-sins. |
+
+Reglan um `withUsageCheck` hér að ofan gildir hér líka.
+
+### Dæmi um beiðni [#usage---fetch-esim-usage-1]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage/details?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/usage/details?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: usage } = await response.json();
+```
+
+### Dæmi um svar [#sample-response-1]
+`dataUsages` telur upp notað gagnamagn eftir `date` (`YYYYMMDD`) og `location`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
+    "iccid": "894000000000029365",
+    "status": "INSTALLED",
+    "startedAt": 1732442794,
+    "expiredAt": 1732442794,
+    "allowedData": 1024,
+    "remainingData": 924,
+    "allowedSms": 0,
+    "remainingSms": 0,
+    "allowedVoice": 0,
+    "remainingVoice": 0,
+    "dataUsages": [
+      {
+        "date": "20250102",
+        "usage": 10000,
+        "location": "United Kingdom"
+      },
+      {
+        "date": "20250103",
+        "usage": 20000,
+        "location": "United Kingdom"
+      }
+    ]
+  }
+}
+```
+
+## Sækja samhæfar áfyllingar fyrir eSIM [#get-esim-compatible-top-ups]
+Teldu upp áfyllingarpakkana sem þú getur bætt við eSIM. Sendu `packageId` sem er skilað í [Stofna áfyllingarpöntun](/esims/orders#create-top-up-order). Fyrir allt ferlið, sjá [Áfyllingarferli](/esims/topup-flow).
+
+`GET /api/esim/topup/packages`
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `iccid` | string | Já | ICCID eSIM-sins. |
+| `days` | number | Nei | Aðeins pakkar sem gilda í nákvæmlega þennan fjölda daga. |
+| `gbs` | number | Nei | Aðeins pakkar með nákvæmlega þetta gagnamagn, í GB. |
+| `isUnlimited` | boolean | Nei | Sendu `true` til að skila aðeins ótakmörkuðum pökkum. |
+| `packageId` | string | Nei | Aðeins pakkinn með þetta auðkenni. Notaðu það til að athuga hvort einn pakki passi við eSIM-ið. |
+
+Tómt `data`-fylki þýðir að engin áfylling passar við þessa eSIM.
+
+### Dæmi um beiðni [#usage---fetch-compatible-top-ups]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: topups } = await response.json();
+```
+
+### Dæmi um svar [#sample-response-2]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "plan": "data-only",
+      "activation": "first-use",
+      "day": 7,
+      "price": 5,
+      "withHotspot": true,
+      "withTopUp": true,
+      "withDataRoaming": true,
+      "withDestinationInstall": false,
+      "withUsageCheck": true,
+      "apn": {
+        "apnAutomatic": true,
+        "apnName": "globaldata",
+        "apnUsername": "",
+        "apnPassword": ""
+      },
+      "data": {
+        "isUnlimited": false,
+        "dataAmount": 1024,
+        "dataUnit": "MB"
+      },
+      "call": {
+        "withCall": false,
+        "callType": "all",
+        "callAmount": -1,
+        "callUnit": ""
+      },
+      "sms": {
+        "withSMS": false,
+        "smsType": "all",
+        "smsAmount": -1,
+        "smsUnit": ""
+      },
+      "requirements": {
+        "travelDate": false
+      },
+      "notes": []
+    }
+  ]
+}
+```
+
+## Sækja pakkasögu eSIM [#get-esim-packages-history]
+Teldu upp pakkana sem hafa verið settir á eSIM.
+
+`GET /api/esim/history`
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `iccid` | string | Já | ICCID eSIM-sins. |
+
+### Dæmi um beiðni [#usage---fetch-esim-packages-history]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/history?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/history?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: history } = await response.json();
+```
+
+### Dæmi um svar [#sample-response-3]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "type": "esim",
+      "price": 5,
+      "currency": "USD",
+      "createdAt": 1731837535,
+      "updatedAt": 1731837539
+    }
+  ]
+}
+```
+
+## Senda SMS [#send-sms]
+Sendu textaskilaboð í eSIM.
+
+`POST /api/esim/sms`
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `iccid` | string | Já | ICCID eSIM-sins. |
+| `message` | string | Já | Textinn sem á að senda. |
+
+Ekki geta öll eSIM tekið við SMS. Fyrir eSIM eða áfangastað sem styður það ekki mistekst beiðnin með skilaboðum sem segja það.
+
+### Dæmi um beiðni [#usage---send-sms]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/sms' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "message": "Hello Customer!"
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/esim/sms', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ iccid: '894000000000029365', message: 'Hello Customer!' }),
+});
+const result = await response.json();
+```
+
+### Dæmi um svar [#example-response]
+
+```json
+{
+  "status": "success",
+  "message": "SMS sent to eSIM with ICCID 894000000000029365 successfully"
+}
+```
+
+## Villur [#errors]
+Villur frá þessum endapunktum eru á forminu `{ "message": "...", "status": "failed" }`. Lestu `message` til að sjá hvað fór úrskeiðis.
+
+- Beiðni sem brýtur reglu um færibreytu (skyldufæribreytu vantar, eða bæði `iccid` og `esimId` á `GET /api/esim`) svarar í staðinn `400` með `{ "error": "..." }`.
+- `404` þýðir að engin eSIM á reikningnum þínum passar við auðkennið sem þú sendir.
+- `401`, `403` og `429` eru auðkenningarvillur. Sjá [Auðkenning](/authentication).

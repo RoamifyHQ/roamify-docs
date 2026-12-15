@@ -1,0 +1,87 @@
+---
+title: "Kā pārdot eSIM jūsu lietotnē"
+sidebarTitle: "eSIM pārdošana jūsu lietotnē"
+description: "Soli pa solim rokasgrāmata ceļojumu eSIM pārdošanai jūsu lietotnē ar Roamify API: atrodiet paketi, pasūtiet, ģenerējiet profilu, kopīgojiet to un sekojiet lietojumam."
+---
+
+Šī rokasgrāmata parāda īsāko ceļu no piekļuves marķiera līdz eSIM, ko klients var instalēt. Tā izmanto tos pašus galapunktus kā atsauces lapas, tāpēc sekojiet saitēm, lai uzzinātu par katru lauku un atbildi.
+
+```mermaid
+sequenceDiagram
+    participant App as Jūsu lietotne
+    participant API as Roamify API
+    participant C as Klients
+    App->>API: GET /api/esim/packages
+    API-->>App: Paketes
+    App->>API: POST /api/esim/order
+    API-->>App: Pasūtījums ar esimId katrai eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM profils
+    App->>API: POST /api/esim/link
+    API-->>App: Instalēšanas saite un piekļuves kods
+    App->>C: Nosūta instalēšanas saiti
+    API--)App: Webhooks par statusu un lietojumu
+```
+
+## Pirms sākat [#before-you-start]
+
+1. Reģistrējieties [Roamify Partner Portal](https://partner.getroamify.com/sign-up) un nokopējiet piekļuves marķieri no sadaļas **API Keys** (Partner Portal to sauc par API Key).
+2. Veidojiet integrāciju izstrādes vidē `https://api-dev.getroamify.com`. Uzsākot darbu, pārslēdzieties uz `https://api.getroamify.com`.
+3. Sūtiet `Authorization: Bearer <token>` katrā pieprasījumā. Skatiet [Autentifikācija](/authentication).
+
+## 1. Atrodiet paketi [#1-find-the-package]
+
+Izsauciet [`GET /api/esim/countries`](/esims/countries), lai iegūtu galamērķu sarakstu, kuros varat pārdot. Pēc tam vaicājiet [`GET /api/esim/packages`](/esims/packages), nododot atgriezto `name` kā `country` vai atgriezto `code` kā `countryCode`.
+
+Paketes tiek lapotas: nododiet `page` un `pageSize` un iterējiet, ja nepieciešams viss katalogs. Varat filtrēt arī pēc `geography`, `days`, `gbs` un `isUnlimited`. Saglabājiet klienta izvēlētās paketes `packageId`.
+
+Lai rādītu cenas klienta valūtā, izmantojiet [valūtu kursu API](/exchange-rates/overview).
+
+## 2. Veiciet pasūtījumu [#2-place-the-order]
+
+Pasūtīt var divos veidos. Abi pieņem masīvu `items` ar `{ packageId, quantity }` un neobligātu jūsu pašu `referenceId`.
+
+| | Pasūtījums, tad ģenerēšana | Tūlītējais pasūtījums |
+| --- | --- | --- |
+| Galapunkts | `POST /api/esim/order`, tad `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Izsaukumi | Divi | Viens: atbilde jau satur eSIM |
+| Izmantojiet, ja | Vēlaties ģenerēt eSIM vēlāk vai paketei nepieciešams ceļojuma datums | Vēlaties eSIM nekavējoties |
+| Piezīmes | Atgriež katras eSIM `esimId`, ko nododat galapunktam `/apply` | Iestatiet klienta noildzi vismaz 60 sekundes, jo izpildes laiks atšķiras atkarībā no pasūtītā |
+
+Pasūtījumi tiek apmaksāti no jūsu partnera bilances. Pārbaudiet to ar [`GET /api/balance`](/esims/balance) vai abonējiet [partnera bilances webhooks](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Sūtiet `referenceId` ar katru pasūtījumu. Tam jābūt unikālam starp jūsu pasūtījumiem (atkārtojums atgriež `409`), un pasūtījumu var atrast ar `GET /api/esim/order?referenceId=...`. Ja pieprasījumam iestājas noildze, pirms atkārtotas nosūtīšanas atrodiet pasūtījumu. Skatiet [Atkārtoti mēģinājumi un idempotence](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Ģenerējiet eSIM profilu [#3-generate-the-esim-profile]
+
+Izlaidiet šo soli, ja izmantojāt tūlītējo pasūtījumu.
+
+Pretējā gadījumā izsauciet [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) ar `esimId` no pasūtījuma pozīcijām vai ar pasūtījuma `referenceId`, lai ģenerētu visas tā eSIM uzreiz. Atbilde satur eSIM profilu.
+
+Ja paketei nepieciešams ceļojuma datums (`requirements.travelDate` ir `true`), nosūtiet arī `startDate` formātā `YYYY-MM-DD`. Tūlītējais pasūtījums nevar pieņemt `startDate`, tāpēc šādām paketēm izmantojiet pasūtījumu un pēc tam ģenerēšanu. Ja tomēr pasūtāt šādu paketi ar tūlītējo pasūtījumu, pasūtījums joprojām tiek izveidots: atbilde `400` satur objektu `recovery` ar `orderId` un `referenceId`, un jūs to pabeidzat ar `POST /api/esim/apply`.
+
+## 4. Nododiet eSIM klientam [#4-give-the-customer-the-esim]
+
+Izveidojiet instalēšanas saiti ar [`POST /api/esim/link`](/esims/esims-link) un nosūtiet to klientam. Atbilde ietver saiti, piekļuves kodu un gatavu WhatsApp kopīgošanas URL.
+
+Lai pārbaudītu, vai klienta tālrunis atbalsta eSIM, izmantojiet [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Sekojiet lietojumam un papildiniet [#5-track-usage-and-top-up]
+
+Nolasiet atlikušos datus ar `GET /api/esim/usage?iccid=...` un sadalījumu pa dienām ar `GET /api/esim/usage/details?iccid=...`. Skatiet [eSIM](/esims/esims).
+
+Kad klientam nepieciešams vairāk datu, sekojiet [papildināšanas plūsmai](/esims/topup-flow). Papildināšana darbojas tikai eSIM, kas to atbalsta (`withTopUp` ir `true`).
+
+## 6. Klausieties notikumus [#6-listen-for-events]
+
+Tā vietā, lai regulāri vaicātu API, konfigurējiet webhook URL un ļaujiet Roamify jums paziņot. Roamify sūta parakstītus notikumus par [eSIM statusu](/webhooks/types/esim-status), [eSIM lietojumu](/webhooks/types/esim-usage), [partnera bilanci](/webhooks/types/partner-balance), [partneru programmas pasūtījumiem](/webhooks/types/affiliate-orders) un [atmaksām](/webhooks/types/refund). Skatiet [Webhooks](/webhooks/overview).
+
+Pārbaudiet katru pieprasījumu ar galveni `X-Roamify-Signature` (HMAC-SHA256) un atbildiet ar `200 OK` 3 sekunžu laikā. Skatiet [Webhook verifikācija](/webhooks/verification).
+
+## Ja kaut kas noiet greizi [#if-something-goes-wrong]
+
+- Atrodiet statusu un ziņojumu lapā [API kļūdas](/errors).
+- Ja klients nevar izmantot eSIM, iesniedziet [atmaksas pieprasījumu](/esims/refunds). Roamify atbalsts to izskata, un atmaksa notiek tikai pēc apstiprinājuma.
+- Citos jautājumos rakstiet uz [support@getroamify.com](mailto:support@getroamify.com) vai skatiet [BUJ](/faq).

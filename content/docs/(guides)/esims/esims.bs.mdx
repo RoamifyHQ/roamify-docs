@@ -1,0 +1,698 @@
+---
+title: "Upravljanje eSIM-ovima"
+sidebarTitle: "eSIM-ovi"
+description: "Generišite eSIM profile nakon narudžbe, pretražujte eSIM-ove, provjeravajte potrošnju podataka, pronađite kompatibilne dopune, pregledajte historiju paketa i šaljite SMS."
+---
+
+Koristite ove endpointe nakon što kreirate [narudžbu eSIM-a](/esims/orders#create-esim-order). Oni svaki naručeni eSIM pretvaraju u profil koji vaš kupac može instalirati, a zatim vam omogućavaju da pronađete eSIM, pratite njegovu potrošnju i pronađete dopune za njega.
+
+<Callout type="idea">
+Isprobajte ove zahtjeve uživo u API referenci, s vlastitim pristupnim tokenom:
+
+- [Dohvatanje liste eSIM-ova](/api-reference/esims/list-esims/)
+- [Dohvatanje eSIM-a po ICCID-u ili eSIM ID-u](/api-reference/esims/get-esim/)
+- [Generisanje eSIM profila](/api-reference/esims/apply-esim-profile/)
+- [Dohvatanje potrošnje eSIM-a](/api-reference/esims/get-esim-usage/)
+- [Dohvatanje detalja potrošnje eSIM-a](/api-reference/esims/get-esim-usage-details/)
+- [Dohvatanje historije paketa eSIM-a](/api-reference/esims/get-esim-packages-history/)
+- [Slanje SMS-a](/api-reference/esims/send-esim-sms/)
+</Callout>
+
+## Kako se identifikuju eSIM-ovi [#how-esims-are-identified]
+
+Tri ID-a upućuju na eSIM. Svaki endpoint u nastavku navodi koji od njih prima.
+
+| ID | Odakle dolazi | Koristite ga za |
+| --- | --- | --- |
+| `esimId` | Roamify vraća po jedan za svaki eSIM kada kreirate narudžbu. | Generisanje profila i dohvatanje eSIM-a ako generisanje istekne. |
+| `iccid` | Dodjeljuje se kada se profil generiše. | Pronalaženje eSIM-a, provjeru potrošnje, pronalaženje dopuna, pregled historije i slanje SMS-a. |
+| `referenceId` | Vaš vlastiti ID, poslan pri kreiranju narudžbe. | Generisanje profila ili navođenje svih eSIM-ova u toj narudžbi. |
+
+Svaki endpoint na ovoj stranici zahtijeva vaš pristupni token u headeru `Authorization: Bearer <token>`. Pogledajte [Autentifikaciju](/authentication). Primjeri pozivaju razvojno okruženje, `https://api-dev.getroamify.com`. U produkciji koristite `https://api.getroamify.com`.
+
+## Generisanje eSIM profila [#generate-esim-profile]
+Generišite profil za instalaciju (QR kod, LPA kod i linkove za brzu instalaciju) za eSIM koji ste naručili.
+
+`POST /api/esim/apply`
+
+Pošaljite **tačno jedno** od polja `esimId` i `referenceId`:
+
+| Naziv | Tip | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `esimId` | string | Jedno od dva | Generiše profil jednog eSIM-a. |
+| `referenceId` | string | Jedno od dva | Generiše profile svih eSIM-ova u narudžbi koju ste kreirali s ovim `referenceId`. Odgovor je tada niz. |
+| `startDate` | string | Kada je `requirements.travelDate` paketa `true` | Datum početka putovanja kupca, u formatu `YYYY-MM-DD` (naprimjer `2026-07-01`). Mora biti najmanje dva dana nakon današnjeg datuma. |
+
+Generisanje profila može potrajati. Ako profil nije spreman na vrijeme, zahtjev ne uspijeva i eSIM ponovo dohvatate po njegovom `esimId`:
+
+```mermaid
+sequenceDiagram
+    participant App as Vaša aplikacija
+    participant R as Roamify
+    App->>R: POST /api/esim/apply s esimId
+    alt Profil je spreman
+        R-->>App: 200 s eSIM-om i njegovim profilom
+    else Još se obrađuje ili je isteklo vrijeme
+        R-->>App: "eSIM is still pending processing"
+        App->>R: GET /api/esim?esimId=...
+        R-->>App: 200 s eSIM-om i njegovim profilom
+    end
+```
+
+<Callout type="warn">
+Generisanje profila može trajati do 90 sekundi. Postavite vremensko ograničenje zahtjeva na najmanje 90 sekundi.
+</Callout>
+
+<Callout type="error">
+Ako zahtjevu istekne vrijeme ili ne uspije s porukom "eSIM is still pending processing", nemojte ponovo naručivati. Dohvatite eSIM pomoću [Dohvatanja eSIM-a po eSIM ID-u](#get-esim-by-esimid).
+</Callout>
+
+### Primjer zahtjeva [#usage---generate-esim-profile]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/esim/apply', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' }),
+  signal: AbortSignal.timeout(90_000),
+});
+const { data: esim } = await response.json();
+```
+
+### Primjer odgovora s esimId [#sample-response-with-esimid]
+`data` je [objekat eSIM-a](#the-esim-object). Dajte kupcu `esim.qrCodeUrl` ili linkove `esim.iosQuickInstall` i `esim.androidQuickInstall` za instalaciju. Da ga umjesto toga podijelite kao hostanu stranicu, koristite [eSIMs Link](/esims/esims-link).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "iccid": "894000000000029365",
+    "status": "READY",
+    "activation": "first-use",
+    "withTopUp": true,
+    "withHotspot": true,
+    "withDataRoaming": true,
+    "withDestinationInstall": false,
+    "withUsageCheck": true,
+    "esim": {
+      "status": "READY",
+      "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+      "smdpAddress": "lpa.roamify.com",
+      "activationCode": "TEST",
+      "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+      "pin": "",
+      "puk": "",
+      "number": "",
+      "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+      "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+    },
+    "apn": {
+      "apnAutomatic": true,
+      "apnName": "",
+      "apnUsername": "",
+      "apnPassword": ""
+    },
+    "data": {
+      "isUnlimited": false
+    },
+    "call": {
+      "withCall": false,
+      "callType": "all"
+    },
+    "sms": {
+      "withSMS": false,
+      "smsType": "all"
+    },
+    "requirements": {
+      "travelDate": false
+    },
+    "notes": [],
+    "createdAt": 1731837539,
+    "updatedAt": 1731837987,
+    "expiredAt": 1763373985
+  }
+}
+```
+
+### Primjer odgovora s referenceId [#sample-response-with-referenceid-array-of-esims]
+Uz `referenceId`, `data` je niz s po jednim [objektom eSIM-a](#the-esim-object) za svaki eSIM u narudžbi. Objekat ispod je skraćen; svaki sadrži sva polja prikazana iznad.
+
+```json
+{
+  "status": "success",
+  "data": [
+    { "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec", "iccid": "894000000000029365", "status": "READY" }
+  ]
+}
+```
+
+### Greške [#errors-generate-esim-profile]
+- `400` s `{ "error": "..." }`: poslali ste i `esimId` i `referenceId` ili nijedno od njih.
+- `404`: nijedan eSIM ili narudžba vašeg računa ne odgovara ID-u.
+- "eSIM is still pending processing": profil još nije spreman. Dohvatite ga pomoću [Dohvatanja eSIM-a po eSIM ID-u](#get-esim-by-esimid).
+- "This eSIM requires a travel start date": paket zahtijeva `startDate`, a on nedostaje ili nije u formatu `YYYY-MM-DD`. `startDate` manje od dva dana nakon današnjeg datuma također se odbija.
+
+## Objekat eSIM-a [#the-esim-object]
+
+Generisanje eSIM profila, Dohvatanje eSIM-a po ICCID-u, Dohvatanje eSIM-a po eSIM ID-u i Dohvatanje liste eSIM-ova vraćaju eSIM-ove u ovom obliku.
+
+| Polje | Tip | Opis |
+| --- | --- | --- |
+| `id` | string | `esimId`. |
+| `iccid` | string | ICCID eSIM-a. |
+| `status` | string | `NEW`, `READY`, `INSTALLED`, `REVOKED`, `EXPIRED` ili `UNKNOWN`. |
+| `activation` | string | Kada počinje period važenja, naprimjer `first-use`. |
+| `withTopUp` | boolean | Da li se eSIM može dopuniti. |
+| `withHotspot`, `withDataRoaming`, `withDestinationInstall` | boolean | Karakteristike paketa. |
+| `withUsageCheck` | boolean | Da li se [potrošnja](#get-esim-usage) može provjeriti. Ako je `false`, `notes` objašnjava šta učiniti umjesto toga. |
+| `esim` | object | Profil za instalaciju: `status` (`PENDING` dok se još generiše), `lpaCode`, `smdpAddress`, `activationCode`, `qrCodeUrl`, `pin`, `puk`, `number`, `iosQuickInstall` i `androidQuickInstall`. |
+| `apn` | object | APN postavke: `apnAutomatic`, `apnName`, `apnUsername` i `apnPassword`. |
+| `data` | object | `isUnlimited`. |
+| `call`, `sms` | object | `withCall` i `callType`; `withSMS` i `smsType`. |
+| `requirements` | object | Šta paket zahtijeva pri generisanju profila, naprimjer `travelDate`. |
+| `notes` | array | Dodatna uputstva za ovaj eSIM. Prikažite ih kupcu. |
+| `createdAt`, `updatedAt`, `expiredAt` | number | Unix timestampovi u sekundama. |
+
+## Dohvatanje eSIM-a po ICCID-u [#get-esim-by-iccid]
+Dohvatite jedan eSIM po njegovom ICCID-u.
+
+`GET /api/esim`
+
+| Naziv | Tip | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `iccid` | string | Da, osim ako šaljete `esimId` | ICCID eSIM-a. |
+
+<Callout type="warn">
+`GET /api/esim` prima ili `iccid` ili `esimId`, nikada oboje.
+</Callout>
+
+### Primjer zahtjeva [#usage---fetch-an-esim]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: esim } = await response.json();
+```
+
+### Primjer odgovora [#sample-response-4]
+`data` je [objekat eSIM-a](#the-esim-object). `404` znači da nijedan eSIM vašeg računa nema taj ICCID.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "iccid": "894000000000029365",
+    "status": "READY",
+    "activation": "first-use",
+    "withTopUp": true,
+    "withHotspot": true,
+    "withDataRoaming": true,
+    "withDestinationInstall": false,
+    "withUsageCheck": true,
+    "esim": {
+      "status": "READY",
+      "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+      "smdpAddress": "lpa.roamify.com",
+      "activationCode": "TEST",
+      "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+      "pin": "",
+      "puk": "",
+      "number": "",
+      "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+      "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+    },
+    "apn": {
+      "apnAutomatic": true,
+      "apnName": "",
+      "apnUsername": "",
+      "apnPassword": ""
+    },
+    "data": {
+      "isUnlimited": false
+    },
+    "call": {
+      "withCall": false,
+      "callType": "all"
+    },
+    "sms": {
+      "withSMS": false,
+      "smsType": "all"
+    },
+    "requirements": {
+      "travelDate": false
+    },
+    "notes": [],
+    "createdAt": 1731837539,
+    "updatedAt": 1731838043,
+    "expiredAt": 1732442794
+  }
+}
+```
+
+## Dohvatanje eSIM-a po eSIM ID-u [#get-esim-by-esimid]
+Dohvatite jedan eSIM po njegovom `esimId`. Koristite ovo za oporavak kada [Generisanju eSIM profila](#generate-esim-profile) istekne vrijeme ili odgovori s "eSIM is still pending processing".
+
+`GET /api/esim`
+
+| Naziv | Tip | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `esimId` | string | Da, osim ako šaljete `iccid` | ID eSIM-a. |
+
+Ako se profil još generiše, zahtjev ga kratko čeka. Ako ni tada nije spreman, zahtjev ne uspijeva s porukom "eSIM is still pending processing": sačekajte nekoliko sekundi i pokušajte ponovo. Ako profil nikada niste generisali, zahtjev ne uspijeva i traži da prvo pozovete [Generisanje eSIM profila](#generate-esim-profile).
+
+### Primjer zahtjeva [#usage---fetch-an-esim-by-esim-id]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim?esimId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const esimId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+const response = await fetch(
+  `https://api-dev.getroamify.com/api/esim?esimId=${encodeURIComponent(esimId)}`,
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: esim } = await response.json();
+```
+
+### Primjer odgovora [#sample-response-5]
+Odgovor je isti kao za [Dohvatanje eSIM-a po ICCID-u](#sample-response-4).
+
+## Dohvatanje liste eSIM-ova [#get-esims-list]
+Navedite eSIM-ove vašeg računa ili sve eSIM-ove jedne narudžbe.
+
+`GET /api/esims`
+
+Svi parametri su opcionalni.
+
+| Naziv | Tip | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `status` | string | Ne | Samo eSIM-ovi s ovim statusom: `NEW` (još nije obrađen), `READY` (spreman za preuzimanje), `INSTALLED`, `REVOKED`, `EXPIRED` ili `UNKNOWN`. |
+| `limit` | number | Ne | Najveći broj eSIM-ova koji se vraćaju. Zadano je `50`. |
+| `referenceId` | string | Ne | Samo eSIM-ovi narudžbe koju ste kreirali s ovim `referenceId`. |
+
+<Callout type="warn">
+Oblik odgovora zavisi od `referenceId`:
+
+- Bez njega, `data` je niz [objekata eSIM-a](#the-esim-object). eSIM-ovi čiji profil još nije generisan (bez ICCID-a) se izostavljaju, pa možete dobiti manje eSIM-ova od `limit`.
+- S njim se `status` i `limit` zanemaruju, a `data` je objekat, `{ "esims": [ ... ] }`, sa svim eSIM-ovima narudžbe. Nepoznat `referenceId` vraća `404` "Order not found".
+</Callout>
+
+### Primjer zahtjeva [#usage---fetch-a-list-of-esims]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esims?status=READY&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const params = new URLSearchParams({ status: 'READY', limit: '20' });
+const response = await fetch(`https://api-dev.getroamify.com/api/esims?${params}`, {
+  headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` },
+});
+const { data: esims } = await response.json();
+```
+
+### Primjer odgovora [#sample-response-6]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+      "iccid": "894000000000029365",
+      "status": "READY",
+      "activation": "first-use",
+      "withTopUp": true,
+      "withHotspot": true,
+      "withDataRoaming": true,
+      "withDestinationInstall": false,
+      "withUsageCheck": true,
+      "esim": {
+        "status": "READY",
+        "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+        "smdpAddress": "lpa.roamify.com",
+        "activationCode": "TEST",
+        "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+        "pin": "",
+        "puk": "",
+        "number": "",
+        "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+        "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+      },
+      "apn": {
+        "apnAutomatic": true,
+        "apnName": "",
+        "apnUsername": "",
+        "apnPassword": ""
+      },
+      "data": {
+        "isUnlimited": false
+      },
+      "call": {
+        "withCall": false,
+        "callType": "all"
+      },
+      "sms": {
+        "withSMS": false,
+        "smsType": "all"
+      },
+      "requirements": {
+        "travelDate": false
+      },
+      "notes": [],
+      "createdAt": 1731837539,
+      "updatedAt": 1731838043,
+      "expiredAt": 1732442794
+    }
+  ]
+}
+```
+
+## Dohvatanje potrošnje eSIM-a [#get-esim-usage]
+Provjerite koliko podataka, SMS-ova i glasovnih minuta eSIM-u preostaje.
+
+`GET /api/esim/usage`
+
+| Naziv | Tip | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID eSIM-a. |
+
+<Callout type="warn">
+Prvo provjerite `withUsageCheck` na eSIM-u. Ako je `false`, potrošnja se ne može provjeriti putem API-ja, a `notes` eSIM-a objašnjavaju kako je vaš kupac može provjeriti.
+</Callout>
+
+Da budete obaviješteni o potrošnji umjesto da je periodično provjeravate, pogledajte [događaj potrošnje eSIM-a](/webhooks/types/esim-usage).
+
+### Primjer zahtjeva [#usage---fetch-esim-usage]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: usage } = await response.json();
+```
+
+### Primjer odgovora [#sample-response]
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
+    "iccid": "894000000000029365",
+    "status": "INSTALLED",
+    "startedAt": 1732442794,
+    "expiredAt": 1732442794,
+    "allowedData": 1024,
+    "remainingData": 924,
+    "allowedSms": 0,
+    "remainingSms": 0,
+    "allowedVoice": 0,
+    "remainingVoice": 0
+  }
+}
+```
+
+| Polje | Opis |
+| --- | --- |
+| `startedAt`, `expiredAt` | Početak i kraj perioda važenja, kao Unix timestampovi u sekundama. |
+| `allowedData`, `remainingData` | Podaci uključeni u paket i preostali podaci. |
+| `allowedSms`, `remainingSms` | Uključeni SMS-ovi i preostali SMS-ovi. |
+| `allowedVoice`, `remainingVoice` | Uključene glasovne minute i preostale glasovne minute. |
+
+Ako se potrošnja ne može očitati, zahtjev ne uspijeva s porukom "Usage not available or found": eSIM je ili potrošio sve podatke ili nije pronađen.
+
+## Dohvatanje detalja potrošnje eSIM-a [#get-esim-usage-details]
+Dobijte istu potrošnju kao kod [Dohvatanja potrošnje eSIM-a](#get-esim-usage), uz podatke potrošene po danu i lokaciji.
+
+`GET /api/esim/usage/details`
+
+| Naziv | Tip | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID eSIM-a. |
+
+Pravilo o `withUsageCheck` iznad važi i ovdje.
+
+### Primjer zahtjeva [#usage---fetch-esim-usage-1]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage/details?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/usage/details?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: usage } = await response.json();
+```
+
+### Primjer odgovora [#sample-response-1]
+`dataUsages` navodi potrošene podatke po datumu (`date`, `YYYYMMDD`) i lokaciji (`location`).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
+    "iccid": "894000000000029365",
+    "status": "INSTALLED",
+    "startedAt": 1732442794,
+    "expiredAt": 1732442794,
+    "allowedData": 1024,
+    "remainingData": 924,
+    "allowedSms": 0,
+    "remainingSms": 0,
+    "allowedVoice": 0,
+    "remainingVoice": 0,
+    "dataUsages": [
+      {
+        "date": "20250102",
+        "usage": 10000,
+        "location": "United Kingdom"
+      },
+      {
+        "date": "20250103",
+        "usage": 20000,
+        "location": "United Kingdom"
+      }
+    ]
+  }
+}
+```
+
+## Dohvatanje kompatibilnih dopuna za eSIM [#get-esim-compatible-top-ups]
+Navedite pakete dopuna koje možete dodati eSIM-u. Proslijedite vraćeni `packageId` u [Kreiranje narudžbe dopune](/esims/orders#create-top-up-order). Za cijeli tok pogledajte [Tok dopune](/esims/topup-flow).
+
+`GET /api/esim/topup/packages`
+
+| Naziv | Tip | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID eSIM-a. |
+| `days` | number | Ne | Samo paketi koji važe tačno ovoliko dana. |
+| `gbs` | number | Ne | Samo paketi s tačno ovoliko podataka, u GB. |
+| `isUnlimited` | boolean | Ne | Pošaljite `true` da dobijete samo neograničene pakete. |
+| `packageId` | string | Ne | Samo paket s ovim ID-em. Koristite ga da provjerite odgovara li jedan paket eSIM-u. |
+
+Prazan niz `data` znači da nijedna dopuna ne odgovara ovom eSIM-u.
+
+### Primjer zahtjeva [#usage---fetch-compatible-top-ups]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: topups } = await response.json();
+```
+
+### Primjer odgovora [#sample-response-2]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "plan": "data-only",
+      "activation": "first-use",
+      "day": 7,
+      "price": 5,
+      "withHotspot": true,
+      "withTopUp": true,
+      "withDataRoaming": true,
+      "withDestinationInstall": false,
+      "withUsageCheck": true,
+      "apn": {
+        "apnAutomatic": true,
+        "apnName": "globaldata",
+        "apnUsername": "",
+        "apnPassword": ""
+      },
+      "data": {
+        "isUnlimited": false,
+        "dataAmount": 1024,
+        "dataUnit": "MB"
+      },
+      "call": {
+        "withCall": false,
+        "callType": "all",
+        "callAmount": -1,
+        "callUnit": ""
+      },
+      "sms": {
+        "withSMS": false,
+        "smsType": "all",
+        "smsAmount": -1,
+        "smsUnit": ""
+      },
+      "requirements": {
+        "travelDate": false
+      },
+      "notes": []
+    }
+  ]
+}
+```
+
+## Dohvatanje historije paketa eSIM-a [#get-esim-packages-history]
+Navedite pakete koji su primijenjeni na eSIM.
+
+`GET /api/esim/history`
+
+| Naziv | Tip | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID eSIM-a. |
+
+### Primjer zahtjeva [#usage---fetch-esim-packages-history]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/history?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/history?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: history } = await response.json();
+```
+
+### Primjer odgovora [#sample-response-3]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "type": "esim",
+      "price": 5,
+      "currency": "USD",
+      "createdAt": 1731837535,
+      "updatedAt": 1731837539
+    }
+  ]
+}
+```
+
+## Slanje SMS-a [#send-sms]
+Pošaljite tekstualnu poruku na eSIM.
+
+`POST /api/esim/sms`
+
+| Naziv | Tip | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID eSIM-a. |
+| `message` | string | Da | Tekst koji se šalje. |
+
+Ne može svaki eSIM primati SMS. Za eSIM ili destinaciju koja to ne podržava, zahtjev ne uspijeva s porukom koja to navodi.
+
+### Primjer zahtjeva [#usage---send-sms]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/sms' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "message": "Hello Customer!"
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/esim/sms', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ iccid: '894000000000029365', message: 'Hello Customer!' }),
+});
+const result = await response.json();
+```
+
+### Primjer odgovora [#example-response]
+
+```json
+{
+  "status": "success",
+  "message": "SMS sent to eSIM with ICCID 894000000000029365 successfully"
+}
+```
+
+## Greške [#errors]
+Greške ovih endpointa imaju oblik `{ "message": "...", "status": "failed" }`. Pročitajte `message` da vidite šta nije u redu.
+
+- Zahtjev koji krši pravilo za parametre (nedostaje obavezni parametar ili su poslani i `iccid` i `esimId` na `GET /api/esim`) umjesto toga vraća `400` s `{ "error": "..." }`.
+- `404` znači da nijedan eSIM vašeg računa ne odgovara ID-u koji ste poslali.
+- `401`, `403` i `429` su greške autentifikacije. Pogledajte [Autentifikaciju](/authentication).

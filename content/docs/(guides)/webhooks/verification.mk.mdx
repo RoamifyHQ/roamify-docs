@@ -1,0 +1,102 @@
+---
+title: "Верификација на webhooks"
+sidebarTitle: "Верификација"
+description: "Проверувајте го заглавието X-Roamify-Signature на секој webhook од Roamify и исполнете ги барањата за HTTPS и одговор во рок од 3 секунди."
+---
+
+Секој што го знае вашиот webhook URL може да му испрати барање. Верификувајте го заглавието `X-Roamify-Signature` на секое барање за да постапувате само според настани што навистина доаѓаат од Roamify и не биле изменети на патот. Оваа страница наведува што мора да прави вашата крајна точка и покажува како да се провери потписот.
+
+## Барања за крајната точка [#pre-requisites]
+
+1. **HTTPS.** Вашата webhook крајна точка мора да биде достапна преку HTTPS, за податоците да бидат шифрирани при пренос.
+2. **Важечки SSL сертификат.** Сертификатот мора да биде важечки и доверлив.
+3. **Брз одговор.** Одговорете со `200 OK` во рок од 3 секунди за да го потврдите webhook. Ако вашата крајна точка не одговори во тоа време, Roamify го испраќа webhook повторно до 3 пати во сè подолги интервали.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Вашата крајна точка
+    R->>E: POST настан
+    alt 200 OK во рок од 3 секунди
+        E-->>R: 200 OK
+        Note over R: Испорачано, без повторен обид
+    else Нема одговор навреме
+        loop До 3 повторни обиди, во сè подолги интервали
+            R->>E: POST истиот настан повторно
+        end
+    end
+```
+
+Поради повторните обиди, истиот настан може да ви стигне повеќе од еднаш. Направете ја обработката идемпотентна.
+
+## Процес на верификација [#verification-process]
+
+`X-Roamify-Signature` е hex-кодиран HMAC-SHA256 од необработеното тело на барањето, пресметан со вашиот таен клуч за webhooks. Штом барањето ќе стигне до вашата крајна точка:
+
+1. Прочитајте го необработеното тело на барањето како бајти, пред какво било парсирање на JSON.
+2. Прочитајте го заглавието `X-Roamify-Signature`.
+3. Пресметајте го HMAC-SHA256 од необработеното тело со вашиот таен клуч за webhooks, како hex низа.
+4. Споредете го со заглавието користејќи споредба со константно време.
+5. Ако не се совпаѓаат, одбијте го барањето, на пример со `401`. Ако се совпаѓаат, вратете `200 OK` и обработете го настанот.
+
+<Callout type="warn">
+Пресметајте го потписот врз точните бајти што сте ги примиле. Парсирањето на JSON и повторното серијализирање може да ги промени празните места или редоследот на клучевите, и потписот повеќе нема да се совпаѓа.
+</Callout>
+
+### Пример код за верификација [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+За целосен handler што го верификува, потврдува и става во редица настанот, видете го [примерот за handler](/webhooks/overview#sample-webhook-flow).
