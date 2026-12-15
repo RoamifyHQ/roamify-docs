@@ -38,6 +38,39 @@ const walk = (dir) => {
 };
 walk('');
 
+// The API reference pages for each operation and webhook event come from public/openapi.json and have
+// no .mdx file, so add their routes the same way lib/openapi-names.ts names them.
+const kebabCase = (text) =>
+  text
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+const tagFolder = (tag) =>
+  tag
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+const generated = [];
+if (existsSync(join(ROOT, 'public/openapi.json'))) {
+  try {
+    const spec = JSON.parse(readFileSync(join(ROOT, 'public/openapi.json'), 'utf8'));
+    for (const [path, item] of Object.entries(spec.paths ?? {})) {
+      for (const method of ['get', 'put', 'post', 'delete', 'patch']) {
+        const operation = item?.[method];
+        if (!operation) continue;
+        const tag = operation.tags?.[0] ?? 'other';
+        generated.push(`api-reference/${tagFolder(tag)}/${kebabCase(operation.operationId ?? `${method}-${path}`)}`);
+      }
+    }
+    for (const name of Object.keys(spec.webhooks ?? {})) generated.push(`api-reference/webhooks/${kebabCase(name)}`);
+  } catch {
+    // reported below, where the specification itself is checked
+  }
+}
+routes.push(...generated);
+
 for (const route of footerMarkdownPages) {
   if (!routes.includes(route)) errors.push(`footer links to ${route || 'index'}.md but no such page exists`);
 }
@@ -103,4 +136,4 @@ if (errors.length) {
   console.error(`[verify-ai] ${errors.length} problem(s):\n- ${errors.join('\n- ')}`);
   process.exit(1);
 }
-console.log(`[verify-ai] OK: ${routes.length} pages present in .md, llms.txt, llms-full.txt and sitemap.xml`);
+console.log(`[verify-ai] OK: ${routes.length} pages (${generated.length} generated from openapi.json) present in .md, llms.txt, llms-full.txt and sitemap.xml`);
