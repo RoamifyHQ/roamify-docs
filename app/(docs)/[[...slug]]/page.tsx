@@ -11,6 +11,7 @@ import {
 } from 'fumadocs-ui/layouts/docs/page';
 import { createRelativeLink } from 'fumadocs-ui/mdx';
 import { OpenAPIPage } from '@/components/api-page';
+import { PageFeedback } from '@/components/feedback';
 import { getMDXComponents } from '@/components/mdx';
 import { getAiPage } from '@/lib/ai';
 import { appName, gitConfig, getPageImageUrl } from '@/lib/shared';
@@ -26,6 +27,9 @@ function headingId(text: string): string {
 }
 
 type Props = { params: Promise<{ slug?: string[] }> };
+
+// "Was this page helpful?" shows when the site is built with a PostHog key (see README).
+const feedback = Boolean(process.env.POSTHOG_PROJECT_API_KEY);
 
 export default async function Page(props: Props) {
   const params = await props.params;
@@ -55,6 +59,7 @@ export default async function Page(props: Props) {
         <DocsBody>
           <OpenAPIPage {...page.data.getOpenAPIPageProps()} />
         </DocsBody>
+        {feedback ? <PageFeedback url={page.url} /> : null}
       </DocsPage>
     );
   }
@@ -83,6 +88,7 @@ export default async function Page(props: Props) {
         <MDX components={getMDXComponents({ a: createRelativeLink(source, page) })} />
       </DocsBody>
       {ai?.lastmod ? <PageLastUpdate date={new Date(ai.lastmod)} /> : null}
+      {feedback ? <PageFeedback url={page.url} /> : null}
     </DocsPage>
   );
 }
@@ -104,7 +110,11 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     description,
     alternates: {
       canonical: ai?.url,
-      types: ai ? { 'text/markdown': ai.mdUrl } : undefined,
+      types: {
+        ...(ai ? { 'text/markdown': ai.mdUrl } : {}),
+        // Feed readers find the changelog feed from any page.
+        'application/rss+xml': [{ url: '/changelog/rss.xml', title: 'Roamify API changelog' }],
+      },
     },
     openGraph: {
       type: 'website',
