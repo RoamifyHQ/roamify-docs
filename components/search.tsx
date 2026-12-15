@@ -17,12 +17,20 @@ import {
 import { useI18n } from 'fumadocs-ui/contexts/i18n';
 import { useDocsSearch } from 'fumadocs-core/search/client';
 import { staticClient } from 'fumadocs-core/search/client/orama-static';
-import { useMemo, useState } from 'react';
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useSiteString } from '@/components/site-strings';
 import { defaultLanguage, localizeHref } from '@/lib/i18n';
 import { searchTags, type SearchTag } from '@/lib/search-tags';
 
 const from = '/api/search/';
+const fromOf = (locale: string) => (locale === defaultLanguage ? from : `${from}${locale}/`);
+
+/** Whether the page's language has its own search index (a real translation of at least one page). */
+const LocalIndex = createContext(false);
+
+export function SearchIndexProvider({ value, children }: { value: boolean; children: ReactNode }) {
+  return <LocalIndex.Provider value={value}>{children}</LocalIndex.Provider>;
+}
 
 type SearchClient = ReturnType<typeof staticClient>;
 type Result = Awaited<ReturnType<SearchClient['search']>>[number];
@@ -33,7 +41,7 @@ const translatedPages = new Map<string, Promise<Set<string>>>();
 function pagesIn(locale: string): Promise<Set<string>> {
   let pages = translatedPages.get(locale);
   if (!pages) {
-    const all = staticClient({ locale, from, search: { limit: 100_000 } });
+    const all = staticClient({ locale, from: fromOf(locale), search: { limit: 100_000 } });
     pages = Promise.resolve(all.search('')).then(
       (items) => new Set(items.filter((item) => item.type === 'page').map((item) => item.url)),
     );
@@ -48,16 +56,16 @@ const pathOf = (url: string) => url.replace(/#.*$/, '');
  * Outside English, search the locale's index first, then English for the pages it has no
  * translation of, opened under the locale's prefix so the reader stays in their language.
  */
-function localeClient(locale: string, tag: string | undefined): SearchClient {
-  const local = staticClient({ locale, tag, from });
+function localeClient(locale: string, tag: string | undefined, hasIndex: boolean): SearchClient {
+  const local = hasIndex ? staticClient({ locale, tag, from: fromOf(locale) }) : null;
   const english = staticClient({ locale: defaultLanguage, tag, from });
   return {
-    deps: [locale, tag],
+    deps: [locale, tag, hasIndex],
     async search(query) {
       const [own, fallback, translated] = await Promise.all([
-        local.search(query),
+        local ? local.search(query) : [],
         english.search(query),
-        pagesIn(locale),
+        local ? pagesIn(locale) : new Set<string>(),
       ]);
       const rest: Result[] = [];
       for (const item of fallback) {
@@ -80,16 +88,17 @@ function TagLabel({ tag }: { tag: SearchTag }) {
 }
 
 /**
- * Search in the browser, over the Orama index that app/api/search prerenders at build time.
+ * Search in the browser, over the Orama indexes that app/api/search prerenders at build time.
  * The trailing slash matches `trailingSlash: true`, so the index loads without a redirect. The pills
  * under the results narrow it to Guides or the API reference; with neither picked, it searches both.
  */
 export default function CustomSearchDialog(props: SharedProps) {
   const { locale = defaultLanguage } = useI18n();
+  const hasIndex = useContext(LocalIndex);
   const [tag, setTag] = useState<string | undefined>();
   const client = useMemo(
-    () => (locale === defaultLanguage ? staticClient({ locale, tag, from }) : localeClient(locale, tag)),
-    [locale, tag],
+    () => (locale === defaultLanguage ? staticClient({ locale, tag, from }) : localeClient(locale, tag, hasIndex)),
+    [locale, tag, hasIndex],
   );
   const search = useDocsSearch({ client });
 

@@ -1,0 +1,698 @@
+---
+title: "eSIM 관리"
+sidebarTitle: "eSIM"
+description: "주문 후 eSIM 프로필을 생성하고, eSIM을 조회하고, 데이터 사용량을 확인하고, 호환 충전 패키지를 찾고, 패키지 이력을 보고, SMS를 보냅니다."
+---
+
+[eSIM 주문](/esims/orders#create-esim-order)을 넣은 후 이 엔드포인트를 사용하세요. 주문한 각 eSIM을 고객이 설치할 수 있는 프로필로 만든 다음, eSIM을 조회하고, 사용량을 추적하고, 충전 패키지를 찾을 수 있습니다.
+
+<Callout type="idea">
+API 레퍼런스에서 본인의 액세스 토큰으로 다음 요청을 직접 실행해 보세요:
+
+- [eSIM 목록 조회](/api-reference/esims/list-esims/)
+- [ICCID 또는 eSIM ID로 eSIM 조회](/api-reference/esims/get-esim/)
+- [eSIM 프로필 생성](/api-reference/esims/apply-esim-profile/)
+- [eSIM 사용량 조회](/api-reference/esims/get-esim-usage/)
+- [eSIM 사용량 상세 조회](/api-reference/esims/get-esim-usage-details/)
+- [eSIM 패키지 이력 조회](/api-reference/esims/get-esim-packages-history/)
+- [SMS 보내기](/api-reference/esims/send-esim-sms/)
+</Callout>
+
+## eSIM 식별 방법 [#how-esims-are-identified]
+
+eSIM을 가리키는 ID는 세 가지입니다. 아래 각 엔드포인트에 어떤 ID를 받는지 적혀 있습니다.
+
+| ID | 출처 | 용도 |
+| --- | --- | --- |
+| `esimId` | 주문할 때 Roamify가 eSIM마다 하나씩 반환합니다. | 프로필을 생성하고, 생성 시간이 초과되면 eSIM을 다시 조회합니다. |
+| `iccid` | 프로필이 생성될 때 할당됩니다. | eSIM 조회, 사용량 확인, 충전 패키지 찾기, 이력 보기, SMS 보내기에 사용합니다. |
+| `referenceId` | 주문을 생성할 때 보낸 자체 ID입니다. | 해당 주문의 모든 eSIM에 대해 프로필을 생성하거나 목록을 조회합니다. |
+
+이 페이지의 모든 엔드포인트에는 `Authorization: Bearer <token>` 헤더에 액세스 토큰이 필요합니다. [인증](/authentication)을 참조하세요. 예시는 개발 환경인 `https://api-dev.getroamify.com`을 호출합니다. 프로덕션에서는 `https://api.getroamify.com`을 사용하세요.
+
+## eSIM 프로필 생성 [#generate-esim-profile]
+주문한 eSIM의 설치 가능한 프로필(QR 코드, LPA 코드 및 빠른 설치 링크)을 생성합니다.
+
+`POST /api/esim/apply`
+
+`esimId`와 `referenceId` 중 **정확히 하나**를 보내세요:
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `esimId` | string | 둘 중 하나 | eSIM 하나의 프로필을 생성합니다. |
+| `referenceId` | string | 둘 중 하나 | 이 `referenceId`로 생성한 주문의 모든 eSIM 프로필을 생성합니다. 이 경우 응답은 배열입니다. |
+| `startDate` | string | 패키지의 `requirements.travelDate`가 `true`인 경우 | 고객의 여행 시작일로, `YYYY-MM-DD` 형식입니다(예: `2026-07-01`). 오늘로부터 최소 2일 이후여야 합니다. |
+
+프로필 생성에는 시간이 걸릴 수 있습니다. 제시간에 준비되지 않으면 요청이 실패하며, `esimId`로 eSIM을 다시 가져옵니다:
+
+```mermaid
+sequenceDiagram
+    participant App as 내 앱
+    participant R as Roamify
+    App->>R: esimId와 함께 POST /api/esim/apply
+    alt 프로필 준비됨
+        R-->>App: 200, eSIM과 프로필 반환
+    else 아직 처리 중이거나 시간 초과
+        R-->>App: "eSIM is still pending processing"
+        App->>R: GET /api/esim?esimId=...
+        R-->>App: 200, eSIM과 프로필 반환
+    end
+```
+
+<Callout type="warn">
+프로필 생성은 최대 90초가 걸릴 수 있습니다. 요청 시간 제한을 최소 90초로 설정하세요.
+</Callout>
+
+<Callout type="error">
+요청 시간이 초과되거나 "eSIM is still pending processing" 메시지와 함께 실패하면 다시 주문하지 마세요. [eSIM ID로 eSIM 조회](#get-esim-by-esimid)로 eSIM을 가져오세요.
+</Callout>
+
+### 요청 예시 [#usage---generate-esim-profile]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/esim/apply', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' }),
+  signal: AbortSignal.timeout(90_000),
+});
+const { data: esim } = await response.json();
+```
+
+### esimId 사용 시 응답 예시 [#sample-response-with-esimid]
+`data`는 [eSIM 객체](#the-esim-object)입니다. 고객이 설치할 수 있도록 `esim.qrCodeUrl` 또는 `esim.iosQuickInstall` 및 `esim.androidQuickInstall` 링크를 제공하세요. 호스팅된 페이지로 공유하려면 [eSIMs Link](/esims/esims-link)를 사용하세요.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "iccid": "894000000000029365",
+    "status": "READY",
+    "activation": "first-use",
+    "withTopUp": true,
+    "withHotspot": true,
+    "withDataRoaming": true,
+    "withDestinationInstall": false,
+    "withUsageCheck": true,
+    "esim": {
+      "status": "READY",
+      "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+      "smdpAddress": "lpa.roamify.com",
+      "activationCode": "TEST",
+      "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+      "pin": "",
+      "puk": "",
+      "number": "",
+      "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+      "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+    },
+    "apn": {
+      "apnAutomatic": true,
+      "apnName": "",
+      "apnUsername": "",
+      "apnPassword": ""
+    },
+    "data": {
+      "isUnlimited": false
+    },
+    "call": {
+      "withCall": false,
+      "callType": "all"
+    },
+    "sms": {
+      "withSMS": false,
+      "smsType": "all"
+    },
+    "requirements": {
+      "travelDate": false
+    },
+    "notes": [],
+    "createdAt": 1731837539,
+    "updatedAt": 1731837987,
+    "expiredAt": 1763373985
+  }
+}
+```
+
+### referenceId 사용 시 응답 예시 [#sample-response-with-referenceid-array-of-esims]
+`referenceId`를 사용하면 `data`는 주문의 eSIM마다 하나의 [eSIM 객체](#the-esim-object)가 들어 있는 배열입니다. 아래 객체는 줄여서 표시했으며, 실제로는 각 객체에 위에 표시된 모든 필드가 들어 있습니다.
+
+```json
+{
+  "status": "success",
+  "data": [
+    { "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec", "iccid": "894000000000029365", "status": "READY" }
+  ]
+}
+```
+
+### 오류 [#errors-generate-esim-profile]
+- `{ "error": "..." }`와 함께 `400`: `esimId`와 `referenceId`를 둘 다 보냈거나 둘 다 보내지 않았습니다.
+- `404`: ID와 일치하는 eSIM 또는 주문이 계정에 없습니다.
+- "eSIM is still pending processing": 프로필이 아직 준비되지 않았습니다. [eSIM ID로 eSIM 조회](#get-esim-by-esimid)로 가져오세요.
+- "This eSIM requires a travel start date": 패키지에 `startDate`가 필요한데 없거나 `YYYY-MM-DD` 형식이 아닙니다. 오늘로부터 2일 미만 이후인 `startDate`도 거부됩니다.
+
+## eSIM 객체 [#the-esim-object]
+
+eSIM 프로필 생성, ICCID로 eSIM 조회, eSIM ID로 eSIM 조회, eSIM 목록 조회는 모두 이 형식으로 eSIM을 반환합니다.
+
+| 필드 | 유형 | 설명 |
+| --- | --- | --- |
+| `id` | string | `esimId`입니다. |
+| `iccid` | string | eSIM의 ICCID입니다. |
+| `status` | string | `NEW`, `READY`, `INSTALLED`, `REVOKED`, `EXPIRED` 또는 `UNKNOWN`입니다. |
+| `activation` | string | 유효 기간이 시작되는 시점입니다(예: `first-use`). |
+| `withTopUp` | boolean | eSIM을 충전할 수 있는지 여부입니다. |
+| `withHotspot`, `withDataRoaming`, `withDestinationInstall` | boolean | 패키지 기능입니다. |
+| `withUsageCheck` | boolean | [사용량](#get-esim-usage)을 확인할 수 있는지 여부입니다. `false`이면 `notes`에 대신 해야 할 일이 설명되어 있습니다. |
+| `esim` | object | 설치 가능한 프로필입니다: `status`(아직 생성 중이면 `PENDING`), `lpaCode`, `smdpAddress`, `activationCode`, `qrCodeUrl`, `pin`, `puk`, `number`, `iosQuickInstall`, `androidQuickInstall`. |
+| `apn` | object | APN 설정입니다: `apnAutomatic`, `apnName`, `apnUsername`, `apnPassword`. |
+| `data` | object | `isUnlimited`입니다. |
+| `call`, `sms` | object | `withCall`과 `callType`, `withSMS`와 `smsType`입니다. |
+| `requirements` | object | 프로필을 생성할 때 패키지에 필요한 항목입니다(예: `travelDate`). |
+| `notes` | array | 이 eSIM에 대한 추가 안내입니다. 고객에게 보여 주세요. |
+| `createdAt`, `updatedAt`, `expiredAt` | number | 초 단위 Unix 타임스탬프입니다. |
+
+## ICCID로 eSIM 조회 [#get-esim-by-iccid]
+ICCID로 eSIM 하나를 조회합니다.
+
+`GET /api/esim`
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `iccid` | string | 예(`esimId`를 보내지 않는 경우) | eSIM의 ICCID입니다. |
+
+<Callout type="warn">
+`GET /api/esim`은 `iccid` 또는 `esimId` 중 하나만 받으며, 둘 다 받지 않습니다.
+</Callout>
+
+### 요청 예시 [#usage---fetch-an-esim]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: esim } = await response.json();
+```
+
+### 응답 예시 [#sample-response-4]
+`data`는 [eSIM 객체](#the-esim-object)입니다. `404`는 해당 ICCID를 가진 eSIM이 계정에 없다는 뜻입니다.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "iccid": "894000000000029365",
+    "status": "READY",
+    "activation": "first-use",
+    "withTopUp": true,
+    "withHotspot": true,
+    "withDataRoaming": true,
+    "withDestinationInstall": false,
+    "withUsageCheck": true,
+    "esim": {
+      "status": "READY",
+      "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+      "smdpAddress": "lpa.roamify.com",
+      "activationCode": "TEST",
+      "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+      "pin": "",
+      "puk": "",
+      "number": "",
+      "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+      "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+    },
+    "apn": {
+      "apnAutomatic": true,
+      "apnName": "",
+      "apnUsername": "",
+      "apnPassword": ""
+    },
+    "data": {
+      "isUnlimited": false
+    },
+    "call": {
+      "withCall": false,
+      "callType": "all"
+    },
+    "sms": {
+      "withSMS": false,
+      "smsType": "all"
+    },
+    "requirements": {
+      "travelDate": false
+    },
+    "notes": [],
+    "createdAt": 1731837539,
+    "updatedAt": 1731838043,
+    "expiredAt": 1732442794
+  }
+}
+```
+
+## eSIM ID로 eSIM 조회 [#get-esim-by-esimid]
+`esimId`로 eSIM 하나를 조회합니다. [eSIM 프로필 생성](#generate-esim-profile)의 시간이 초과되거나 "eSIM is still pending processing"을 반환할 때 복구하는 데 사용합니다.
+
+`GET /api/esim`
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `esimId` | string | 예(`iccid`를 보내지 않는 경우) | eSIM의 ID입니다. |
+
+프로필이 아직 생성 중이면 요청은 잠시 동안 기다립니다. 그래도 준비되지 않으면 요청은 "eSIM is still pending processing"과 함께 실패합니다. 몇 초 기다린 후 다시 시도하세요. 프로필을 생성한 적이 없으면 요청이 실패하며 먼저 [eSIM 프로필 생성](#generate-esim-profile)을 호출하라고 안내합니다.
+
+### 요청 예시 [#usage---fetch-an-esim-by-esim-id]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim?esimId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const esimId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+const response = await fetch(
+  `https://api-dev.getroamify.com/api/esim?esimId=${encodeURIComponent(esimId)}`,
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: esim } = await response.json();
+```
+
+### 응답 예시 [#sample-response-5]
+응답은 [ICCID로 eSIM 조회](#sample-response-4)와 같습니다.
+
+## eSIM 목록 조회 [#get-esims-list]
+계정의 eSIM 또는 주문 하나의 모든 eSIM을 나열합니다.
+
+`GET /api/esims`
+
+모든 매개변수는 선택 사항입니다.
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `status` | string | 아니요 | 이 상태의 eSIM만 반환합니다: `NEW`(아직 처리되지 않음), `READY`(다운로드 준비됨), `INSTALLED`, `REVOKED`, `EXPIRED` 또는 `UNKNOWN`. |
+| `limit` | number | 아니요 | 반환할 최대 eSIM 수입니다. 기본값은 `50`입니다. |
+| `referenceId` | string | 아니요 | 이 `referenceId`로 생성한 주문의 eSIM만 반환합니다. |
+
+<Callout type="warn">
+응답 형식은 `referenceId`에 따라 달라집니다:
+
+- 없으면 `data`는 [eSIM 객체](#the-esim-object)의 배열입니다. 아직 프로필이 생성되지 않은(ICCID가 없는) eSIM은 제외되므로 `limit`보다 적은 eSIM을 받을 수 있습니다.
+- 있으면 `status`와 `limit`은 무시되고 `data`는 주문의 모든 eSIM이 들어 있는 객체 `{ "esims": [ ... ] }`입니다. 알 수 없는 `referenceId`는 `404` "Order not found"를 반환합니다.
+</Callout>
+
+### 요청 예시 [#usage---fetch-a-list-of-esims]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esims?status=READY&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const params = new URLSearchParams({ status: 'READY', limit: '20' });
+const response = await fetch(`https://api-dev.getroamify.com/api/esims?${params}`, {
+  headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` },
+});
+const { data: esims } = await response.json();
+```
+
+### 응답 예시 [#sample-response-6]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+      "iccid": "894000000000029365",
+      "status": "READY",
+      "activation": "first-use",
+      "withTopUp": true,
+      "withHotspot": true,
+      "withDataRoaming": true,
+      "withDestinationInstall": false,
+      "withUsageCheck": true,
+      "esim": {
+        "status": "READY",
+        "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+        "smdpAddress": "lpa.roamify.com",
+        "activationCode": "TEST",
+        "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+        "pin": "",
+        "puk": "",
+        "number": "",
+        "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+        "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+      },
+      "apn": {
+        "apnAutomatic": true,
+        "apnName": "",
+        "apnUsername": "",
+        "apnPassword": ""
+      },
+      "data": {
+        "isUnlimited": false
+      },
+      "call": {
+        "withCall": false,
+        "callType": "all"
+      },
+      "sms": {
+        "withSMS": false,
+        "smsType": "all"
+      },
+      "requirements": {
+        "travelDate": false
+      },
+      "notes": [],
+      "createdAt": 1731837539,
+      "updatedAt": 1731838043,
+      "expiredAt": 1732442794
+    }
+  ]
+}
+```
+
+## eSIM 사용량 조회 [#get-esim-usage]
+eSIM에 남은 데이터, SMS, 음성 통화량을 확인합니다.
+
+`GET /api/esim/usage`
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `iccid` | string | 예 | eSIM의 ICCID입니다. |
+
+<Callout type="warn">
+먼저 eSIM의 `withUsageCheck`를 확인하세요. `false`이면 API로 사용량을 확인할 수 없으며, eSIM의 `notes`에 고객이 사용량을 확인하는 방법이 설명되어 있습니다.
+</Callout>
+
+폴링 대신 사용량 알림을 받으려면 [eSIM 사용량 이벤트](/webhooks/types/esim-usage)를 참조하세요.
+
+### 요청 예시 [#usage---fetch-esim-usage]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: usage } = await response.json();
+```
+
+### 응답 예시 [#sample-response]
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
+    "iccid": "894000000000029365",
+    "status": "INSTALLED",
+    "startedAt": 1732442794,
+    "expiredAt": 1732442794,
+    "allowedData": 1024,
+    "remainingData": 924,
+    "allowedSms": 0,
+    "remainingSms": 0,
+    "allowedVoice": 0,
+    "remainingVoice": 0
+  }
+}
+```
+
+| 필드 | 설명 |
+| --- | --- |
+| `startedAt`, `expiredAt` | 유효 기간의 시작과 끝으로, 초 단위 Unix 타임스탬프입니다. |
+| `allowedData`, `remainingData` | 패키지에 포함된 데이터와 남은 데이터입니다. |
+| `allowedSms`, `remainingSms` | 포함된 SMS와 남은 SMS입니다. |
+| `allowedVoice`, `remainingVoice` | 포함된 음성 통화량과 남은 음성 통화량입니다. |
+
+사용량을 읽을 수 없으면 요청은 "Usage not available or found"와 함께 실패합니다. eSIM이 데이터를 모두 사용했거나 eSIM을 찾을 수 없는 경우입니다.
+
+## eSIM 사용량 상세 조회 [#get-esim-usage-details]
+[eSIM 사용량 조회](#get-esim-usage)와 같은 사용량에 더해 일별 및 위치별 데이터 사용량을 조회합니다.
+
+`GET /api/esim/usage/details`
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `iccid` | string | 예 | eSIM의 ICCID입니다. |
+
+위의 `withUsageCheck` 규칙이 여기에도 적용됩니다.
+
+### 요청 예시 [#usage---fetch-esim-usage-1]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage/details?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/usage/details?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: usage } = await response.json();
+```
+
+### 응답 예시 [#sample-response-1]
+`dataUsages`는 사용한 데이터를 `date`(`YYYYMMDD`)와 `location`별로 나열합니다.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
+    "iccid": "894000000000029365",
+    "status": "INSTALLED",
+    "startedAt": 1732442794,
+    "expiredAt": 1732442794,
+    "allowedData": 1024,
+    "remainingData": 924,
+    "allowedSms": 0,
+    "remainingSms": 0,
+    "allowedVoice": 0,
+    "remainingVoice": 0,
+    "dataUsages": [
+      {
+        "date": "20250102",
+        "usage": 10000,
+        "location": "United Kingdom"
+      },
+      {
+        "date": "20250103",
+        "usage": 20000,
+        "location": "United Kingdom"
+      }
+    ]
+  }
+}
+```
+
+## eSIM 호환 충전 패키지 조회 [#get-esim-compatible-top-ups]
+eSIM에 추가할 수 있는 충전 패키지를 나열합니다. 반환된 `packageId`를 [충전 주문 생성](/esims/orders#create-top-up-order)에 전달하세요. 전체 흐름은 [충전 흐름](/esims/topup-flow)을 참조하세요.
+
+`GET /api/esim/topup/packages`
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `iccid` | string | 예 | eSIM의 ICCID입니다. |
+| `days` | number | 아니요 | 정확히 이 일수 동안 유효한 패키지만 반환합니다. |
+| `gbs` | number | 아니요 | 데이터가 정확히 이 용량(GB)인 패키지만 반환합니다. |
+| `isUnlimited` | boolean | 아니요 | `true`를 보내면 무제한 패키지만 반환합니다. |
+| `packageId` | string | 아니요 | 이 ID의 패키지만 반환합니다. 특정 패키지가 eSIM에 맞는지 확인할 때 사용하세요. |
+
+`data` 배열이 비어 있으면 이 eSIM에 맞는 충전 패키지가 없다는 뜻입니다.
+
+### 요청 예시 [#usage---fetch-compatible-top-ups]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: topups } = await response.json();
+```
+
+### 응답 예시 [#sample-response-2]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "plan": "data-only",
+      "activation": "first-use",
+      "day": 7,
+      "price": 5,
+      "withHotspot": true,
+      "withTopUp": true,
+      "withDataRoaming": true,
+      "withDestinationInstall": false,
+      "withUsageCheck": true,
+      "apn": {
+        "apnAutomatic": true,
+        "apnName": "globaldata",
+        "apnUsername": "",
+        "apnPassword": ""
+      },
+      "data": {
+        "isUnlimited": false,
+        "dataAmount": 1024,
+        "dataUnit": "MB"
+      },
+      "call": {
+        "withCall": false,
+        "callType": "all",
+        "callAmount": -1,
+        "callUnit": ""
+      },
+      "sms": {
+        "withSMS": false,
+        "smsType": "all",
+        "smsAmount": -1,
+        "smsUnit": ""
+      },
+      "requirements": {
+        "travelDate": false
+      },
+      "notes": []
+    }
+  ]
+}
+```
+
+## eSIM 패키지 이력 조회 [#get-esim-packages-history]
+eSIM에 적용된 패키지를 나열합니다.
+
+`GET /api/esim/history`
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `iccid` | string | 예 | eSIM의 ICCID입니다. |
+
+### 요청 예시 [#usage---fetch-esim-packages-history]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/history?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/history?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: history } = await response.json();
+```
+
+### 응답 예시 [#sample-response-3]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "type": "esim",
+      "price": 5,
+      "currency": "USD",
+      "createdAt": 1731837535,
+      "updatedAt": 1731837539
+    }
+  ]
+}
+```
+
+## SMS 보내기 [#send-sms]
+eSIM으로 문자 메시지를 보냅니다.
+
+`POST /api/esim/sms`
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `iccid` | string | 예 | eSIM의 ICCID입니다. |
+| `message` | string | 예 | 보낼 텍스트입니다. |
+
+모든 eSIM이 SMS를 받을 수 있는 것은 아닙니다. SMS를 지원하지 않는 eSIM이나 목적지의 경우 요청은 그 사실을 알려 주는 메시지와 함께 실패합니다.
+
+### 요청 예시 [#usage---send-sms]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/sms' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "message": "Hello Customer!"
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/esim/sms', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ iccid: '894000000000029365', message: 'Hello Customer!' }),
+});
+const result = await response.json();
+```
+
+### 응답 예시 [#example-response]
+
+```json
+{
+  "status": "success",
+  "message": "SMS sent to eSIM with ICCID 894000000000029365 successfully"
+}
+```
+
+## 오류 [#errors]
+이 엔드포인트의 오류는 `{ "message": "...", "status": "failed" }` 형식입니다. `message`를 읽어 무엇이 잘못되었는지 확인하세요.
+
+- 매개변수 규칙을 어긴 요청(필수 매개변수 누락, 또는 `GET /api/esim`에 `iccid`와 `esimId`를 모두 보낸 경우)은 대신 `{ "error": "..." }`와 함께 `400`을 반환합니다.
+- `404`는 보낸 ID와 일치하는 eSIM이 계정에 없다는 뜻입니다.
+- `401`, `403`, `429`는 인증 오류입니다. [인증](/authentication)을 참조하세요.

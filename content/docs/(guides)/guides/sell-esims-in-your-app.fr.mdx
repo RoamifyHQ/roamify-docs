@@ -1,0 +1,87 @@
+---
+title: "Comment vendre des eSIM dans votre application"
+sidebarTitle: "Vendre des eSIM dans votre application"
+description: "Guide pas à pas pour vendre des eSIM de voyage dans votre application avec l'API Roamify : trouver un forfait, commander, générer le profil, le partager et suivre la consommation."
+---
+
+Ce guide vous présente le chemin le plus court entre un jeton d'accès et une eSIM que votre client peut installer. Il utilise les mêmes endpoints que les pages de référence : suivez les liens pour le détail de chaque champ et de chaque réponse.
+
+```mermaid
+sequenceDiagram
+    participant App as Votre application
+    participant API as API Roamify
+    participant C as Client
+    App->>API: GET /api/esim/packages
+    API-->>App: Forfaits
+    App->>API: POST /api/esim/order
+    API-->>App: Commande avec un esimId par eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Profil eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: Lien d'installation et code d'accès
+    App->>C: Envoi du lien d'installation
+    API--)App: Webhooks de statut et de consommation
+```
+
+## Avant de commencer [#before-you-start]
+
+1. Inscrivez-vous sur le [Partner Portal Roamify](https://partner.getroamify.com/sign-up) et copiez votre jeton d'accès depuis **API Keys** (le Partner Portal l'appelle une API Key).
+2. Développez sur l'environnement de développement, `https://api-dev.getroamify.com`. Passez à `https://api.getroamify.com` lors de la mise en service.
+3. Envoyez `Authorization: Bearer <token>` avec chaque requête. Consultez [Authentification](/authentication).
+
+## 1. Trouver le forfait [#1-find-the-package]
+
+Appelez [`GET /api/esim/countries`](/esims/countries) pour lister les destinations que vous pouvez vendre. Interrogez ensuite [`GET /api/esim/packages`](/esims/packages), en transmettant un `name` renvoyé comme `country` ou un `code` renvoyé comme `countryCode`.
+
+Les forfaits sont paginés : transmettez `page` et `pageSize`, et parcourez les pages lorsque vous avez besoin du catalogue complet. Vous pouvez aussi filtrer par `geography`, `days`, `gbs` et `isUnlimited`. Conservez le `packageId` du forfait choisi par votre client.
+
+Pour afficher les prix dans la devise de votre client, utilisez l'[API des taux de change](/exchange-rates/overview).
+
+## 2. Passer la commande [#2-place-the-order]
+
+Vous pouvez commander de deux façons. Les deux prennent un tableau `items` de `{ packageId, quantity }` et un `referenceId` facultatif que vous définissez vous-même.
+
+| | Commande, puis génération | Commande instantanée |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, puis `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Appels | Deux | Un seul : la réponse contient déjà les eSIM |
+| À utiliser lorsque | Vous souhaitez générer l'eSIM plus tard, ou le forfait nécessite une date de voyage | Vous souhaitez obtenir l'eSIM immédiatement |
+| Remarques | Renvoie l'`esimId` de chaque eSIM, que vous transmettez à `/apply` | Définissez un délai d'expiration côté client d'au moins 60 secondes, car le délai de traitement varie selon ce que vous commandez |
+
+Les commandes sont réglées à partir de votre solde partenaire. Consultez-le avec [`GET /api/balance`](/esims/balance), ou abonnez-vous aux [webhooks de solde partenaire](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Envoyez un `referenceId` avec chaque commande. Il doit être unique parmi vos commandes (une répétition renvoie `409`), et vous pouvez retrouver la commande avec `GET /api/esim/order?referenceId=...`. Si une requête expire, recherchez la commande avant de la renvoyer. Consultez [Nouvelles tentatives et idempotence](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Générer le profil eSIM [#3-generate-the-esim-profile]
+
+Ignorez cette étape si vous avez utilisé la commande instantanée.
+
+Sinon, appelez [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) avec l'`esimId` issu des articles de la commande, ou avec le `referenceId` de la commande pour générer toutes ses eSIM en une seule fois. La réponse contient le profil eSIM.
+
+Si le forfait nécessite une date de voyage (`requirements.travelDate` vaut `true`), envoyez aussi `startDate` au format `YYYY-MM-DD`. La commande instantanée n'accepte pas de `startDate` : utilisez donc la commande suivie de la génération pour ces forfaits. Si vous passez malgré tout une commande instantanée pour l'un d'eux, la commande est tout de même créée : la réponse `400` contient un objet `recovery` avec l'`orderId` et le `referenceId`, et vous finalisez avec `POST /api/esim/apply`.
+
+## 4. Remettre l'eSIM au client [#4-give-the-customer-the-esim]
+
+Créez un lien d'installation avec [`POST /api/esim/link`](/esims/esims-link) et envoyez-le à votre client. La réponse contient le lien, un code d'accès et une URL de partage WhatsApp prête à l'emploi.
+
+Pour vérifier si le téléphone de votre client prend en charge l'eSIM, utilisez [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Suivre la consommation et recharger [#5-track-usage-and-top-up]
+
+Consultez les données restantes avec `GET /api/esim/usage?iccid=...`, et le détail jour par jour avec `GET /api/esim/usage/details?iccid=...`. Consultez [eSIM](/esims/esims).
+
+Lorsque votre client a besoin de plus de données, suivez le [processus de recharge](/esims/topup-flow). La recharge ne fonctionne que pour les eSIM qui la prennent en charge (`withTopUp` vaut `true`).
+
+## 6. Écouter les événements [#6-listen-for-events]
+
+Plutôt que d'interroger l'API à intervalles réguliers, configurez une URL de webhook et laissez Roamify vous notifier. Roamify envoie des événements signés pour le [statut eSIM](/webhooks/types/esim-status), la [consommation eSIM](/webhooks/types/esim-usage), le [solde partenaire](/webhooks/types/partner-balance), les [commandes d'affiliation](/webhooks/types/affiliate-orders) et les [remboursements](/webhooks/types/refund). Consultez [Webhooks](/webhooks/overview).
+
+Vérifiez chaque requête avec l'en-tête `X-Roamify-Signature` (HMAC-SHA256) et répondez `200 OK` dans les 3 secondes. Consultez [Vérification des webhooks](/webhooks/verification).
+
+## En cas de problème [#if-something-goes-wrong]
+
+- Recherchez le statut et le message dans [Erreurs de l'API](/errors).
+- Si votre client ne peut pas utiliser l'eSIM, déposez une [demande de remboursement](/esims/refunds). Le support Roamify l'examine, et le remboursement n'a lieu qu'après approbation.
+- Pour toute autre question, écrivez à [support@getroamify.com](mailto:support@getroamify.com) ou consultez la [FAQ](/faq).

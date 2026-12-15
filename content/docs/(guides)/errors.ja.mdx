@@ -1,0 +1,153 @@
+---
+title: "API エラー"
+description: "HTTP ステータスとモジュール別の Roamify API エラー: レスポンス形式、認証、eSIM の注文、返金、バウチャー、保険のエラーと、再試行すべきエラー。"
+---
+
+このページでは、Roamify API のエラーをモジュール別にまとめています。受け取ったエラーを調べ、次にどうするかを判断するために利用してください。各モジュールのページにも、エンドポイントと合わせてエラーを記載しています。
+
+## エラーの読み方 [#reading-an-error]
+
+すべてのエラーには、`4xx` または `5xx` の範囲の HTTP ステータスコードがあります。まずステータスで分岐し、メッセージは人間が読むためのテキストとして扱ってください。本文は次の 3 つの形式のいずれかです。
+
+| 形式 | 発生条件 | 例 |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | ほとんどのエラー。 | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | [返金エンドポイント](/esims/refunds#errors)のすべてのエラー。`code` で分岐してください。 | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | エンドポイントの実行前にクエリパラメータや本文フィールドの検証に失敗した場合（`400`）、または予期しないサーバーエラーの場合（`500`）。 | `{ "error": "\"packageId\" is required" }` |
+
+以下の表のメッセージは、誤字も含めて API が送信するとおりに引用しています。
+
+## 再試行すべきエラー [#which-errors-to-retry]
+
+| HTTP | 意味 | 対処方法 |
+| --- | --- | --- |
+| `400`、`404`、`422` | リクエスト自体に問題がある。 | リクエストを修正します。変更せずに再送信しても同じエラーが返ります。 |
+| `401`、`403` | トークンがない、無効である、またはこの操作を行う権限がない。 | トークンを修正するか、機能の有効化をサポートに依頼します。[認証エラー](#authentication-errors)を参照してください。 |
+| `409` | リソースがリクエストと矛盾する状態にある（例: `referenceId` がすでに使用されている）。 | 再試行する前にメッセージを確認します。多くの場合、以前の試行がすでに成功しています。 |
+| `429` | 使用上限またはレート制限に達した。 | 待機してから、バックオフを入れて再試行します。 |
+| `500`、`503` | Roamify 側の一時的な障害。 | バックオフを入れて再試行し、解消しない場合はサポートにお問い合わせください。 |
+| `502` | `POST /api/insurance/apply` のみ: 保険契約の発行に失敗した。 | メッセージに、時間をおいて再試行すべきか、旅行者の情報を確認すべきかが示されます。再試行する前に保険契約を確認してください。 |
+
+何かを作成するリクエストを再試行すると、二重に作成される可能性があります。注文、バウチャーのバッチ、保険契約を再試行する前に、[再試行と冪等性](/guides/retries-and-idempotency)を読んでください。
+
+## 認証エラー [#authentication-errors]
+
+これらは、認証が必要なすべてのエンドポイントで発生する可能性があります。[認証](/authentication#response-and-error-handling)を参照してください。
+
+| HTTP | メッセージ | 対処方法 |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | `Authorization: Bearer <token>` を送信します。ヘッダーがない、形式が正しくない、またはトークンが無効化されています。 |
+| `404` | API key not found, please make sure you have provided a valid API key | トークンが認識されていません。入力ミスがないか確認し、現在のトークンを使用してください。ローテーションしたトークンは直ちに使えなくなります。 |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | トークンは有効ですが、このエンドポイントを使用する権限がありません。使用できるはずの場合は、サポートにお問い合わせください。 |
+| `429` | API key usage exceeded or rate limited, please try again later | 待機してから、バックオフを入れて再試行します。 |
+
+## eSIM の注文エラー [#esim-order-errors]
+
+[注文](/esims/orders)の `POST /api/esim/order`、`POST /api/esim/order/instant`、`POST /api/esim/order/topup`、`GET /api/esim/order` から返されます。
+
+| HTTP | メッセージ |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+渡航開始日のエラーは、`startDate` を指定できないインスタント注文で発生します。この時点で注文はすでに作成されているため、レスポンスには `orderId`、`referenceId`、ヒントを含む `recovery` オブジェクトも含まれます。再度注文するのではなく、`startDate` を指定して [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) で eSIM を生成してください。
+
+## 返金エラー [#refund-errors]
+
+[返金](/esims/refunds#errors)から返されます。`code` で分岐してください。
+
+| HTTP | `code` | 意味 |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | パラメータがない、または無効。例: `iccid` と `esimId` の両方を指定した、またはどちらも指定しなかった、一括エントリが 20 件を超えた、`limit` が無効である。 |
+| `400` | `REFUND_INVALID_REASON` | `reason` が対応している理由のいずれでもない。 |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` が `OTHER` で、10 文字以上の `notes` がない。 |
+| `404` | `ESIM_NOT_FOUND` | その `iccid` または `esimId` を持つ eSIM があなたのアカウントにない。 |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | `refundId`、`esimId`、`iccid` に一致するリクエストがない。 |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM にはすでに開いているリクエストがある。本文にその `refundId` が含まれます。 |
+| `409` | `REFUND_INVALID_STATUS` | キャンセルできるのは `PENDING` のリクエストのみ。 |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM は返金できない。理由は `reasons` に一覧表示されます（例: `ESIM_ALREADY_REFUNDED`）。 |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | 対応しているのは `esim` のみ。 |
+| `500` | `REFUND_CREATE_FAILED`、`REFUND_GET_FAILED`、`REFUND_CANCEL_FAILED`、`REFUND_SERVICE_NOT_CONFIGURED` | 一時的な障害。時間をおいて再試行してください。 |
+
+返金エンドポイントの認証エラーにも `code` が含まれます: `UNAUTHORIZED`、`API_KEY_NOT_FOUND`、`API_KEY_FORBIDDEN`、`API_KEY_USAGE_EXCEEDED`。
+
+## バウチャーエラー [#voucher-errors]
+
+[バウチャー](/esims/vouchers)から返されます。バウチャーのエンドポイントは、一部のパートナー向けにアクセストークンごとに有効化されます。
+
+| HTTP | メッセージ | エンドポイント |
+| --- | --- | --- |
+| `400` | "packageId" is required | バウチャーの作成 |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | バウチャーの作成 |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | バウチャーの作成 |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | バウチャーの一覧表示 |
+| `400` | "limit" must be greater than or equal to 1 | バウチャーの一覧表示 |
+| `401` | Unauthorized, please make sure your have provided the correct api key | すべてのバウチャーエンドポイント |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | すべてのバウチャーエンドポイント |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | バウチャーの作成 |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | 取得、コードによる取得、取り消し |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | バウチャーの作成 |
+| `409` | Voucher has already been redeemed and can no longer be revoked | 取り消し |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | 取り消し |
+| `500` | Failed to create, get or revoke vouchers, please try again later | すべてのバウチャーエンドポイント |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | バウチャーの作成 |
+
+引用符で囲まれた `400` のメッセージは検証エラーのため、`error` フィールドで返されます。他のパートナーに属するバウチャーを指定すると、`403` ではなく `404` が返ります。
+
+## 保険のエラー [#insurance-errors]
+
+[保険の注文](/insurance/orders#errors)、[保険契約](/insurance/policies#errors)、[パッケージ](/insurance/packages#errors)から返されます。保険は、サウジアラビアの国民または居住者である旅行者が利用できます。
+
+### 注文 [#orders]
+
+| HTTP | メッセージ |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+保険の注文エンドポイントで eSIM の注文 ID を指定すると、注文が存在していても `404` が返ります。
+
+### 保険契約の発行と取得 [#applying-and-reading-policies]
+
+| HTTP | メッセージ |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+他のパートナーに属する保険契約を指定すると、`403` ではなく `404` が返ります。
+
+### パッケージ [#packages]
+
+| HTTP | メッセージ |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

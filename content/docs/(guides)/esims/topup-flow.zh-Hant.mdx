@@ -1,0 +1,119 @@
+---
+title: "加值流程"
+sidebarTitle: "加值流程"
+description: "為客戶既有的 eSIM 加購數據：確認其支援加值、選擇相容的方案、建立加值訂單並確認結果。"
+---
+
+<Callout type="idea">
+您可以在 API 參考中使用自己的存取權杖即時試用以下請求：
+
+- [取得 eSIM 相容的加值方案](/api-reference/esims/get-compatible-top-up-packages/)
+- [建立加值訂單](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+當客戶已擁有 Roamify eSIM，且需要更多數據或天數時，請依照此流程操作。加值會為既有的 eSIM 加入方案，且該 eSIM 的 ICCID 維持不變。
+
+## 何時使用此流程 [#when-to-use-this-flow]
+請在以下條件全部成立時使用：
+
+- 已產生 eSIM 設定檔。若尚未產生，請先呼叫 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile)。
+- eSIM 支援加值：`withTopUp` 為 `true`。您可以在銷售前從方案資訊中看到此值，售出後也可以從 eSIM 資訊中看到。
+- 您知道該 eSIM 的 `iccid`。此值包含在 `/apply` 與 [`GET /api/esim`](/esims/esims) 的回應中。
+
+若 eSIM 不支援加值，請改為向客戶銷售新的 eSIM。
+
+## 流程概覽 [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp 為 true？"}
+    B -- 否 --> X["提供新的 eSIM"]
+    B -- 是 --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"有任何方案？"}
+    D -- 否 --> X
+    D -- 是 --> E["POST /api/esim/order/topup"]
+    E --> F{"status 為 COMPLETED？"}
+    F -- 尚未 --> G["稍候，再 GET /api/esim/order"]
+    G --> F
+    F -- 是 --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## 逐步說明 [#step-by-step-flow]
+
+### 1. 確認 eSIM 支援加值 [#step-1-verify-esim-eligibility]
+呼叫 `GET /api/esim?iccid=...`，並確認回應中的 `withTopUp` 為 `true`。若為 `false`，請就此停止：此 eSIM 的加值訂單將會失敗。
+
+### 2. 尋找相容的加值方案 [#step-2-find-compatible-top-up-packages]
+呼叫 `GET /api/esim/topup/packages?iccid=...`。此端點只會傳回可加入此 eSIM 的方案，以陣列形式置於 `data` 中。空陣列表示此 eSIM 目前沒有可用的加值方案。
+
+| 查詢參數 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `iccid` | string | 是 | eSIM 的 ICCID。 |
+| `days` | number | 否 | 僅限有效天數恰好為此值的方案。 |
+| `gbs` | number | 否 | 僅限數據量恰好為此值的方案，以 GB 計。 |
+| `isUnlimited` | boolean | 否 | 傳送 `true` 即可只傳回無限量數據方案。 |
+| `packageId` | string | 否 | 僅限具有此 ID 的方案。 |
+
+向客戶顯示這些選項，並保留客戶所選的 `packageId`。回應欄位的說明請參閱[取得 eSIM 相容的加值方案](/esims/esims#get-esim-compatible-top-ups)。
+
+### 3. 建立加值訂單 [#step-3-create-top-up-order]
+以下列內容呼叫 `POST /api/esim/order/topup`：
+
+| 主體欄位 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `iccid` | string | 是 | 要加值的 eSIM 的 ICCID。 |
+| `packageId` | string | 是 | 您在步驟 2 中選擇的 `packageId`。 |
+| `referenceId` | string | 否 | 您為此訂單自訂的唯一 ID。強烈建議提供。 |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+訂單會從您的[帳戶餘額](/esims/balance)中扣款。完整回應請參閱[建立加值訂單](/esims/orders#create-top-up-order)。
+
+### 4. 確認訂單狀態 [#step-4-confirm-order-status]
+檢查訂單回應中的 `status`。若為 `COMPLETED`，請前往步驟 5。否則，請稍候並呼叫 `GET /api/esim/order?orderId=...`（或 `?referenceId=...`），直到訂單完成，每次呼叫之間請採用退避機制。[訂單狀態](/esims/orders#order-statuses)列於「訂單」頁面。
+
+### 5. 確認新的配額 [#step-5-confirm-updated-usage]
+呼叫 `GET /api/esim/usage?iccid=...` 確認加值後 eSIM 的數據量，並告知客戶已可使用。對於 `withUsageCheck` 為 `false` 的方案，請略過此步驟，因為這些方案無法查詢用量。
+
+## 錯誤處理 [#error-handling]
+| HTTP | 發生時機 | 處理方式 |
+| --- | --- | --- |
+| `400` | 缺少必填欄位，例如 `iccid` 或 `packageId`。 | 修正請求。 |
+| `401`, `403`, `404` | 存取權杖遺失、已停用、無權發出此呼叫，或無法辨識。 | 請參閱[驗證](/authentication#response-and-error-handling)。 |
+| `404` | 您的帳戶中不存在具有此 ICCID 的 eSIM（訊息：「eSIM not found...」）。 | 檢查 ICCID。 |
+| `409` | `referenceId` 已被使用，或您的餘額不足以支付訂單。 | 若 `referenceId` 已被使用，表示訂單已存在：請查詢該訂單，而不要重新下單。若餘額不足，請儲值。 |
+| `500` | 此 eSIM 不支援加值（訊息：「eSIM topup is unavailable for this eSIM...」）。 | 請勿重試。改為提供新的 eSIM。 |
+| `500` | 其他任何內部錯誤。 | 重試訂單之前，請先依 `referenceId` 查詢，以免重複購買加值方案。之後再以退避方式重試。 |
+
+請參閱 [API 錯誤](/errors)與[重試與冪等性](/guides/retries-and-idempotency)。
+
+## 相關端點 [#related-endpoints]
+- [管理 eSIM](/esims/esims)：查詢 eSIM、檢查用量，以及列出相容的加值方案。
+- [訂單](/esims/orders)：建立及查詢加值訂單。
+- [eSIM API 概覽](/esims/overview)：完整的整合流程。

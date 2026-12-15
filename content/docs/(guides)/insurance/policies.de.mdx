@@ -1,0 +1,455 @@
+---
+title: "Versicherungspolicen"
+sidebarTitle: "Policen"
+description: "Stellen Sie eine reservierte Versicherungspolice für einen namentlich genannten Reisenden aus und lesen Sie anschließend eine Police oder listen Sie Ihre Policen und deren Status auf."
+---
+
+Verwenden Sie diese Endpunkte, nachdem Sie [eine Versicherungsbestellung aufgegeben haben](/insurance/orders#create-insurance-order). Die Bestellung liefert Ihnen eine `policyId` pro reservierter Police. Wenden Sie jede davon mit den Daten des Reisenden an, um sie auszustellen, und lesen Sie dann die Police, um das Policendokument für Ihren Kunden zu erhalten.
+
+<Callout type="idea">
+Testen Sie diese Anfragen live in der API-Referenz, mit Ihrem eigenen Access Token:
+
+- [Versicherung anwenden](/api-reference/insurance/apply-insurance/)
+- [Versicherungspolice abrufen](/api-reference/insurance/get-insurance-policy/)
+- [Versicherungspolicen abrufen](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Berechtigung: nur Staatsangehörige und Einwohner Saudi-Arabiens.** Sie dürfen Versicherungspakete nur an Reisende verkaufen, die Staatsangehörige oder Einwohner Saudi-Arabiens sind. Die Validierung von Roamify ist bewusst lockerer als die Regeln jedes einzelnen Anbieters. Ein nicht berechtigter Reisender kann die Validierung hier also bestehen und trotzdem vom Anbieter abgelehnt werden, wenn die Police ausgestellt wird.
+</Callout>
+
+## Versicherung anwenden [#apply-insurance]
+
+Stellen Sie eine reservierte Police für einen namentlich genannten Reisenden aus. In diesem Schritt wird die eigentliche Versicherungspolice erstellt.
+
+`POST /api/insurance/apply`
+
+**Authentifizierung:** Access Token im Header `Authorization: Bearer`. Siehe [Authentifizierung](/authentication).
+
+### Parameter [#parameters]
+
+Senden Sie einen JSON-Body. Alle Datumsangaben verwenden das Format `DD/MM/YYYY`.
+
+| Name | Typ | Erforderlich | Beschreibung |
+| --- | --- | --- | --- |
+| `policyId` | string | Ja | Die ID der reservierten Police, aus den `items` von [`POST /api/insurance/order`](/insurance/orders#create-insurance-order). |
+| `startDate` | string | Ja | Der erste Tag des Versicherungsschutzes. |
+| `endDate` | string | Ja | Der letzte Tag des Versicherungsschutzes. |
+| `mobile` | string | Ja | Die Mobilnummer des Reisenden. |
+| `email` | string | Ja | Die E-Mail-Adresse des Reisenden. |
+| `insurer` | object | Ja | Der versicherte Reisende. |
+| `insurer.firstName` | string | Ja | Der Vorname des Reisenden. |
+| `insurer.lastName` | string | Ja | Der Nachname des Reisenden. |
+| `insurer.nationality` | string | Ja | Die Staatsangehörigkeit des Reisenden. |
+| `insurer.dateOfBirth` | string | Wenn das Paket es verlangt | Das Geburtsdatum des Reisenden. |
+| `insurer.idNumber` | string | Wenn das Paket es verlangt | Die Ausweisnummer des Reisenden. |
+| `insurer.passportNumber` | string | Wenn das Paket es verlangt | Die Reisepassnummer des Reisenden. |
+
+### Welche Angaben zum Reisenden erforderlich sind [#which-traveller-fields-are-required]
+
+Das bestellte Paket legt über seine `requirements`-Flags fest, ob `dateOfBirth`, `idNumber`, `passportNumber` und `mobile` Pflichtangaben sind. Die Flags werden bei der Bestellung in die Police übernommen. Lesen Sie sie aus [`GET /api/insurance/packages`](/insurance/packages#requirements), bevor Sie Ihr Checkout-Formular erstellen, oder aus [`GET /api/insurance/policy`](#get-insurance-policy) für eine Police, die Sie bereits haben.
+
+| `requirements`-Flag | Zugehöriges Feld | Wenn `true` |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | Muss gesendet werden |
+| `idNumber` | `insurer.idNumber` | Muss gesendet werden |
+| `passportNumber` | `insurer.passportNumber` | Muss gesendet werden |
+| `phoneNumber` | `mobile` | Muss gesendet werden |
+
+Ein Feld, das das Paket nicht verlangt, wird ignoriert. Ein Feld, das es verlangt, muss vorhanden und korrekt formatiert sein.
+
+<Callout type="warn">
+`mobile` und `email` sind bei **jedem** Apply-Aufruf erforderlich, unabhängig von den `requirements`-Flags. Der Anbieter benötigt eine Möglichkeit, den Reisenden zu erreichen, um die Police auszustellen.
+</Callout>
+
+### Validierungsregeln [#validation-rules]
+
+| Feld | Regel |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, mindestens 1 Tag in der Zukunft. Der Versicherungsschutz kann nicht heute beginnen. Datumsangaben werden in UTC verglichen. |
+| `endDate` | `DD/MM/YYYY`, strikt nach `startDate` und innerhalb des `day`-Kontingents des bestellten Pakets. |
+| `mobile` | 8 bis 15 Ziffern im internationalen Format, ohne führendes `+`. Zum Beispiel `966512345678`. |
+| `email` | Eine gültige E-Mail-Adresse. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, in der Vergangenheit und nicht mehr als 120 Jahre zurück. |
+| `insurer.idNumber` | 5 bis 20 Buchstaben oder Ziffern. |
+| `insurer.passportNumber` | 5 bis 20 Buchstaben oder Ziffern. |
+
+Die API bricht beim ersten gefundenen Problem ab. Eine Anfrage mit mehreren Fehlern meldet diese also einzeln nacheinander.
+
+<Callout type="info">
+Diese Regeln sind absichtlich weiter gefasst als das, was ein einzelner Anbieter akzeptiert. Der aktuelle Anbieter für Saudi-Arabien akzeptiert zum Beispiel nur eine 10-stellige saudische Ausweisnummer und eine Mobilnummer mit dem Präfix `966` und prüft dies bei der Ausstellung selbst. Das Bestehen der Validierung von Roamify garantiert nicht, dass der Anbieter die Police ausstellt.
+</Callout>
+
+### Beispielanfrage [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Beispielantwort [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+Antworten zu Policen geben niemals die persönlichen Daten des Reisenden zurück. Die von Ihnen gesendete Ausweisnummer, Reisepassnummer, das Geburtsdatum, die Staatsangehörigkeit, Mobilnummer und E-Mail-Adresse werden nicht zurückgegeben. Sie erhalten nur `insurerName` und das ausgestellte Policendokument.
+</Callout>
+
+### Antwortfelder [#response-fields]
+
+Alle drei Endpunkte auf dieser Seite geben Policen in dieser Form zurück.
+
+| Feld | Typ | Beschreibung |
+| --- | --- | --- |
+| `policyId` | string | Die Policen-ID. |
+| `orderId` | string | Die ID der Bestellung, die die Police reserviert hat. |
+| `packageId` | string | Die ID des Versicherungspakets. |
+| `package` | string | Der Anzeigename des Pakets. |
+| `countryName` | string | Das Land, für das die Police gilt. |
+| `type` | string | Der Diensttyp. Immer `insurance`. |
+| `status` | string | Der Status der Police. Siehe [Policenstatus](#policy-statuses). |
+| `startDate` | string | Das Beginndatum des Versicherungsschutzes, `DD/MM/YYYY`. Leer, bis Sie die Police anwenden. |
+| `endDate` | string | Das Enddatum des Versicherungsschutzes, `DD/MM/YYYY`. Leer, bis Sie die Police anwenden. |
+| `insurerName` | string | Der vollständige Name des versicherten Reisenden. Leer, bis Sie die Police anwenden. |
+| `requirements` | object | Die Angaben zum Reisenden, die das Paket dieser Police verlangt. Siehe [Welche Angaben zum Reisenden erforderlich sind](#which-traveller-fields-are-required). |
+| `coverage` | object | Die Zusammenfassung des Versicherungsschutzes: `insuredType`, `day` und `benefits`. |
+| `policy` | object oder null | Das ausgestellte Policendokument, oder `null`, bis der Anbieter es ausgestellt hat. |
+| `policy.policyNo` | string | Die Policennummer des Anbieters. |
+| `policy.policyIssuanceDate` | string | Das Datum, an dem der Anbieter die Police ausgestellt hat. |
+| `policy.policyLink` | string | Ein Link zum Policendokument. Geben Sie ihn an Ihren Kunden weiter. |
+| `createdAt` | number | Unix-Zeitstempel der Reservierung der Police. |
+| `updatedAt` | number | Unix-Zeitstempel der letzten Aktualisierung der Police. |
+| `expiredAt` | number | Unix-Zeitstempel des Ablaufs des Versicherungsschutzes, oder `-1`, wenn noch nicht festgelegt. |
+
+### Fehler [#errors]
+
+| HTTP-Status | Meldung |
+| --- | --- |
+| `400` | Eine Validierungsmeldung zur Anfrage im Feld `error`, zum Beispiel `"mobile" is required` oder `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Authentifizierungsfehler (`401`, `403`) finden Sie unter [API-Fehler](/errors#authentication-errors).
+
+### Wenn ein Apply-Aufruf fehlschlägt [#when-an-apply-call-fails]
+
+Das Ausstellen einer Police ist nicht idempotent. Wiederholen Sie `POST /api/insurance/apply` daher niemals blind. Eine Police, die bereits `ISSUED`, `ACTIVE` oder `EXPIRED` ist, liefert `409`. Lesen Sie Statuscode und Meldung und prüfen Sie die Police mit [`GET /api/insurance/policy`](#get-insurance-policy), bevor Sie es erneut versuchen.
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Statuscode}
+    B -->|200| C["Geben Sie Ihrem Kunden policy.policyLink"]
+    B -->|400| D[Daten des Reisenden korrigieren und erneut anwenden]
+    B -->|"409: wird ausgestellt"| E["GET /api/insurance/policy abfragen"]
+    E -->|policy ist gesetzt| C
+    B -->|"409: bereits ausgestellt"| F["Mit GET /api/insurance/policy lesen"]
+    B -->|502| G["GET /api/insurance/policy prüfen, dann wiederholen oder Support kontaktieren"]
+```
+
+Unter [Wiederholungen und Idempotenz](/guides/retries-and-idempotency) erfahren Sie, wie sich dies in den Rest der API einfügt.
+
+## Versicherungspolice abrufen [#get-insurance-policy]
+
+Lesen Sie eine Police: ihren Status, ihre `requirements` und, sobald sie ausgestellt ist, das Policendokument.
+
+`GET /api/insurance/policy`
+
+**Authentifizierung:** Access Token im Header `Authorization: Bearer`. Siehe [Authentifizierung](/authentication).
+
+### Parameter [#parameters-1]
+
+| Name | Typ | Erforderlich | Beschreibung |
+| --- | --- | --- | --- |
+| `policyId` | string | Ja | Die Policen-ID. |
+
+Verwenden Sie diesen Endpunkt, um die `requirements` einer Police zu lesen, die Sie bereits haben, und um nach einem `409`, der eine laufende Ausstellung meldet, regelmäßig das Policendokument abzufragen.
+
+### Beispielanfrage [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Beispielantwort [#sample-response-1]
+
+Diese Police wurde reserviert, aber noch nicht angewendet. Ihre Felder zum Reisenden sind daher leer und `policy` ist `null`. Die Felder sind dieselben wie unter [Antwortfelder](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Fehler [#errors-1]
+
+| HTTP-Status | Meldung |
+| --- | --- |
+| `400` | Eine Validierungsmeldung zur Anfrage im Feld `error`, zum Beispiel `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+Eine Police, die zu einem anderen Partner gehört, liefert `404`, nicht `403`.
+</Callout>
+
+## Versicherungspolicen abrufen [#get-insurance-policies]
+
+Listen Sie Ihre Versicherungspolicen auf, die neuesten zuerst, optional für eine Bestellung oder einen Status.
+
+`GET /api/insurance/policies`
+
+**Authentifizierung:** Access Token im Header `Authorization: Bearer`. Siehe [Authentifizierung](/authentication).
+
+### Parameter [#parameters-2]
+
+Alle Parameter sind optionale Query-Parameter.
+
+| Name | Typ | Erforderlich | Beschreibung |
+| --- | --- | --- | --- |
+| `orderId` | string | Nein | Nur die von dieser Bestellung reservierten Policen zurückgeben. |
+| `status` | string | Nein | Nur Policen mit diesem Status zurückgeben, zum Beispiel `ISSUED`. Exakt, mit Beachtung der Groß- und Kleinschreibung. Siehe [Policenstatus](#policy-statuses). |
+| `limit` | number | Nein | Die maximale Anzahl zurückgegebener Policen. Standard: `50`. |
+
+Policen werden nach `createdAt` sortiert, die neuesten zuerst.
+
+### Beispielanfrage [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Beispielantwort [#sample-response-2]
+
+`data.policies` ist eine Liste von Policen mit den Feldern unter [Antwortfelder](#response-fields). Wenn nichts passt, ist es ein leeres Array.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Policenstatus [#policy-statuses]
+
+Der `status` einer Police ist einer dieser Werte.
+
+| Status | Bedeutung |
+| --- | --- |
+| `NEW` | Durch eine Bestellung reserviert und noch nicht ausgestellt. Bereit für `POST /api/insurance/apply`. |
+| `PENDING` | Die Ausstellung läuft. |
+| `ISSUED` | Der Anbieter hat die Police ausgestellt, und das Objekt `policy` ist ausgefüllt. |
+| `ACTIVE` | Der Versicherungsschutz ist wirksam. |
+| `EXPIRED` | Der Versicherungsschutz ist beendet. |
+| `CANCELLED` | Die Police wurde storniert. |
+| `REQUIRE_ACTION` | Die Police erfordert Aufmerksamkeit, bevor es weitergehen kann. |
+| `UNKNOWN` | Der Status konnte nicht ermittelt werden. |
+
+`POST /api/insurance/apply` liefert `409` für eine Police mit dem Status `ISSUED`, `ACTIVE` oder `EXPIRED`.

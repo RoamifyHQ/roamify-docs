@@ -1,0 +1,455 @@
+---
+title: "保険契約"
+sidebarTitle: "保険契約"
+description: "確保した保険契約を指名された旅行者向けに発行し、1 件の保険契約を取得したり、保険契約とそのステータスを一覧表示したりします。"
+---
+
+これらのエンドポイントは、[保険の注文を行った](/insurance/orders#create-insurance-order)後に使用します。注文では、確保した保険契約ごとに 1 つの `policyId` が返されます。それぞれに旅行者の情報を指定して apply を実行して発行し、その後保険契約を取得して、顧客に渡す保険証券を入手します。
+
+<Callout type="idea">
+これらのリクエストは、ご自身のアクセストークンを使って API リファレンスで実際に試せます:
+
+- [保険を申し込む](/api-reference/insurance/apply-insurance/)
+- [保険契約を取得する](/api-reference/insurance/get-insurance-policy/)
+- [保険契約の一覧を取得する](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**対象者: サウジアラビアの国民および居住者のみ。** 保険パッケージを販売できるのは、サウジアラビアの国民または居住者である旅行者に限られます。Roamify の検証は、どの保険会社のルールよりも意図的に緩くしているため、対象外の旅行者がここでの検証を通過しても、保険契約の発行時に保険会社から拒否されることがあります。
+</Callout>
+
+## 保険を申し込む [#apply-insurance]
+
+確保した保険契約を、指名された旅行者向けに発行します。実際の保険契約が作成されるのはこの手順です。
+
+`POST /api/insurance/apply`
+
+**認証:** `Authorization: Bearer` ヘッダーにアクセストークンを指定します。[認証](/authentication)を参照してください。
+
+### パラメータ [#parameters]
+
+JSON 本文を送信します。日付はすべて `DD/MM/YYYY` 形式です。
+
+| 名前 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `policyId` | string | はい | 確保した保険契約の ID。[`POST /api/insurance/order`](/insurance/orders#create-insurance-order) の `items` から取得します。 |
+| `startDate` | string | はい | 補償の初日。 |
+| `endDate` | string | はい | 補償の最終日。 |
+| `mobile` | string | はい | 旅行者の携帯電話番号。 |
+| `email` | string | はい | 旅行者のメールアドレス。 |
+| `insurer` | object | はい | 被保険者である旅行者。 |
+| `insurer.firstName` | string | はい | 旅行者の名。 |
+| `insurer.lastName` | string | はい | 旅行者の姓。 |
+| `insurer.nationality` | string | はい | 旅行者の国籍。 |
+| `insurer.dateOfBirth` | string | パッケージで必須の場合 | 旅行者の生年月日。 |
+| `insurer.idNumber` | string | パッケージで必須の場合 | 旅行者の身分証明書番号。 |
+| `insurer.passportNumber` | string | パッケージで必須の場合 | 旅行者のパスポート番号。 |
+
+### 必須の旅行者フィールド [#which-traveller-fields-are-required]
+
+`dateOfBirth`、`idNumber`、`passportNumber`、`mobile` が必須かどうかは、注文したパッケージの `requirements` フラグによって決まります。フラグは注文時に保険契約にコピーされます。決済フォームを作成する前に [`GET /api/insurance/packages`](/insurance/packages#requirements) から、またはすでに保有している保険契約については [`GET /api/insurance/policy`](#get-insurance-policy) から確認してください。
+
+| `requirements` フラグ | 対象のフィールド | `true` の場合 |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | 送信が必須 |
+| `idNumber` | `insurer.idNumber` | 送信が必須 |
+| `passportNumber` | `insurer.passportNumber` | 送信が必須 |
+| `phoneNumber` | `mobile` | 送信が必須 |
+
+パッケージで求められていないフィールドは無視されます。求められているフィールドは、存在し、かつ正しい形式である必要があります。
+
+<Callout type="warn">
+`mobile` と `email` は、`requirements` フラグにかかわらず、**すべての** apply 呼び出しで必須です。保険会社が保険契約を発行するには、旅行者への連絡手段が必要です。
+</Callout>
+
+### 検証ルール [#validation-rules]
+
+| フィールド | ルール |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`。1 日以上先の日付。補償を当日から開始することはできません。日付は UTC で比較されます。 |
+| `endDate` | `DD/MM/YYYY`。`startDate` より厳密に後で、注文したパッケージの `day` の範囲内。 |
+| `mobile` | 先頭に `+` を付けない国際形式の 8〜15 桁の数字。例: `966512345678`。 |
+| `email` | 有効なメールアドレス。 |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`。過去の日付で、120 年前以内。 |
+| `insurer.idNumber` | 5〜20 文字の英字または数字。 |
+| `insurer.passportNumber` | 5〜20 文字の英字または数字。 |
+
+API は最初に見つけた問題で処理を停止するため、複数の誤りがあるリクエストでは、1 つずつ報告されます。
+
+<Callout type="info">
+これらのルールは、どの保険会社が受け付ける内容よりも意図的に広くしています。たとえば現在のサウジアラビアの保険会社は、10 桁のサウジアラビアの ID と `966` で始まる携帯電話番号のみを受け付け、発行時に独自にこれを確認します。Roamify の検証を通過しても、保険会社が保険契約を発行するとは限りません。
+</Callout>
+
+### リクエスト例 [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### レスポンス例 [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+保険契約のレスポンスで旅行者の個人情報が返されることはありません。送信した身分証明書番号、パスポート番号、生年月日、国籍、携帯電話番号、メールアドレスはそのまま返されず、返されるのは `insurerName` と発行された保険証券だけです。
+</Callout>
+
+### レスポンスフィールド [#response-fields]
+
+このページの 3 つのエンドポイントはすべて、この形式で保険契約を返します。
+
+| フィールド | 型 | 説明 |
+| --- | --- | --- |
+| `policyId` | string | 保険契約 ID。 |
+| `orderId` | string | 保険契約を確保した注文の ID。 |
+| `packageId` | string | 保険パッケージの ID。 |
+| `package` | string | パッケージの表示名。 |
+| `countryName` | string | 保険契約の対象国。 |
+| `type` | string | サービスの種類。常に `insurance`。 |
+| `status` | string | 保険契約のステータス。[保険契約のステータス](#policy-statuses)を参照してください。 |
+| `startDate` | string | 補償の開始日（`DD/MM/YYYY`）。apply を実行するまでは空です。 |
+| `endDate` | string | 補償の終了日（`DD/MM/YYYY`）。apply を実行するまでは空です。 |
+| `insurerName` | string | 被保険者である旅行者の氏名。apply を実行するまでは空です。 |
+| `requirements` | object | この保険契約のパッケージが必須とする旅行者フィールド。[必須の旅行者フィールド](#which-traveller-fields-are-required)を参照してください。 |
+| `coverage` | object | 補償の概要: `insuredType`、`day`、`benefits`。 |
+| `policy` | object or null | 発行された保険証券。保険会社が発行するまでは `null`。 |
+| `policy.policyNo` | string | 保険会社の証券番号。 |
+| `policy.policyIssuanceDate` | string | 保険会社が保険契約を発行した日付。 |
+| `policy.policyLink` | string | 保険証券へのリンク。これを顧客に渡してください。 |
+| `createdAt` | number | 保険契約が確保された日時の Unix タイムスタンプ。 |
+| `updatedAt` | number | 保険契約が最後に更新された日時の Unix タイムスタンプ。 |
+| `expiredAt` | number | 補償が終了する日時の Unix タイムスタンプ。まだ設定されていない場合は `-1`。 |
+
+### エラー [#errors]
+
+| HTTP ステータス | メッセージ |
+| --- | --- |
+| `400` | `error` フィールドのリクエスト検証メッセージ。例: `"mobile" is required`、`"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+認証エラー（`401`、`403`）は [API エラー](/errors#authentication-errors)に記載しています。
+
+### apply 呼び出しが失敗した場合 [#when-an-apply-call-fails]
+
+保険契約の発行は冪等ではないため、`POST /api/insurance/apply` を無条件に再試行しないでください。すでに `ISSUED`、`ACTIVE`、`EXPIRED` の保険契約には `409` が返ります。ステータスコードとメッセージを確認し、再試行する前に [`GET /api/insurance/policy`](#get-insurance-policy) で保険契約を確認してください。
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{ステータスコード}
+    B -->|200| C["顧客に policy.policyLink を渡す"]
+    B -->|400| D[旅行者の情報を修正して再度 apply する]
+    B -->|"409: 発行中"| E["GET /api/insurance/policy をポーリングする"]
+    E -->|policy が設定された| C
+    B -->|"409: 発行済み"| F["GET /api/insurance/policy で取得する"]
+    B -->|502| G["GET /api/insurance/policy を確認してから、再試行するかサポートに問い合わせる"]
+```
+
+これが API の他の部分とどのように関係するかについては、[再試行と冪等性](/guides/retries-and-idempotency)を参照してください。
+
+## 保険契約を取得する [#get-insurance-policy]
+
+1 件の保険契約を取得します。ステータス、`requirements`、発行後は保険証券が含まれます。
+
+`GET /api/insurance/policy`
+
+**認証:** `Authorization: Bearer` ヘッダーにアクセストークンを指定します。[認証](/authentication)を参照してください。
+
+### パラメータ [#parameters-1]
+
+| 名前 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `policyId` | string | はい | 保険契約 ID。 |
+
+このエンドポイントは、すでに保有している保険契約の `requirements` を確認する場合や、発行中であることを示す `409` の後に保険証券をポーリングする場合に使用します。
+
+### リクエスト例 [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### レスポンス例 [#sample-response-1]
+
+この保険契約は確保済みですが、まだ apply が実行されていないため、旅行者のフィールドは空で、`policy` は `null` です。フィールドは[レスポンスフィールド](#response-fields)と同じです。
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### エラー [#errors-1]
+
+| HTTP ステータス | メッセージ |
+| --- | --- |
+| `400` | `error` フィールドのリクエスト検証メッセージ。例: `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+他のパートナーに属する保険契約を指定すると、`403` ではなく `404` が返ります。
+</Callout>
+
+## 保険契約の一覧を取得する [#get-insurance-policies]
+
+保険契約を新しい順に一覧表示します。必要に応じて、1 件の注文または 1 つのステータスに絞り込めます。
+
+`GET /api/insurance/policies`
+
+**認証:** `Authorization: Bearer` ヘッダーにアクセストークンを指定します。[認証](/authentication)を参照してください。
+
+### パラメータ [#parameters-2]
+
+パラメータはすべて任意のクエリパラメータです。
+
+| 名前 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `orderId` | string | いいえ | この注文で確保された保険契約のみを返します。 |
+| `status` | string | いいえ | このステータスの保険契約のみを返します。例: `ISSUED`。完全一致で、大文字と小文字を区別します。[保険契約のステータス](#policy-statuses)を参照してください。 |
+| `limit` | number | いいえ | 返す保険契約の最大数。デフォルトは `50`。 |
+
+保険契約は `createdAt` の新しい順に並びます。
+
+### リクエスト例 [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### レスポンス例 [#sample-response-2]
+
+`data.policies` は、[レスポンスフィールド](#response-fields)のフィールドを持つ保険契約のリストです。一致するものがない場合は空の配列です。
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## 保険契約のステータス [#policy-statuses]
+
+保険契約の `status` は次のいずれかの値です。
+
+| ステータス | 意味 |
+| --- | --- |
+| `NEW` | 注文によって確保され、まだ発行されていません。`POST /api/insurance/apply` を実行できます。 |
+| `PENDING` | 発行処理中です。 |
+| `ISSUED` | 保険会社が保険契約を発行し、`policy` オブジェクトに値が入っています。 |
+| `ACTIVE` | 補償が有効です。 |
+| `EXPIRED` | 補償が終了しました。 |
+| `CANCELLED` | 保険契約はキャンセルされました。 |
+| `REQUIRE_ACTION` | 先に進むには対応が必要です。 |
+| `UNKNOWN` | ステータスを判別できませんでした。 |
+
+`POST /api/insurance/apply` は、`ISSUED`、`ACTIVE`、`EXPIRED` の保険契約に対して `409` を返します。

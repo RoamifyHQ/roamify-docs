@@ -4,7 +4,7 @@ import { createFromSource } from 'fumadocs-core/search/server';
 import type { StructuredData } from 'fumadocs-core/mdx-plugins/remark-structure';
 import { pageSearchTag } from './search-tags';
 import type { Language } from './i18n';
-import { realPages, source } from './source';
+import { isTranslated, realPages, source } from './source';
 
 async function structuredDataOf(page: {
   data: {
@@ -48,7 +48,7 @@ async function withAccordionTitles(
  * Chinese, Japanese or Thai finds single words, and English rules for the rest.
  * https://docs.orama.com/docs/orama-js/supported-languages
  */
-const searchLanguages: Partial<Record<Language, string>> = {
+const oramaLanguages: Partial<Record<Language, string>> = {
   ar: 'arabic',
   cs: 'czech',
   da: 'danish',
@@ -79,7 +79,7 @@ const searchLanguages: Partial<Record<Language, string>> = {
 };
 
 const localeMap = Object.fromEntries(
-  source._i18n!.languages.map((lang) => [lang, searchLanguages[lang as Language] ?? 'english']),
+  source._i18n!.languages.map((lang) => [lang, oramaLanguages[lang as Language] ?? 'english']),
 ) as Record<string, 'english'>;
 
 /**
@@ -90,7 +90,7 @@ const localeMap = Object.fromEntries(
 const indexedSource = { ...source, getPages: realPages } as typeof source;
 
 /**
- * One Orama index per locale, shared by the search dialog (/api/search/) and the docs MCP server,
+ * One Orama index per locale, shared by the search dialog (/api/search/ for English, /api/search/<lang>/ for the others) and the docs MCP server,
  * which searches English. Each page is tagged Guides or API reference, so search can filter by either.
  */
 export const searchServer = createFromSource(indexedSource, {
@@ -110,3 +110,19 @@ export const searchServer = createFromSource(indexedSource, {
     };
   },
 });
+
+/** The languages that have their own search index: English and each one with a real translation. */
+export function searchLanguages(): string[] {
+  return source._i18n!.languages.filter(
+    (lang) => lang === source._i18n!.defaultLanguage || source.getPages(lang).some(isTranslated),
+  );
+}
+
+/**
+ * The exported index of one language, in the shape the static search client reads. The full export
+ * holds every language (about 2 MB each), so the dialog fetches only the ones it needs.
+ */
+export async function searchIndexOf(lang: string): Promise<Response> {
+  const exported = (await searchServer.export()) as { type: string; data: Record<string, unknown> };
+  return Response.json({ type: exported.type, data: { [lang]: exported.data[lang] } });
+}

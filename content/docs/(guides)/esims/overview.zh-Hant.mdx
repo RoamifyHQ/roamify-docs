@@ -1,0 +1,283 @@
+---
+title: "eSIM API 概覽"
+sidebarTitle: "概覽"
+description: "Roamify eSIM API 涵蓋的功能與典型整合方式：搜尋方案、下單、產生 eSIM、追蹤用量及加值。"
+---
+
+eSIM API 讓您透過自己的產品銷售旅遊 eSIM。您可以瀏覽目錄、使用預付餘額購買 eSIM、將每張 eSIM 交給客戶，並在客戶需要更多數據時為其加值。本頁整理各個端點，並逐步介紹典型的整合流程。若需要較精簡、以任務為導向的版本，請參閱[如何在您的 App 中銷售 eSIM](/guides/sell-esims-in-your-app)。
+
+## eSIM API 涵蓋的功能 [#roamify-esim-overview]
+<Cards>
+<Card title="國家" href="/esims/countries">列出目的地，以及用於篩選方案的值。</Card>
+<Card title="方案" href="/esims/packages">瀏覽目錄並選擇要銷售的方案。</Card>
+<Card title="訂單" href="/esims/orders">購買 eSIM 與加值方案，並查詢您的訂單。</Card>
+<Card title="eSIM" href="/esims/esims">產生 eSIM 設定檔、查詢 eSIM 及檢查用量。</Card>
+<Card title="加值流程" href="/esims/topup-flow">為客戶既有的 eSIM 加購數據。</Card>
+<Card title="eSIMs Link" href="/esims/esims-link">提供客戶一個用於安裝 eSIM 的託管頁面。</Card>
+<Card title="eSIM 事件" href="/esims/events">查看 eSIM 的生命週期紀錄。</Card>
+<Card title="退款" href="/esims/refunds">為您購買的 eSIM 申請退款。</Card>
+<Card title="兌換券" href="/esims/vouchers">產生可兌換的 eSIM 代碼。僅限特定合作夥伴。</Card>
+<Card title="相容裝置" href="/esims/compatible-devices">確認哪些裝置支援 eSIM。</Card>
+<Card title="餘額" href="/esims/balance">查詢用於支付訂單的資金。</Card>
+</Cards>
+
+## 整合流程 [#recommended-steps-to-use-esim-api]
+每個請求都會傳送到兩個環境之一。請先在開發環境中建置與測試，正式上線時再切換主機：
+
+| 環境 | 基礎 URL |
+| --- | --- |
+| 開發環境 | `https://api-dev.getroamify.com` |
+| 正式環境 | `https://api.getroamify.com` |
+
+### 各呼叫之間的關係 [#step-0-flow-diagram]
+```mermaid
+sequenceDiagram
+    participant App as 您的 App
+    participant API as Roamify API
+    participant C as 客戶
+    App->>API: GET /api/esim/packages
+    API-->>App: 方案，每個都附有 packageId
+    App->>API: POST /api/esim/order
+    API-->>App: 訂單，每張 eSIM 各附一個 esimId
+    App->>API: POST /api/esim/apply
+    API-->>App: 含 ICCID 與 QR code 的 eSIM 設定檔
+    App->>C: QR code 或安裝連結
+    Note over C: 安裝 eSIM 並出發旅行
+    App->>API: GET /api/esim/usage?iccid=...
+    API-->>App: 已使用與剩餘的數據量
+    App->>API: GET /api/esim/topup/packages?iccid=...
+    API-->>App: 相容的加值方案
+    App->>API: POST /api/esim/order/topup
+    API-->>App: 加值訂單
+```
+
+以下步驟依相同順序排列。每個步驟都連結到參考頁面，其中列有所有欄位與錯誤。
+
+### 1. 取得存取權杖 [#step-1-authentication]
+從 [Roamify Partner Portal](https://partner.getroamify.com/sign-in) 複製您的存取權杖，該處將其稱為 API Key。若您還沒有帳戶，請[註冊](https://partner.getroamify.com/sign-up)或聯絡 [support@getroamify.com](mailto:support@getroamify.com)。
+
+請在每個請求的 `Authorization` 標頭中以 Bearer 權杖形式傳送權杖。本頁範例會從 `ROAMIFY_API_KEY` 環境變數讀取權杖。請參閱[驗證](/authentication)。
+
+### 2. 搜尋方案 [#step-2-get-esim-packages]
+呼叫 `GET /api/esim/packages` 瀏覽目錄，並保留客戶所選方案的 `packageId`。
+
+- 結果採分頁方式傳回。請傳入 `page` 與 `pageSize`，並在 `pagination.hasNextPage` 為 `true` 時持續請求下一頁。
+- 若要依目的地篩選，請先呼叫 [`GET /api/esim/countries`](/esims/countries)。將其 `name` 值作為 `country` 傳入，或將其 `code` 值作為 `countryCode` 傳入。
+- 您也可以依 `geography`、`days`、`gbs` 與 `isUnlimited` 篩選。
+
+#### 請求範例 [#usage---how-to-get-esim-packages]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/packages?countryCode=US&page=1&pageSize=50' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/packages', {
+    params: { countryCode: 'US', page: 1, pageSize: 50 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+完整參考：[方案](/esims/packages)。
+
+### 3. 查詢餘額 [#step-8-get-balance]
+訂單會從您的預付帳戶餘額中扣款；若餘額不足以支付，訂單會以 `409` 失敗。請在下大額訂單前呼叫 `GET /api/balance`，或訂閱[合作夥伴餘額 Webhook](/webhooks/types/partner-balance)。
+
+#### 請求範例 [#usage---how-to-check-your-balance]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/balance' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/balance', {
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+完整參考：[餘額](/esims/balance)。
+
+### 4. 下單 [#step-3-submit-an-esim-order]
+以由 `packageId` 與 `quantity` 組成的 `items` 陣列呼叫 `POST /api/esim/order`。請加入您自訂的 `referenceId`：此值必須是唯一的，讓您在逾時後能再次找到訂單，而不會重複購買。回應中會為每張 eSIM 附上一個 `esimId`。
+
+若要在單次呼叫中下單並產生 eSIM，請改用[即時訂單](/esims/orders#create-instant-esim-order)，並略過步驟 5。
+
+#### 請求範例 [#usage---how-to-create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+完整參考：[訂單](/esims/orders)。
+
+### 5. 產生 eSIM 設定檔 [#step-4-generate-esim]
+呼叫 `POST /api/esim/apply`，將已訂購的 eSIM 轉換為客戶可安裝的設定檔。請擇一傳送：
+
+- `esimId`（來自訂單回應），以產生單張 eSIM。
+- `referenceId`（來自您的訂單），以產生該訂單中的所有 eSIM。
+
+回應中包含 eSIM 的 `iccid`、QR code 及 LPA 啟用碼。請將這些資訊提供給客戶，或為客戶建立 [eSIMs Link](/esims/esims-link)。
+
+<Callout type="warn">
+若方案的 `requirements.travelDate` 為 `true`，您還必須以 `YYYY-MM-DD` 格式傳送 `startDate`，即旅行的第一天（例如 `2026-07-01`）。請參閱[產生 eSIM 設定檔](/esims/esims#generate-esim-profile)。
+</Callout>
+
+#### 請求範例 [#usage---how-to-generate-an-esim-profile]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/apply',
+    { esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+完整參考：[eSIM](/esims/esims#generate-esim-profile)。
+
+### 6. 追蹤用量 [#step-5-get-esim-usage]
+以 eSIM 的 `iccid` 呼叫 `GET /api/esim/usage`，即可查看客戶已使用的數據量。`withUsageCheck` 為 `false` 的方案無法查詢用量。若想收到通知而不必輪詢，請訂閱 [eSIM 用量 Webhook](/webhooks/types/esim-usage)。
+
+#### 請求範例 [#usage---how-to-check-esim-usage]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/usage', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+完整參考：[eSIM](/esims/esims#get-esim-usage)。
+
+### 7. 尋找相容的加值方案 [#step-6-get-compatible-top-up-packages-for-an-esim]
+當客戶需要更多數據時，請以 eSIM 的 `iccid` 呼叫 `GET /api/esim/topup/packages`。此端點只會傳回可加入該 eSIM 的方案。只有 `withTopUp` 設為 `true` 的 eSIM 才能加值。
+
+| 查詢參數 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `iccid` | string | 是 | eSIM 的 ICCID。 |
+| `days` | number | 否 | 僅限有效天數恰好為此值的方案。 |
+| `gbs` | number | 否 | 僅限數據量恰好為此值的方案，以 GB 計。 |
+| `isUnlimited` | boolean | 否 | 傳送 `true` 即可只傳回無限量數據方案。 |
+| `packageId` | string | 否 | 僅限具有此 ID 的方案。 |
+
+#### 請求範例 [#usage---fetch-compatible-top-ups]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/topup/packages', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+[加值流程](/esims/topup-flow)完整說明了各個決策點與錯誤。
+
+### 8. 為 eSIM 加值 [#step-7-top-up-an-esim]
+以 `iccid` 及相容加值方案的 `packageId` 呼叫 `POST /api/esim/order/topup`。如同其他訂單，請加入唯一的 `referenceId`。
+
+#### 請求範例 [#usage---how-to-create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+完整參考：[訂單](/esims/orders#create-top-up-order)。
+
+## 後續步驟 [#the-end]
+- 改用 [Webhook](/webhooks/overview) 接收 eSIM 狀態、用量與餘額變更，取代輪詢。
+- 正式上線前，請先閱讀[重試與冪等性](/guides/retries-and-idempotency)。
+- 在 [API 錯誤](/errors)中查詢任何錯誤訊息。
+
+有任何疑問嗎？請聯絡 [support@getroamify.com](mailto:support@getroamify.com)。

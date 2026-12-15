@@ -1,0 +1,276 @@
+---
+title: "Insurance API の概要"
+sidebarTitle: "概要"
+description: "Roamify Insurance API の仕組み: 保険商品を閲覧し、注文で保険契約を確保してから、指名された旅行者ごとに保険契約を発行します。"
+---
+
+Insurance API を使うと、eSIM と合わせて旅行保険を販売できます。まずこのページを読んでください。保険と eSIM の違いを説明し、パッケージの検索から顧客への保険契約の送付まで、連携全体の流れを紹介します。
+
+<Callout type="warn">
+**対象者: サウジアラビアの国民および居住者のみ。** 保険パッケージを販売できるのは、サウジアラビアの国民または居住者である旅行者に限られます。Roamify のリクエストのチェックは保険会社のチェックより緩いため、対象外の旅行者が `POST /api/insurance/apply` の検証を通過しても、保険契約の発行時に拒否されることがあります。
+</Callout>
+
+## Insurance API の対象範囲 [#roamify-insurance-overview]
+
+<Cards>
+<Card title="国" href="/insurance/countries">保険カタログの対象国を一覧表示します。</Card>
+<Card title="パッケージ" href="/insurance/packages">保険商品と、それぞれに必要な旅行者情報を閲覧します。</Card>
+<Card title="注文" href="/insurance/orders">保険契約を確保し、保険の注文を追跡します。</Card>
+<Card title="保険契約" href="/insurance/policies">確保した保険契約を旅行者向けに発行し、そのステータスを確認します。</Card>
+</Cards>
+
+## 保険と eSIM の違い [#how-insurance-differs-from-esims]
+eSIM API と連携済みの場合、次の 3 点が異なります。
+
+1. **注文と発行は別々の手順です。** `POST /api/insurance/order` は `quantity` 1 単位につき 1 件の保険契約を確保し、それぞれの `policyId` を返します。保険契約は、旅行者の情報を指定して `POST /api/insurance/apply` を呼び出したときに初めて発行されます。
+2. **発行前に旅行者の情報を収集します。** 各パッケージには、収集が必要な旅行者のフィールドを示す `requirements` オブジェクトがあります。[保険契約](/insurance/policies)を参照してください。
+3. **2 つのカタログは混在できません。** 保険の `packageId` はすべて `insurance-` で始まります。保険パッケージを `POST /api/esim/order` で注文したり、eSIM パッケージを `POST /api/insurance/order` で注文したりすることはできません。
+
+## フローの概要 [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as あなたのアプリ
+    participant R as Roamify
+    participant T as 旅行者
+    App->>R: GET /api/insurance/packages
+    R-->>App: requirements を含むパッケージ
+    App->>T: 必要な旅行者情報を収集
+    App->>R: POST /api/insurance/order
+    R-->>App: 保険契約ごとに policyId を含む注文
+    App->>R: POST /api/insurance/apply
+    R-->>App: policyLink を含む発行済みの保険契約
+    App->>T: policyLink を送信
+```
+
+## 連携の手順 [#recommended-steps-to-use-insurance-api]
+各手順には、リクエストとレスポンスのスキーマ全体を掲載したリファレンスページへのリンクがあります。
+
+### 1. アクセストークンを取得する [#step-1-authentication]
+国の一覧を除くすべてのリクエストに、アクセストークンが必要です。[Partner Portal](https://partner.getroamify.com/sign-in) で取得してください。Partner Portal では API Key と呼ばれています。アカウントをお持ちでない場合は、[登録](https://partner.getroamify.com/sign-up)するか、[support@getroamify.com](mailto:support@getroamify.com) までお問い合わせください。
+
+`Authorization` ヘッダーに Bearer トークンとしてトークンを指定します。[認証](/authentication)を参照してください。
+
+### 2. 対応国を一覧表示する [#step-2-get-supported-countries]
+`GET /api/insurance/countries` を呼び出して、保険カタログの対象国を確認します。このエンドポイントにアクセストークンは不要です。
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+リファレンス全体については、[国](/insurance/countries)を参照してください。
+
+### 3. パッケージを探す [#step-3-get-insurance-packages]
+`GET /api/insurance/packages` を呼び出して、保険パッケージを一覧表示します。国で絞り込むには、手順 2 の値を使用します。国の `name` を `country` として、またはその `code` を `countryCode` として指定します。`geography`、`day`、`packageId` で絞り込むこともできます。
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+販売予定のパッケージの `requirements` オブジェクトを確認してください。手順 5 で保険契約を発行する前に、どの旅行者情報を収集する必要があるかがわかります。
+</Callout>
+
+リファレンス全体については、[パッケージ](/insurance/packages)を参照してください。
+
+### 4. 注文で保険契約を確保する [#step-4-submit-an-insurance-order]
+`POST /api/insurance/order` を呼び出して、保険契約を確保します。注文の代金はパートナー残高から引き落とされます。
+
+| 本文フィールド | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `items` | `array` | はい | 注文するパッケージ。1 件以上の商品が必要です。 |
+| `items[].packageId` | `string` | はい | 保険パッケージの ID。`insurance-` で始まる必要があります。 |
+| `items[].quantity` | `integer` | はい | このパッケージで確保する保険契約の数（`1` 以上）。1 件の注文には合計で最大 5 件の保険契約を含められます。 |
+| `referenceId` | `string` | いいえ | 注文の独自のリファレンス。以前の注文のものと重複してはいけません。 |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+レスポンスには、確保した保険契約ごとに 1 件の商品が含まれ、それぞれに固有の `policyId` があります。`quantity` が `2` の場合、異なる `policyId` を持つ 2 件の商品が返ります。リファレンス全体については、[注文](/insurance/orders)を参照してください。
+
+### 5. 各保険契約を発行する [#step-5-apply-insurance]
+確保した保険契約には、まだ旅行者が紐付いていません。発行するには、手順 4 の `policyId` と旅行者の情報を指定して `POST /api/insurance/apply` を呼び出します。
+
+| 本文フィールド | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `policyId` | `string` | はい | 確保した保険契約の ID。 |
+| `startDate` | `string` | はい | 補償の開始日（`DD/MM/YYYY`）。 |
+| `endDate` | `string` | はい | 補償の終了日（`DD/MM/YYYY`）。 |
+| `mobile` | `string` | はい | 旅行者の携帯電話番号。先頭の `+` を除いた国際形式の 8〜15 桁の数字。 |
+| `email` | `string` | はい | 旅行者のメールアドレス。 |
+| `insurer` | `object` | はい | 主たる被保険者である旅行者。`firstName`、`lastName`、`nationality` は常に必須です。`dateOfBirth`、`idNumber`、`passportNumber` は、パッケージの `requirements` で求められている場合に必須です。 |
+
+<Callout type="warn">
+補償を当日から開始することはできません。`startDate` は 1 日以上先の日付である必要があり、`endDate` は `startDate` より後である必要があります。また、期間はパッケージが対象とする日数の範囲内に収まる必要があります。
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+成功すると、レスポンスとして発行された保険契約が返ります。その `policy` オブジェクトには、保険会社の証券番号 `policyNo` と、顧客に送信できる `policyLink` が含まれます。[必須の旅行者フィールド](/insurance/policies#which-traveller-fields-are-required)を含むリファレンス全体については、[保険契約](/insurance/policies)を参照してください。
+
+### 6. 保険契約を確認する [#step-6-get-policy]
+`policyId` を指定して `GET /api/insurance/policy` を呼び出し、保険契約の現在の状態を取得します。
+
+<Callout type="info">
+`POST /api/insurance/apply` が、保険契約は現在発行中であるという `409` を返した場合は、再度 apply を呼び出さないでください。`status` が `ISSUED` になるまで `GET /api/insurance/policy?policyId=...` をポーリングします。
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+リファレンス全体と[保険契約のステータス](/insurance/policies#policy-statuses)の一覧については、[保険契約](/insurance/policies)を参照してください。
+
+## サポート [#the-end]
+以上で連携は完了です。ご質問がある場合は、[support@getroamify.com](mailto:support@getroamify.com) までお問い合わせください。

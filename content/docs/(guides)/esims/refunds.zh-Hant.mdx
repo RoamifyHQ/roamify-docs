@@ -1,0 +1,338 @@
+---
+title: "退款"
+sidebarTitle: "退款"
+description: "為您訂單中的 eSIM 建立、批次建立、取得、列出及取消退款申請。只有在 Roamify 客服核准申請後才會退款。"
+---
+
+當您需要為某張 eSIM 向 Roamify 申請退款時（例如客戶無法安裝，或行程取消），請使用退款申請。您可以透過 API 或 Partner Portal 提出申請，再由 Roamify 客服決定是否核准。
+
+<Callout type="idea">
+您可以在 API 參考中使用自己的存取權杖即時試用以下請求：
+
+- [建立退款申請](/api-reference/refunds/create-refund-request/)
+- [批次建立退款申請](/api-reference/refunds/create-bulk-refund-requests/)
+- [取得退款申請](/api-reference/refunds/get-refund-request/)
+- [列出退款申請](/api-reference/refunds/list-refund-requests/)
+- [取消退款申請](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## 退款申請的運作方式 [#how-refund-requests-work]
+退款申請是請 Roamify 客服為您某筆訂單中的一張 eSIM 退款。**您提出申請，Roamify 客服進行審核，且只有在客服核准後才會退款。** 提出申請本身絕不會移動任何款項，也不會撤銷 eSIM。
+
+```mermaid
+flowchart LR
+    S["您提出申請"] --> P[PENDING]
+    P -->|您取消| C[CANCELLED]
+    P -->|客服核准| PR[PROCESSING]
+    PR --> R["REFUNDED：eSIM 已停用，款項已退回"]
+    P -->|客服駁回| RJ["REJECTED，附原因"]
+```
+
+- 每筆申請都由 Roamify 客服決定。針對已安裝或已使用數據的 eSIM 提出的申請，會被受理並進入審核，而不會事先拒絕。
+- 唯一會被立即拒絕的，是針對**已退款**的 eSIM 提出的申請（`422`）。
+- 每張 eSIM **同一時間只能有一筆未結案的申請**。在已有一筆申請處於 `PENDING` 或 `PROCESSING` 狀態時再提出第二筆，會以 `409` 拒絕，並附上該未結案申請的 `refundId`。
+- 退款會依訂單原本的付款方式退回。若訂單以您的餘額支付，金額會退回您的餘額。
+- 在 Partner Portal 中，只有具備 **ADMIN** 或 **OPERATION** 角色的團隊成員才能提出及取消申請。其他角色只能追蹤申請。
+
+以下每個端點都需要在 `Authorization: Bearer <token>` 標頭中附上您的存取權杖。請參閱[驗證](/authentication)。
+
+<Callout type="info">
+您可以透過[取得退款申請](#get-a-refund-request)追蹤申請，或設定 Webhook URL，在申請已退款或遭駁回時接收[退款事件](/webhooks/types/refund)。
+</Callout>
+
+## 在 Partner Portal 中申請退款 [#request-a-refund-in-the-partner-portal]
+您也可以在 Roamify Partner Portal 中提出及追蹤申請，其適用的規則與 API 相同。
+
+- **Inventory**（尚未指派的 eSIM）：在 eSIM 上選擇 **Request refund**。側邊面板會開啟並自動填入 eSIM ID。選擇原因，視需要加入備註，然後提交。
+- **eSIMs**：在 eSIM 上開啟 **View eSIM** 並選擇 **Request refund**。面板會開啟並自動填入 ICCID。選擇原因後提交。
+- **Refund Requests**：列出每筆申請及其狀態。您可以依 ICCID 搜尋、取消待處理的申請，或開啟其詳細資料。**New refund request** 一次最多可提交 50 個 ICCID，或為尚無 ICCID 的 eSIM 提交一個 eSIM ID。
+
+原因為必填。當原因為 `OTHER` 時，也必須提供至少 10 個字元的備註。
+
+## 建立退款申請 [#create-a-refund-request]
+為單一 eSIM 申請退款。
+
+`POST /api/refund`
+
+| 名稱 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `productType` | string | 是 | 退款的項目。目前僅支援 `esim`；其他任何值都會回應 `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`。 |
+| `iccid` | string | `iccid` 與 `esimId` 擇一 | eSIM 的 ICCID。eSIM 有 ICCID 後即可使用。 |
+| `esimId` | string | `iccid` 與 `esimId` 擇一 | eSIM 的 ID。適用於尚無 ICCID 的 eSIM，例如從未指派的 eSIM。 |
+| `reason` | string | 是 | 申請退款的原因。請參閱[退款原因](#refund-reasons)。 |
+| `notes` | string | 僅在 `reason` 為 `OTHER` 時 | 提供給客服團隊的自由文字，最多 1000 個字元。原因為 `OTHER` 時，至少需 10 個字元。 |
+
+`iccid` 與 `esimId` 請**擇一**傳送。
+
+### 請求範例 [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### 回應 [#response]
+新申請會回應 `201`。`data` 為[退款申請物件](#the-refund-request-object)，並附有告訴您輪詢位置的 `tracking` 物件。
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## 批次建立退款申請 [#create-refund-requests-in-bulk]
+在單次呼叫中為最多 20 張 eSIM 申請退款。
+
+`POST /api/refund/bulk`
+
+| 名稱 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `productType` | string | 是 | 與單筆申請相同。適用於所有項目。 |
+| `refunds` | array | 是 | `1` 至 `20` 個項目。每個項目都須擇一包含 `iccid` 或 `esimId`，並附上 `reason` 與 `notes`，規則與[單筆申請](#create-a-refund-request)相同。 |
+
+<Callout type="warn">
+任何一個無效的項目都會導致**整個呼叫**以 `400` 失敗，且不會建立任何申請。請修正該項目後重新傳送。有效但個別遭拒的項目（例如已有未結案申請的 eSIM）則會在結果中回報。
+</Callout>
+
+### 請求範例 [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### 回應範例 [#bulk-response]
+此呼叫會回應 `200`，並附上 `summary` 及每個項目各一筆結果，順序與您傳送的順序相同。此處的 `refund` 物件經過簡化；實際上是完整的[退款申請物件](#the-refund-request-object)。
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+每筆結果的 `status` 為下列其中之一：
+
+| 狀態 | 意義 |
+| --- | --- |
+| `CREATED` | 申請已建立。`refund` 包含該申請。 |
+| `FAILED` | 申請遭拒。`error` 包含 `code` 與 `message`，以及 `reasons`（適用於 `REFUND_NOT_ELIGIBLE`）或未結案申請的 `refundId`（適用於 `REFUND_REQUEST_ALREADY_EXISTS`）。 |
+| `DUPLICATE` | 相同的 `iccid` 或 `esimId` 已在此呼叫中較早出現。只會建立第一筆，`duplicateOf` 為所保留項目的索引。 |
+
+## 取得退款申請 [#get-a-refund-request]
+依申請 ID 或其對應的 eSIM 取得單筆申請。
+
+`GET /api/refund`
+
+下列查詢參數請**擇一**傳送：
+
+| 名稱 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `refundId` | string | 三者擇一 | 傳回此申請。 |
+| `esimId` | string | 三者擇一 | 傳回此 eSIM 最新的申請。 |
+| `iccid` | string | 三者擇一 | 傳回此 ICCID 最新的申請。 |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+此端點會回應 `200` 並附上 `{ "status": "success", "data": { ... } }`，其中 `data` 為[退款申請物件](#the-refund-request-object)。若沒有符合的申請，則回應 `404` `REFUND_REQUEST_NOT_FOUND`。
+
+## 列出退款申請 [#list-refund-requests]
+列出您的申請，最新的排在最前面。
+
+`GET /api/refunds`
+
+所有查詢參數皆為選用：
+
+| 名稱 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `status` | string | 否 | 僅限具有此[狀態](#refund-statuses)的申請。 |
+| `iccid` | string | 否 | 僅限此 eSIM 的申請。`iccid` 與 `esimId` 最多只能傳送其中一個。 |
+| `esimId` | string | 否 | 僅限此 eSIM 的申請。 |
+| `limit` | number | 否 | 每頁筆數，範圍為 `1` 至 `100`。 |
+| `cursor` | string | 否 | 上一頁的 `nextCursor`。 |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` 包含[退款申請物件](#the-refund-request-object)，此處經過簡化：
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+當 `nextCursor` 不是 `null` 時，請將其作為 `cursor` 傳回，以取得下一頁。
+
+## 取消退款申請 [#cancel-a-refund-request]
+撤回客服尚未處理的申請。
+
+`PUT /api/refund/{refundId}/cancel`
+
+| 名稱 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | 是 | 要取消的申請。 |
+
+只有 `PENDING` 狀態的申請可以取消。客服一旦處理該申請，此呼叫就會回應 `409` `REFUND_INVALID_STATUS`。
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+此端點會回應 `200` 並附上 `{ "status": "success", "data": { ... } }`，其中 `data` 為 `status` 為 `CANCELLED` 的已取消申請。之後您可以為同一張 eSIM 提出新的申請。
+
+## 退款申請物件 [#the-refund-request-object]
+| 欄位 | 類型 | 說明 |
+| --- | --- | --- |
+| `refundId` | string | 申請的 ID。 |
+| `status` | string | 請參閱[退款狀態](#refund-statuses)。 |
+| `productType` | string | 目前一律為 `esim`。 |
+| `item` | object | eSIM：`esimId` 與 `orderId`，若已知，還包括 `iccid`（eSIM 取得 ICCID 後）、`referenceId`、`countryName` 與 `optionName`。 |
+| `reason` | string | 請參閱[退款原因](#refund-reasons)。 |
+| `notes` | string | 您的備註。 |
+| `amount` | number \| null | 退款金額，以 `currency` 計。在申請變為 `REFUNDED` 之前為 `null`。 |
+| `currency` | string \| null | `amount` 的幣別。 |
+| `balanceCreditUsd` | number \| null | 以您的餘額支付的訂單，退回您餘額的金額（以 USD 計）。 |
+| `transaction` | object \| null | 該筆付款的退款：`id`、`paymentMethod`、`paymentStatus` 與 `refundedAt`。 |
+| `rejectionReason` | string \| null | 客服駁回的原因：`DATA_USED`、`ESIM_ACTIVATED`、`OUTSIDE_REFUND_WINDOW`、`ESIM_EXPIRED`、`NETWORK_CONDITIONS_ONLY`、`INSUFFICIENT_INFORMATION`、`DUPLICATE_REQUEST` 或 `OTHER`。 |
+| `rejectionNote` | string \| null | 客服提供的說明（若有）。 |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | 以秒為單位的 Unix 時間戳記。 |
+| `history` | array | 申請經歷過的每個狀態，格式為 `{ status, at }`。 |
+
+## 退款原因 [#refund-reasons]
+| 原因 | 適用情況 |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM 無法在裝置上安裝或啟用。 |
+| `NO_CONNECTIVITY` | eSIM 已安裝，但在目的地沒有數據連線。 |
+| `WRONG_PACKAGE` | 購買了錯誤的目的地或數據方案。 |
+| `DUPLICATE_PURCHASE` | 誤將 eSIM 重複購買。 |
+| `TRIP_CANCELLED` | 行程取消或變更。 |
+| `DEVICE_NOT_COMPATIBLE` | 客戶的裝置不支援 eSIM 或已鎖定。 |
+| `CUSTOMER_REQUEST` | 客戶改變主意。 |
+| `OTHER` | 其他任何原因。必須提供至少 10 個字元的 `notes`。 |
+
+## 退款狀態 [#refund-statuses]
+| 狀態 | 意義 |
+| --- | --- |
+| `PENDING` | 已提交。Roamify 客服尚未處理。您可以取消。 |
+| `PROCESSING` | 已核准。退款正在處理中。 |
+| `REFUNDED` | 退款已完成，且 eSIM 已停用。 |
+| `REJECTED` | 客服駁回了申請。請參閱 `rejectionReason` 與 `rejectionNote`。 |
+| `CANCELLED` | 您在審核前取消了申請。 |
+
+## 錯誤 [#errors]
+所有退款錯誤的格式皆為 `{ "message": "...", "status": "failed", "code": "..." }`，因此您可以依 `code` 進行分支處理。
+
+| HTTP | `code` | 意義 |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | 參數遺失或無效，或主體不是有效的 JSON。例如 `iccid` 與 `esimId` 同時提供或皆未提供、批次項目超過 20 筆，或 `limit` 無效。 |
+| `400` | `REFUND_INVALID_REASON` | `reason` 不是[支援的原因](#refund-reasons)之一。 |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` 為 `OTHER`，但未提供至少 10 個字元的 `notes`。 |
+| `404` | `ESIM_NOT_FOUND` | 您的帳戶中沒有具有該 `iccid` 或 `esimId` 的 eSIM。 |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | 沒有符合該 `refundId`、`esimId` 或 `iccid` 的申請。 |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | 該 eSIM 已有一筆未結案的申請。主體中會附上其 `refundId`。 |
+| `409` | `REFUND_INVALID_STATUS` | 只有 `PENDING` 狀態的申請可以取消。 |
+| `422` | `REFUND_NOT_ELIGIBLE` | 該 eSIM 無法退款。`reasons` 會列出原因，例如 `ESIM_ALREADY_REFUNDED`。 |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | 僅支援 `esim`。 |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | 暫時性故障。請稍後再試。 |
+
+驗證錯誤也會附帶 `code`：`401` `UNAUTHORIZED`、`403` `API_KEY_FORBIDDEN`、`404` `API_KEY_NOT_FOUND` 與 `429` `API_KEY_USAGE_EXCEEDED`。請參閱[驗證](/authentication)。

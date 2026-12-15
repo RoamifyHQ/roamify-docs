@@ -1,0 +1,119 @@
+---
+title: "トップアップフロー"
+sidebarTitle: "トップアップフロー"
+description: "顧客がすでに持っている eSIM にデータを追加します: トップアップに対応しているかを確認し、互換性のあるパッケージを選び、トップアップ注文を行って完了を確認します。"
+---
+
+<Callout type="idea">
+これらのリクエストは、ご自身のアクセストークンを使って API リファレンスで実際に試せます:
+
+- [eSIM に対応したトップアップを取得する](/api-reference/esims/get-compatible-top-up-packages/)
+- [トップアップ注文を作成する](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+顧客がすでに Roamify の eSIM を持っていて、データ量や日数を追加したい場合は、このフローに従ってください。トップアップでは既存の eSIM にパッケージを追加し、eSIM の ICCID はそのまま変わりません。
+
+## このフローを使用する場面 [#when-to-use-this-flow]
+次のすべてに該当する場合に使用します。
+
+- eSIM プロファイルが生成済みである。生成されていない場合は、先に [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) を呼び出してください。
+- eSIM がトップアップに対応している: `withTopUp` が `true`。これは、販売前にはパッケージで、販売後には eSIM で確認できます。
+- eSIM の `iccid` がわかっている。これは `/apply` と [`GET /api/esim`](/esims/esims) のレスポンスに含まれています。
+
+eSIM がトップアップに対応していない場合は、代わりに新しい eSIM を顧客に販売してください。
+
+## フローの概要 [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp が true？"}
+    B -- いいえ --> X["新しい eSIM を提案"]
+    B -- はい --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"パッケージがある？"}
+    D -- いいえ --> X
+    D -- はい --> E["POST /api/esim/order/topup"]
+    E --> F{"status が COMPLETED？"}
+    F -- まだ --> G["待機してから GET /api/esim/order"]
+    G --> F
+    F -- はい --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## ステップごとの手順 [#step-by-step-flow]
+
+### 1. eSIM がトップアップに対応しているか確認する [#step-1-verify-esim-eligibility]
+`GET /api/esim?iccid=...` を呼び出し、レスポンスの `withTopUp` が `true` になっていることを確認します。`false` の場合はここで終了してください。この eSIM のトップアップ注文は失敗します。
+
+### 2. 互換性のあるトップアップパッケージを探す [#step-2-find-compatible-top-up-packages]
+`GET /api/esim/topup/packages?iccid=...` を呼び出します。この eSIM に追加できるパッケージだけが、`data` 内の配列として返されます。空の配列の場合、その eSIM で利用できるトップアップはありません。
+
+| クエリパラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `iccid` | string | はい | eSIM の ICCID。 |
+| `days` | number | いいえ | 有効日数がちょうどこの日数のパッケージのみ。 |
+| `gbs` | number | いいえ | データ量がちょうどこの量（GB）のパッケージのみ。 |
+| `isUnlimited` | boolean | いいえ | `true` を送信すると、データ無制限のパッケージのみを返します。 |
+| `packageId` | string | いいえ | この ID のパッケージのみ。 |
+
+選択肢を顧客に表示し、顧客が選んだ `packageId` を保持しておきます。レスポンスのフィールドについては、[eSIM に対応したトップアップを取得する](/esims/esims#get-esim-compatible-top-ups)を参照してください。
+
+### 3. トップアップ注文を行う [#step-3-create-top-up-order]
+次の内容で `POST /api/esim/order/topup` を呼び出します。
+
+| 本文フィールド | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `iccid` | string | はい | トップアップする eSIM の ICCID。 |
+| `packageId` | string | はい | 手順 2 で選んだ `packageId`。 |
+| `referenceId` | string | いいえ | この注文の独自の一意な ID。指定を強く推奨します。 |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+注文の代金は[アカウント残高](/esims/balance)から支払われます。レスポンス全体については、[トップアップ注文を作成する](/esims/orders#create-top-up-order)を参照してください。
+
+### 4. 注文のステータスを確認する [#step-4-confirm-order-status]
+注文のレスポンスの `status` を確認します。`COMPLETED` であれば手順 5 に進みます。それ以外の場合は、呼び出しの間隔を広げながら、完了するまで待機して `GET /api/esim/order?orderId=...`（または `?referenceId=...`）を呼び出します。[注文のステータス](/esims/orders#order-statuses)は注文ページに記載しています。
+
+### 5. 新しい利用可能量を確認する [#step-5-confirm-updated-usage]
+`GET /api/esim/usage?iccid=...` を呼び出してトップアップ後の eSIM のデータ量を確認し、準備ができたことを顧客に伝えます。`withUsageCheck` が `false` のパッケージでは使用量を取得できないため、この手順は不要です。
+
+## エラー処理 [#error-handling]
+| HTTP | 発生条件 | 対処方法 |
+| --- | --- | --- |
+| `400` | `iccid` や `packageId` などの必須フィールドがない。 | リクエストを修正します。 |
+| `401`、`403`、`404` | アクセストークンがない、無効化されている、この呼び出しを行う権限がない、または認識されない。 | [認証](/authentication#response-and-error-handling)を参照してください。 |
+| `404` | この ICCID の eSIM があなたのアカウントに存在しない（メッセージ: 「eSIM not found...」）。 | ICCID を確認します。 |
+| `409` | `referenceId` がすでに使用されている、または残高が注文額に満たない。 | `referenceId` が使用済みの場合、注文はすでに存在します。再度注文せずに照会してください。残高が少ない場合は資金を追加します。 |
+| `500` | eSIM がトップアップに対応していない（メッセージ: 「eSIM topup is unavailable for this eSIM...」）。 | 再試行しないでください。新しい eSIM を提案します。 |
+| `500` | その他の内部エラー。 | トップアップを二重に購入しないよう、注文を再試行する前に `referenceId` で照会してください。その後、バックオフを入れて再試行します。 |
+
+[API エラー](/errors)と[再試行と冪等性](/guides/retries-and-idempotency)を参照してください。
+
+## 関連エンドポイント [#related-endpoints]
+- [eSIM を管理する](/esims/esims): eSIM の照会、使用量の確認、対応するトップアップの一覧表示。
+- [注文](/esims/orders): トップアップ注文の作成と照会。
+- [eSIM API の概要](/esims/overview): 連携フロー全体。

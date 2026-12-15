@@ -94,6 +94,7 @@ export default async function Layout({ children, params }: { children: ReactNode
           }}
           siteStrings={siteStrings}
           dir={dirOf(lang)}
+          hasSearchIndex={lang === i18n.defaultLanguage || source.getPages(lang).some(isTranslated)}
         >
           <Banner id="roamify-banner-key">{strings['site.banner']}</Banner>
           {children}

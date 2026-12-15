@@ -1,0 +1,102 @@
+---
+title: "Vérification des webhooks"
+sidebarTitle: "Vérification"
+description: "Vérifiez l'en-tête X-Roamify-Signature de chaque webhook Roamify et respectez les exigences HTTPS et de réponse en 3 secondes."
+---
+
+Toute personne qui connaît l'URL de votre webhook peut lui envoyer une requête. Vérifiez l'en-tête `X-Roamify-Signature` de chaque requête afin de ne traiter que les événements qui proviennent réellement de Roamify et qui n'ont pas été modifiés en cours de route. Cette page liste ce que votre endpoint doit faire et montre comment vérifier la signature.
+
+## Exigences relatives à l'endpoint [#pre-requisites]
+
+1. **HTTPS.** Votre endpoint de webhook doit être accessible en HTTPS, afin que les données soient chiffrées pendant leur transmission.
+2. **Certificat SSL valide.** Le certificat doit être valide et reconnu.
+3. **Réponse rapide.** Répondez `200 OK` dans les 3 secondes pour accuser réception du webhook. Si votre endpoint ne répond pas dans ce délai, Roamify renvoie le webhook jusqu'à 3 fois à intervalles croissants.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Votre endpoint
+    R->>E: POST de l'événement
+    alt 200 OK en moins de 3 secondes
+        E-->>R: 200 OK
+        Note over R: Livré, pas de nouvel envoi
+    else Pas de réponse à temps
+        loop Jusqu'à 3 nouveaux envois, à intervalles croissants
+            R->>E: Nouveau POST du même événement
+        end
+    end
+```
+
+En raison de ces nouveaux envois, un même événement peut vous parvenir plusieurs fois. Rendez votre traitement idempotent.
+
+## Processus de vérification [#verification-process]
+
+`X-Roamify-Signature` est le HMAC-SHA256, encodé en hexadécimal, du corps brut de la requête, calculé avec la clé secrète de votre webhook. Dès qu'une requête atteint votre endpoint :
+
+1. Lisez le corps brut de la requête sous forme d'octets, avant toute analyse JSON.
+2. Lisez l'en-tête `X-Roamify-Signature`.
+3. Calculez le HMAC-SHA256 du corps brut avec la clé secrète de votre webhook, sous forme de chaîne hexadécimale.
+4. Comparez-le à l'en-tête à l'aide d'une comparaison à temps constant.
+5. S'ils ne correspondent pas, rejetez la requête, par exemple avec `401`. S'ils correspondent, renvoyez `200 OK` et traitez l'événement.
+
+<Callout type="warn">
+Calculez la signature sur les octets exacts que vous avez reçus. Analyser le JSON puis le sérialiser à nouveau peut modifier les espaces ou l'ordre des clés, et la signature ne correspondra plus.
+</Callout>
+
+### Exemple de code de vérification [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Pour un gestionnaire complet qui vérifie l'événement, en accuse réception et le met en file d'attente, consultez l'[exemple de gestionnaire](/webhooks/overview#sample-webhook-flow).

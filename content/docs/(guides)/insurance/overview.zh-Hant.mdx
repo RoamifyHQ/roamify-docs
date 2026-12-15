@@ -1,0 +1,276 @@
+---
+title: "保險 API 概覽"
+sidebarTitle: "概覽"
+description: "Roamify 保險 API 的運作方式：瀏覽保險產品、透過訂單預留保單，再為每位具名旅客開立保單。"
+---
+
+保險 API 讓您在銷售 eSIM 的同時銷售旅遊保險。請先閱讀本頁：本頁說明保險與 eSIM 的不同之處，並逐步介紹完整的整合流程，從搜尋方案到將保單交給客戶。
+
+<Callout type="warn">
+**資格限制：僅限沙烏地阿拉伯公民與居民。** 您只能將保險方案銷售給具沙烏地阿拉伯公民或居民身分的旅客。Roamify 的請求檢查比保險公司寬鬆，因此不符資格的旅客可能會通過 `POST /api/insurance/apply` 的驗證，但仍在開立保單時遭到拒絕。
+</Callout>
+
+## 保險 API 涵蓋的功能 [#roamify-insurance-overview]
+
+<Cards>
+<Card title="國家" href="/insurance/countries">列出保險目錄涵蓋的國家。</Card>
+<Card title="方案" href="/insurance/packages">瀏覽保險產品，以及各產品所需的旅客資料。</Card>
+<Card title="訂單" href="/insurance/orders">預留保單並追蹤您的保險訂單。</Card>
+<Card title="保單" href="/insurance/policies">為旅客開立已預留的保單並查詢其狀態。</Card>
+</Cards>
+
+## 保險與 eSIM 的不同之處 [#how-insurance-differs-from-esims]
+若您已整合 eSIM API，請注意以下三點運作方式不同：
+
+1. **下單與開立是兩個獨立的步驟。** `POST /api/insurance/order` 會依 `quantity` 的每個單位各預留一張保單，並為每張保單傳回一個 `policyId`。只有在您附上旅客資料呼叫 `POST /api/insurance/apply` 時，保單才會開立。
+2. **開立前需先收集旅客資料。** 每個方案都有一個 `requirements` 物件，列出您必須收集的旅客欄位。請參閱[保單](/insurance/policies)。
+3. **兩個目錄不能混用。** 每個保險 `packageId` 都以 `insurance-` 開頭。您無法透過 `POST /api/esim/order` 訂購保險方案，也無法透過 `POST /api/insurance/order` 訂購 eSIM 方案。
+
+## 流程概覽 [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as 您的 App
+    participant R as Roamify
+    participant T as 旅客
+    App->>R: GET /api/insurance/packages
+    R-->>App: 方案，每個都附有其 requirements
+    App->>T: 收集必要的旅客資料
+    App->>R: POST /api/insurance/order
+    R-->>App: 訂單，每張保單各附一個 policyId
+    App->>R: POST /api/insurance/apply
+    R-->>App: 已開立的保單，附 policyLink
+    App->>T: 傳送 policyLink
+```
+
+## 整合步驟 [#recommended-steps-to-use-insurance-api]
+每個步驟都連結到其參考頁面，其中有完整的請求與回應結構。
+
+### 1. 取得存取權杖 [#step-1-authentication]
+除了國家清單之外，所有請求都需要您的存取權杖。請從 [Partner Portal](https://partner.getroamify.com/sign-in) 取得，該處將其稱為 API Key。若您還沒有帳戶，請[註冊](https://partner.getroamify.com/sign-up)或聯絡 [support@getroamify.com](mailto:support@getroamify.com)。
+
+請在 `Authorization` 標頭中以 Bearer 權杖形式傳送權杖。請參閱[驗證](/authentication)。
+
+### 2. 列出支援的國家 [#step-2-get-supported-countries]
+呼叫 `GET /api/insurance/countries` 查看保險目錄涵蓋哪些國家。此端點不需要存取權杖。
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+完整參考請參閱[國家](/insurance/countries)。
+
+### 3. 搜尋方案 [#step-3-get-insurance-packages]
+呼叫 `GET /api/insurance/packages` 列出保險方案。若要依國家篩選，請使用步驟 2 中的值：將國家的 `name` 作為 `country` 傳入，或將其 `code` 作為 `countryCode` 傳入。您也可以依 `geography`、`day` 與 `packageId` 篩選。
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+請閱讀您打算銷售之方案上的 `requirements` 物件。它會告訴您在步驟 5 開立保單之前，需要收集哪些旅客資料。
+</Callout>
+
+完整參考請參閱[方案](/insurance/packages)。
+
+### 4. 透過訂單預留保單 [#step-4-submit-an-insurance-order]
+呼叫 `POST /api/insurance/order` 預留保單。訂單費用會從您的合作夥伴餘額中扣除。
+
+| 主體欄位 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `items` | `array` | 是 | 要訂購的方案，至少一個項目。 |
+| `items[].packageId` | `string` | 是 | 保險方案 ID。必須以 `insurance-` 開頭。 |
+| `items[].quantity` | `integer` | 是 | 此方案要預留的保單數量，至少為 `1`。一筆訂單總共最多可包含 5 張保單。 |
+| `referenceId` | `string` | 否 | 您為此訂單自訂的參考值。不得與您先前的任何訂單相同。 |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+回應中每張預留的保單各有一個項目，每個項目都有自己的 `policyId`。`quantity` 為 `2` 時，會傳回兩個項目，各附不同的 `policyId` 值。完整參考請參閱[訂單](/insurance/orders)。
+
+### 5. 開立每張保單 [#step-5-apply-insurance]
+已預留的保單尚未指定旅客。若要開立保單，請以步驟 4 取得的 `policyId` 及旅客資料呼叫 `POST /api/insurance/apply`。
+
+| 主體欄位 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `policyId` | `string` | 是 | 已預留保單的 ID。 |
+| `startDate` | `string` | 是 | 保障開始日期，格式為 `DD/MM/YYYY`。 |
+| `endDate` | `string` | 是 | 保障結束日期，格式為 `DD/MM/YYYY`。 |
+| `mobile` | `string` | 是 | 旅客的手機號碼：採國際格式的 8 至 15 位數字，不含開頭的 `+`。 |
+| `email` | `string` | 是 | 旅客的電子郵件地址。 |
+| `insurer` | `object` | 是 | 主要被保險旅客。`firstName`、`lastName` 與 `nationality` 一律為必填。當方案的 `requirements` 要求時，`dateOfBirth`、`idNumber` 與 `passportNumber` 也為必填。 |
+
+<Callout type="warn">
+保障不能從今天開始。`startDate` 必須至少是未來 1 天，`endDate` 必須晚於 `startDate`，且保障期間必須在方案涵蓋的天數之內。
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+成功時，回應即為已開立的保單。其 `policy` 物件包含保險公司的保單號碼 `policyNo`，以及可傳送給客戶的 `policyLink`。完整參考請參閱[保單](/insurance/policies)，包括[哪些旅客欄位為必填](/insurance/policies#which-traveller-fields-are-required)。
+
+### 6. 查詢保單 [#step-6-get-policy]
+以 `policyId` 呼叫 `GET /api/insurance/policy`，即可讀取保單的目前狀態。
+
+<Callout type="info">
+若 `POST /api/insurance/apply` 傳回 `409`，表示保單正在開立中，請勿再次呼叫 apply。請輪詢 `GET /api/insurance/policy?policyId=...`，直到 `status` 為 `ISSUED`。
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+完整參考及[保單狀態](/insurance/policies#policy-statuses)清單請參閱[保單](/insurance/policies)。
+
+## 取得協助 [#the-end]
+整合至此完成。若您有任何疑問，請聯絡 [support@getroamify.com](mailto:support@getroamify.com)。

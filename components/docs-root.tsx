@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { useParams, usePathname as useNextPathname, useRouter } from 'next/navigation';
 import type { I18nProviderProps } from 'fumadocs-ui/contexts/i18n';
 import type { ReactNode } from 'react';
-import SearchDialog from '@/components/search';
+import SearchDialog, { SearchIndexProvider } from '@/components/search';
 import { SiteStringsProvider } from '@/components/site-strings';
 import { defaultLanguage } from '@/lib/i18n';
 
@@ -37,16 +37,21 @@ export function DocsRoot({
   i18n,
   siteStrings,
   dir,
+  hasSearchIndex,
 }: {
   children: ReactNode;
   i18n: Omit<I18nProviderProps, 'children'>;
   siteStrings: Record<string, string>;
   dir: 'ltr' | 'rtl';
+  /** Whether the page's language has its own search index; English always does. */
+  hasSearchIndex: boolean;
 }) {
   return (
     <FrameworkProvider usePathname={usePathname} useRouter={useRouter} useParams={useParams} Link={NextLink} Image={NextImage}>
       <RootProvider theme={{ defaultTheme: 'dark' }} search={{ SearchDialog }} i18n={i18n} dir={dir}>
-        <SiteStringsProvider value={siteStrings}>{children}</SiteStringsProvider>
+        <SearchIndexProvider value={hasSearchIndex}>
+          <SiteStringsProvider value={siteStrings}>{children}</SiteStringsProvider>
+        </SearchIndexProvider>
       </RootProvider>
     </FrameworkProvider>
   );

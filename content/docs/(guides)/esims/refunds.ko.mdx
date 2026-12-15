@@ -1,0 +1,338 @@
+---
+title: "환불"
+sidebarTitle: "환불"
+description: "주문한 eSIM에 대한 환불 요청을 생성, 일괄 생성, 조회, 목록 조회 및 취소합니다. 환불은 Roamify 지원팀이 요청을 승인한 후에만 이루어집니다."
+---
+
+환불 요청을 사용해 eSIM 대금을 돌려받도록 Roamify에 요청합니다. 예를 들어 고객이 eSIM을 설치하지 못했거나 여행이 취소된 경우입니다. API 또는 Partner Portal을 통해 요청을 제출하면 Roamify 지원팀이 결정합니다.
+
+<Callout type="idea">
+API 레퍼런스에서 본인의 액세스 토큰으로 다음 요청을 직접 실행해 보세요:
+
+- [환불 요청 생성](/api-reference/refunds/create-refund-request/)
+- [환불 요청 일괄 생성](/api-reference/refunds/create-bulk-refund-requests/)
+- [환불 요청 조회](/api-reference/refunds/get-refund-request/)
+- [환불 요청 목록 조회](/api-reference/refunds/list-refund-requests/)
+- [환불 요청 취소](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## 환불 요청의 작동 방식 [#how-refund-requests-work]
+환불 요청은 주문 중 하나에 속한 eSIM 한 개를 환불해 달라고 Roamify 지원팀에 요청하는 것입니다. **요청을 제출하면 Roamify 지원팀이 검토하며, 환불은 지원팀이 승인한 후에만 이루어집니다.** 요청을 제출하는 것만으로는 돈이 이동하지 않으며 eSIM도 회수되지 않습니다.
+
+```mermaid
+flowchart LR
+    S["요청 제출"] --> P[PENDING]
+    P -->|직접 취소| C[CANCELLED]
+    P -->|지원팀 승인| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM 비활성화, 금액 반환"]
+    P -->|지원팀 거절| RJ["REJECTED, 사유 포함"]
+```
+
+- 모든 요청은 Roamify 지원팀이 결정합니다. 이미 설치되었거나 데이터를 사용한 eSIM에 대한 요청도 처음부터 거부되지 않고 검토 대상으로 접수됩니다.
+- 즉시 거부되는 요청은 **이미 환불된** eSIM에 대한 요청뿐입니다(`422`).
+- eSIM 하나에는 **한 번에 하나의 진행 중인 요청**만 있을 수 있습니다. 요청이 `PENDING` 또는 `PROCESSING` 상태인 동안 두 번째 요청을 보내면 `409`와 함께 진행 중인 요청의 `refundId`가 반환되며 거부됩니다.
+- 환불은 주문을 결제한 방식으로 지급됩니다. 잔액으로 결제한 주문은 금액이 잔액으로 다시 적립됩니다.
+- Partner Portal에서는 **ADMIN** 또는 **OPERATION** 역할의 팀원만 요청을 제출하고 취소할 수 있습니다. 다른 역할은 요청을 추적만 할 수 있습니다.
+
+아래 모든 엔드포인트에는 `Authorization: Bearer <token>` 헤더에 액세스 토큰이 필요합니다. [인증](/authentication)을 참조하세요.
+
+<Callout type="info">
+[환불 요청 조회](#get-a-refund-request)로 요청을 추적하거나, 웹훅 URL을 설정하여 요청이 환불되거나 거절될 때 [환불 이벤트](/webhooks/types/refund)를 받으세요.
+</Callout>
+
+## Partner Portal에서 환불 요청하기 [#request-a-refund-in-the-partner-portal]
+Roamify Partner Portal에서도 요청을 제출하고 추적할 수 있습니다. API와 같은 규칙이 적용됩니다.
+
+- **Inventory**(아직 할당되지 않은 eSIM): eSIM에서 **Request refund**를 선택합니다. eSIM ID가 채워진 사이드 시트가 열립니다. 사유를 선택하고, 원하면 메모를 추가한 뒤 제출합니다.
+- **eSIMs**: eSIM에서 **View eSIM**을 열고 **Request refund**를 선택합니다. ICCID가 채워진 시트가 열립니다. 사유를 선택하고 제출합니다.
+- **Refund Requests**: 모든 요청을 상태와 함께 나열합니다. ICCID로 검색하거나, 대기 중인 요청을 취소하거나, 세부 정보를 열 수 있습니다. **New refund request**는 최대 50개의 ICCID를 한 번에 제출하거나, 아직 ICCID가 없는 eSIM의 eSIM ID 하나를 제출합니다.
+
+사유는 필수입니다. 사유가 `OTHER`이면 10자 이상의 메모도 필수입니다.
+
+## 환불 요청 생성 [#create-a-refund-request]
+eSIM 한 개에 대한 환불을 요청합니다.
+
+`POST /api/refund`
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `productType` | string | 예 | 환불 대상입니다. 현재는 `esim`만 지원하며, 다른 값을 보내면 `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`가 반환됩니다. |
+| `iccid` | string | `iccid`와 `esimId` 중 하나 | eSIM의 ICCID입니다. eSIM에 ICCID가 생긴 후에 사용합니다. |
+| `esimId` | string | `iccid`와 `esimId` 중 하나 | eSIM의 ID입니다. 한 번도 할당되지 않은 eSIM처럼 아직 ICCID가 없는 eSIM에 사용합니다. |
+| `reason` | string | 예 | 환불을 요청하는 이유입니다. [환불 사유](#refund-reasons)를 참조하세요. |
+| `notes` | string | `reason`이 `OTHER`인 경우에만 | 지원팀을 위한 자유 텍스트로, 최대 1000자입니다. `OTHER`인 경우 10자 이상이어야 합니다. |
+
+`iccid`와 `esimId` 중 **정확히 하나**를 보내세요.
+
+### 요청 예시 [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### 응답 [#response]
+새 요청은 `201`을 반환합니다. `data`는 [환불 요청 객체](#the-refund-request-object)이며, 요청을 폴링할 위치를 알려 주는 `tracking` 객체가 추가로 포함됩니다.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## 환불 요청 일괄 생성 [#create-refund-requests-in-bulk]
+한 번의 호출로 최대 20개 eSIM의 환불을 요청합니다.
+
+`POST /api/refund/bulk`
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `productType` | string | 예 | 단일 요청과 같습니다. 모든 항목에 적용됩니다. |
+| `refunds` | array | 예 | `1`~`20`개 항목입니다. 각 항목에는 `iccid`와 `esimId` 중 정확히 하나와 함께 `reason`, `notes`가 들어가며, [단일 요청](#create-a-refund-request)과 같은 규칙이 적용됩니다. |
+
+<Callout type="warn">
+유효하지 않은 항목이 하나라도 있으면 **전체 호출**이 `400`으로 실패하고 아무것도 생성되지 않습니다. 해당 항목을 수정하고 다시 호출하세요. 유효하지만 개별적으로 거부된 항목(예: 이미 진행 중인 요청이 있는 eSIM)은 대신 결과에 보고됩니다.
+</Callout>
+
+### 요청 예시 [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### 응답 예시 [#bulk-response]
+호출은 `200`과 함께 `summary`와 항목별 결과를 보낸 순서대로 반환합니다. 여기서는 `refund` 객체를 줄여서 표시했으며, 실제로는 전체 [환불 요청 객체](#the-refund-request-object)입니다.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+각 결과의 `status`는 다음 중 하나입니다:
+
+| 상태 | 의미 |
+| --- | --- |
+| `CREATED` | 요청이 생성되었습니다. `refund`에 요청이 들어 있습니다. |
+| `FAILED` | 요청이 거부되었습니다. `error`에 `code`와 `message`가 들어 있으며, `reasons`(`REFUND_NOT_ELIGIBLE`의 경우) 또는 진행 중인 `refundId`(`REFUND_REQUEST_ALREADY_EXISTS`의 경우)도 함께 들어 있습니다. |
+| `DUPLICATE` | 같은 `iccid` 또는 `esimId`가 호출 앞부분에 이미 있었습니다. 첫 번째 항목만 생성되며, `duplicateOf`는 유지된 항목의 인덱스입니다. |
+
+## 환불 요청 조회 [#get-a-refund-request]
+요청 ID 또는 대상 eSIM으로 요청 하나를 조회합니다.
+
+`GET /api/refund`
+
+다음 쿼리 매개변수 중 **정확히 하나**를 보내세요:
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `refundId` | string | 셋 중 하나 | 이 요청을 반환합니다. |
+| `esimId` | string | 셋 중 하나 | 이 eSIM에 대한 가장 최근 요청을 반환합니다. |
+| `iccid` | string | 셋 중 하나 | 이 ICCID에 대한 가장 최근 요청을 반환합니다. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`200`과 함께 `{ "status": "success", "data": { ... } }`를 반환하며, `data`는 [환불 요청 객체](#the-refund-request-object)입니다. 일치하는 항목이 없으면 `404` `REFUND_REQUEST_NOT_FOUND`를 반환합니다.
+
+## 환불 요청 목록 조회 [#list-refund-requests]
+요청을 최신순으로 나열합니다.
+
+`GET /api/refunds`
+
+모든 쿼리 매개변수는 선택 사항입니다:
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `status` | string | 아니요 | 이 [상태](#refund-statuses)의 요청만 반환합니다. |
+| `iccid` | string | 아니요 | 이 eSIM에 대한 요청만 반환합니다. `iccid`와 `esimId` 중 최대 하나만 보내세요. |
+| `esimId` | string | 아니요 | 이 eSIM에 대한 요청만 반환합니다. |
+| `limit` | number | 아니요 | 페이지 크기로, `1`~`100`입니다. |
+| `cursor` | string | 아니요 | 이전 페이지의 `nextCursor`입니다. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items`에는 [환불 요청 객체](#the-refund-request-object)가 들어 있으며, 여기서는 줄여서 표시했습니다:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+`nextCursor`가 `null`이 아니면 이를 `cursor`로 다시 보내 다음 페이지를 받으세요.
+
+## 환불 요청 취소 [#cancel-a-refund-request]
+지원팀이 아직 처리하지 않은 요청을 철회합니다.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | 예 | 취소할 요청입니다. |
+
+`PENDING` 요청만 취소할 수 있습니다. 지원팀이 처리한 후에는 호출이 `409` `REFUND_INVALID_STATUS`를 반환합니다.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`200`과 함께 `{ "status": "success", "data": { ... } }`를 반환하며, `data`는 `status`가 `CANCELLED`인 취소된 요청입니다. 이후 같은 eSIM에 대해 새 요청을 제출할 수 있습니다.
+
+## 환불 요청 객체 [#the-refund-request-object]
+| 필드 | 유형 | 설명 |
+| --- | --- | --- |
+| `refundId` | string | 요청의 ID입니다. |
+| `status` | string | [환불 상태](#refund-statuses)를 참조하세요. |
+| `productType` | string | 현재는 항상 `esim`입니다. |
+| `item` | object | eSIM 정보입니다. `esimId`와 `orderId`, 그리고 알려진 경우 `iccid`(eSIM에 ICCID가 생긴 후), `referenceId`, `countryName`, `optionName`이 들어 있습니다. |
+| `reason` | string | [환불 사유](#refund-reasons)를 참조하세요. |
+| `notes` | string | 작성한 메모입니다. |
+| `amount` | number \| null | `currency` 기준 환불 금액입니다. 요청이 `REFUNDED`가 될 때까지 `null`입니다. |
+| `currency` | string \| null | `amount`의 통화입니다. |
+| `balanceCreditUsd` | number \| null | 잔액으로 결제한 주문의 경우 잔액에 적립된 USD 금액입니다. |
+| `transaction` | object \| null | 결제 환불 정보로, `id`, `paymentMethod`, `paymentStatus`, `refundedAt`이 들어 있습니다. |
+| `rejectionReason` | string \| null | 지원팀이 거절한 이유입니다: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` 또는 `OTHER`. |
+| `rejectionNote` | string \| null | 지원팀의 설명입니다(제공된 경우). |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | 초 단위 Unix 타임스탬프입니다. |
+| `history` | array | 요청이 거쳐 온 모든 상태로, `{ status, at }` 형식입니다. |
+
+## 환불 사유 [#refund-reasons]
+| 사유 | 사용하는 경우 |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | 기기에 eSIM을 설치하거나 활성화할 수 없었습니다. |
+| `NO_CONNECTIVITY` | eSIM은 설치되었지만 목적지에서 데이터 연결이 되지 않습니다. |
+| `WRONG_PACKAGE` | 잘못된 목적지나 데이터 요금제를 구매했습니다. |
+| `DUPLICATE_PURCHASE` | 실수로 eSIM을 두 번 이상 구매했습니다. |
+| `TRIP_CANCELLED` | 여행이 취소되거나 변경되었습니다. |
+| `DEVICE_NOT_COMPATIBLE` | 고객의 기기가 eSIM을 지원하지 않거나 잠겨 있습니다. |
+| `CUSTOMER_REQUEST` | 고객이 마음을 바꿨습니다. |
+| `OTHER` | 그 밖의 경우입니다. 10자 이상의 `notes`가 필요합니다. |
+
+## 환불 상태 [#refund-statuses]
+| 상태 | 의미 |
+| --- | --- |
+| `PENDING` | 제출되었습니다. Roamify 지원팀이 아직 처리하지 않았습니다. 취소할 수 있습니다. |
+| `PROCESSING` | 승인되었습니다. 환불을 처리하고 있습니다. |
+| `REFUNDED` | 환불이 완료되었고 eSIM이 비활성화되었습니다. |
+| `REJECTED` | 지원팀이 요청을 거절했습니다. `rejectionReason`과 `rejectionNote`를 확인하세요. |
+| `CANCELLED` | 검토 전에 요청을 취소했습니다. |
+
+## 오류 [#errors]
+모든 환불 오류는 `{ "message": "...", "status": "failed", "code": "..." }` 형식이므로 `code`에 따라 분기할 수 있습니다.
+
+| HTTP | `code` | 의미 |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | 매개변수가 없거나 유효하지 않거나, 본문이 유효한 JSON이 아닙니다. 예를 들어 `iccid`와 `esimId`를 둘 다 보내거나 둘 다 보내지 않은 경우, 일괄 항목이 20개를 넘는 경우, `limit`이 유효하지 않은 경우입니다. |
+| `400` | `REFUND_INVALID_REASON` | `reason`이 [지원되는 사유](#refund-reasons)가 아닙니다. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason`이 `OTHER`인데 10자 이상의 `notes`가 없습니다. |
+| `404` | `ESIM_NOT_FOUND` | 계정에 해당 `iccid` 또는 `esimId`를 가진 eSIM이 없습니다. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | `refundId`, `esimId` 또는 `iccid`와 일치하는 요청이 없습니다. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM에 이미 진행 중인 요청이 있습니다. 본문에 해당 요청의 `refundId`가 들어 있습니다. |
+| `409` | `REFUND_INVALID_STATUS` | `PENDING` 요청만 취소할 수 있습니다. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM을 환불할 수 없습니다. `reasons`에 이유가 나열됩니다(예: `ESIM_ALREADY_REFUNDED`). |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | `esim`만 지원됩니다. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | 일시적인 오류입니다. 나중에 다시 시도하세요. |
+
+인증 오류에도 `code`가 있습니다: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND`, `429` `API_KEY_USAGE_EXCEEDED`. [인증](/authentication)을 참조하세요.

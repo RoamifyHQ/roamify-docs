@@ -1,0 +1,87 @@
+---
+title: "So verkaufen Sie eSIMs in Ihrer App"
+sidebarTitle: "eSIMs in Ihrer App verkaufen"
+description: "Schritt-für-Schritt-Anleitung zum Verkauf von Reise-eSIMs in Ihrer App mit der Roamify API: Paket finden, bestellen, Profil generieren, teilen und Nutzung verfolgen."
+---
+
+Dieser Leitfaden zeigt Ihnen den kürzesten Weg vom Access Token zu einer eSIM, die Ihr Kunde installieren kann. Er verwendet dieselben Endpunkte wie die Referenzseiten. Folgen Sie den Links für die Details zu allen Feldern und Antworten.
+
+```mermaid
+sequenceDiagram
+    participant App as Ihre App
+    participant API as Roamify API
+    participant C as Kunde
+    App->>API: GET /api/esim/packages
+    API-->>App: Pakete
+    App->>API: POST /api/esim/order
+    API-->>App: Bestellung mit einer esimId pro eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM-Profil
+    App->>API: POST /api/esim/link
+    API-->>App: Installationslink und Zugangscode
+    App->>C: Installationslink senden
+    API--)App: Webhooks für Status und Nutzung
+```
+
+## Bevor Sie beginnen [#before-you-start]
+
+1. Registrieren Sie sich im [Roamify Partner Portal](https://partner.getroamify.com/sign-up) und kopieren Sie Ihr Access Token unter **API Keys** (im Partner Portal heißt es API Key).
+2. Entwickeln Sie gegen die Entwicklungsumgebung `https://api-dev.getroamify.com`. Wechseln Sie beim Go-live zu `https://api.getroamify.com`.
+3. Senden Sie `Authorization: Bearer <token>` mit jeder Anfrage. Siehe [Authentifizierung](/authentication).
+
+## 1. Paket finden [#1-find-the-package]
+
+Rufen Sie [`GET /api/esim/countries`](/esims/countries) auf, um die Ziele aufzulisten, die Sie verkaufen können. Fragen Sie dann [`GET /api/esim/packages`](/esims/packages) ab und übergeben Sie einen zurückgegebenen `name` als `country` oder einen zurückgegebenen `code` als `countryCode`.
+
+Pakete sind paginiert: Übergeben Sie `page` und `pageSize` und iterieren Sie, wenn Sie den vollständigen Katalog benötigen. Sie können außerdem nach `geography`, `days`, `gbs` und `isUnlimited` filtern. Merken Sie sich die `packageId` des Pakets, das Ihr Kunde auswählt.
+
+Um Preise in der Währung Ihres Kunden anzuzeigen, verwenden Sie die [Exchange Rates API](/exchange-rates/overview).
+
+## 2. Bestellung aufgeben [#2-place-the-order]
+
+Sie können auf zwei Arten bestellen. Beide erwarten ein Array `items` aus `{ packageId, quantity }` und optional eine eigene `referenceId`.
+
+| | Bestellen, dann anwenden | Sofortbestellung |
+| --- | --- | --- |
+| Endpunkt | `POST /api/esim/order`, dann `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Aufrufe | Zwei | Einer: Die Antwort enthält bereits die eSIMs |
+| Verwenden, wenn | Sie die eSIM später generieren möchten oder das Paket ein Reisedatum benötigt | Sie die eSIM sofort möchten |
+| Hinweise | Gibt die `esimId` jeder eSIM zurück, die Sie an `/apply` übergeben | Setzen Sie ein Client-Timeout von mindestens 60 Sekunden, da die Bearbeitungszeit je nach Bestellung variiert |
+
+Bestellungen werden aus Ihrem Partnerguthaben bezahlt. Prüfen Sie es mit [`GET /api/balance`](/esims/balance) oder abonnieren Sie die [Partner-Balance-Webhooks](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Senden Sie mit jeder Bestellung eine `referenceId`. Sie muss über Ihre Bestellungen hinweg eindeutig sein (eine Wiederholung liefert `409`), und Sie können die Bestellung mit `GET /api/esim/order?referenceId=...` nachschlagen. Läuft eine Anfrage in ein Timeout, schlagen Sie die Bestellung nach, bevor Sie sie erneut senden. Siehe [Wiederholungen und Idempotenz](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. eSIM-Profil generieren [#3-generate-the-esim-profile]
+
+Überspringen Sie diesen Schritt, wenn Sie die Sofortbestellung verwendet haben.
+
+Andernfalls rufen Sie [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) mit der `esimId` aus den Bestellpositionen auf oder mit der `referenceId` der Bestellung, um alle ihre eSIMs auf einmal zu generieren. Die Antwort enthält das eSIM-Profil.
+
+Benötigt das Paket ein Reisedatum (`requirements.travelDate` ist `true`), senden Sie zusätzlich `startDate` im Format `YYYY-MM-DD`. Die Sofortbestellung kann kein `startDate` entgegennehmen. Verwenden Sie für diese Pakete daher „Bestellen, dann anwenden“. Wenn Sie ein solches Paket dennoch per Sofortbestellung bestellen, wird die Bestellung trotzdem erstellt: Die Antwort `400` enthält ein Objekt `recovery` mit `orderId` und `referenceId`, und Sie schließen den Vorgang mit `POST /api/esim/apply` ab.
+
+## 4. eSIM an den Kunden übergeben [#4-give-the-customer-the-esim]
+
+Erstellen Sie mit [`POST /api/esim/link`](/esims/esims-link) einen Installationslink und senden Sie ihn an Ihren Kunden. Die Antwort enthält den Link, einen Zugangscode und eine fertige WhatsApp-Teilen-URL.
+
+Um zu prüfen, ob das Smartphone Ihres Kunden eSIM unterstützt, verwenden Sie [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Nutzung verfolgen und aufladen [#5-track-usage-and-top-up]
+
+Lesen Sie das verbleibende Datenvolumen mit `GET /api/esim/usage?iccid=...` und eine tageweise Aufschlüsselung mit `GET /api/esim/usage/details?iccid=...` aus. Siehe [eSIMs](/esims/esims).
+
+Wenn Ihr Kunde mehr Daten benötigt, folgen Sie dem [Ablauf der Aufladung](/esims/topup-flow). Aufladungen funktionieren nur bei eSIMs, die sie unterstützen (`withTopUp` ist `true`).
+
+## 6. Auf Events reagieren [#6-listen-for-events]
+
+Statt regelmäßig abzufragen, konfigurieren Sie eine Webhook-URL und lassen sich von Roamify benachrichtigen. Roamify sendet signierte Events für [eSIM-Status](/webhooks/types/esim-status), [eSIM-Nutzung](/webhooks/types/esim-usage), [Partnerguthaben](/webhooks/types/partner-balance), [Affiliate-Bestellungen](/webhooks/types/affiliate-orders) und [Rückerstattungen](/webhooks/types/refund). Siehe [Webhooks](/webhooks/overview).
+
+Prüfen Sie jede Anfrage anhand des Headers `X-Roamify-Signature` (HMAC-SHA256) und antworten Sie innerhalb von 3 Sekunden mit `200 OK`. Siehe [Webhook-Verifizierung](/webhooks/verification).
+
+## Wenn etwas schiefgeht [#if-something-goes-wrong]
+
+- Schlagen Sie Status und Meldung unter [API-Fehler](/errors) nach.
+- Wenn Ihr Kunde die eSIM nicht nutzen kann, stellen Sie eine [Rückerstattungsanfrage](/esims/refunds). Der Roamify-Support prüft sie, und die Erstattung erfolgt erst nach der Genehmigung.
+- Bei allen anderen Anliegen schreiben Sie an [support@getroamify.com](mailto:support@getroamify.com) oder lesen Sie die [FAQ](/faq).

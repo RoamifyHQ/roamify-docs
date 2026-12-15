@@ -1,0 +1,119 @@
+---
+title: "충전 흐름"
+sidebarTitle: "충전 흐름"
+description: "고객이 이미 가지고 있는 eSIM에 데이터를 추가합니다: 충전 지원 여부를 확인하고, 호환되는 패키지를 선택하고, 충전 주문을 한 다음 확인합니다."
+---
+
+<Callout type="idea">
+API 레퍼런스에서 본인의 액세스 토큰으로 다음 요청을 직접 실행해 보세요.
+
+- [eSIM 호환 충전 패키지 조회](/api-reference/esims/get-compatible-top-up-packages/)
+- [충전 주문 생성](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+고객이 이미 Roamify eSIM을 가지고 있고 데이터나 기간이 더 필요할 때 이 흐름을 따르세요. 충전은 기존 eSIM에 패키지를 추가하며, eSIM의 ICCID는 그대로 유지됩니다.
+
+## 이 흐름을 사용하는 경우 [#when-to-use-this-flow]
+다음 조건을 모두 충족할 때 사용하세요.
+
+- eSIM 프로필이 생성되어 있습니다. 그렇지 않다면 먼저 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile)를 호출하세요.
+- eSIM이 충전을 지원합니다: `withTopUp`이 `true`입니다. 판매 전에는 패키지에서, 판매 후에는 eSIM에서 확인할 수 있습니다.
+- eSIM의 `iccid`를 알고 있습니다. `/apply`와 [`GET /api/esim`](/esims/esims)의 응답에 들어 있습니다.
+
+eSIM이 충전을 지원하지 않으면 대신 고객에게 새 eSIM을 판매하세요.
+
+## 흐름 한눈에 보기 [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp이 true인가?"}
+    B -- 아니요 --> X["새 eSIM 제안"]
+    B -- 예 --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"패키지가 있는가?"}
+    D -- 아니요 --> X
+    D -- 예 --> E["POST /api/esim/order/topup"]
+    E --> F{"status가 COMPLETED인가?"}
+    F -- 아직 아님 --> G["대기 후 GET /api/esim/order"]
+    G --> F
+    F -- 예 --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## 단계별 안내 [#step-by-step-flow]
+
+### 1. eSIM이 충전을 지원하는지 확인하기 [#step-1-verify-esim-eligibility]
+`GET /api/esim?iccid=...`를 호출하고 응답의 `withTopUp`이 `true`인지 확인하세요. `false`라면 여기서 중단하세요. 이 eSIM에 대한 충전 주문은 실패합니다.
+
+### 2. 호환되는 충전 패키지 찾기 [#step-2-find-compatible-top-up-packages]
+`GET /api/esim/topup/packages?iccid=...`를 호출하세요. 이 eSIM에 추가할 수 있는 패키지만 `data`에 배열로 반환합니다. 빈 배열이면 이 eSIM에 사용할 수 있는 충전 패키지가 없다는 뜻입니다.
+
+| 쿼리 매개변수 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `iccid` | string | 예 | eSIM의 ICCID입니다. |
+| `days` | number | 아니요 | 정확히 이 일수 동안 유효한 패키지만 반환합니다. |
+| `gbs` | number | 아니요 | 데이터가 정확히 이 용량(GB)인 패키지만 반환합니다. |
+| `isUnlimited` | boolean | 아니요 | `true`를 보내면 무제한 데이터 패키지만 반환합니다. |
+| `packageId` | string | 아니요 | 이 ID의 패키지만 반환합니다. |
+
+고객에게 옵션을 보여 주고, 고객이 선택한 `packageId`를 저장하세요. 응답 필드는 [eSIM 호환 충전 패키지 조회](/esims/esims#get-esim-compatible-top-ups)에 설명되어 있습니다.
+
+### 3. 충전 주문하기 [#step-3-create-top-up-order]
+다음 값으로 `POST /api/esim/order/topup`을 호출하세요.
+
+| 본문 필드 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `iccid` | string | 예 | 충전할 eSIM의 ICCID입니다. |
+| `packageId` | string | 예 | 2단계에서 선택한 `packageId`입니다. |
+| `referenceId` | string | 아니요 | 이 주문에 대한 자체 고유 ID입니다. 사용을 강력히 권장합니다. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+주문 금액은 [계정 잔액](/esims/balance)에서 결제됩니다. 전체 응답은 [충전 주문 생성](/esims/orders#create-top-up-order)을 참고하세요.
+
+### 4. 주문 상태 확인하기 [#step-4-confirm-order-status]
+주문 응답의 `status`를 확인하세요. `COMPLETED`이면 5단계로 이동하세요. 그렇지 않으면 기다렸다가 완료될 때까지 `GET /api/esim/order?orderId=...`(또는 `?referenceId=...`)를 호출하고, 호출 사이에 간격을 늘려 가세요. [주문 상태](/esims/orders#order-statuses)는 주문 페이지에 나와 있습니다.
+
+### 5. 새 제공량 확인하기 [#step-5-confirm-updated-usage]
+`GET /api/esim/usage?iccid=...`를 호출해 충전 후 eSIM의 데이터를 확인하고, 고객에게 준비가 완료되었다고 알리세요. `withUsageCheck`가 `false`인 패키지는 사용량을 조회할 수 없으므로 이 단계를 건너뛰세요.
+
+## 오류 처리 [#error-handling]
+| HTTP | 발생 조건 | 조치 방법 |
+| --- | --- | --- |
+| `400` | `iccid`나 `packageId` 같은 필수 필드가 없습니다. | 요청을 수정하세요. |
+| `401`, `403`, `404` | 액세스 토큰이 없거나, 비활성화되었거나, 이 호출 권한이 없거나, 인식할 수 없습니다. | [인증](/authentication#response-and-error-handling)을 참고하세요. |
+| `404` | 계정에 이 ICCID의 eSIM이 없습니다(메시지: "eSIM not found..."). | ICCID를 확인하세요. |
+| `409` | `referenceId`가 이미 사용되었거나, 잔액이 주문 금액보다 적습니다. | `referenceId`가 사용된 경우 주문이 이미 있으므로 다시 주문하지 말고 조회하세요. 잔액이 부족하면 잔액을 충전하세요. |
+| `500` | eSIM이 충전을 지원하지 않습니다(메시지: "eSIM topup is unavailable for this eSIM..."). | 재시도하지 마세요. 새 eSIM을 제안하세요. |
+| `500` | 그 밖의 내부 오류입니다. | 충전을 두 번 구매하지 않도록, 주문을 재시도하기 전에 `referenceId`로 조회하세요. 그런 다음 백오프를 적용해 재시도하세요. |
+
+[API 오류](/errors)와 [재시도 및 멱등성](/guides/retries-and-idempotency)을 참고하세요.
+
+## 관련 엔드포인트 [#related-endpoints]
+- [eSIM 관리](/esims/esims): eSIM을 조회하고, 사용량을 확인하고, 호환 충전 패키지 목록을 조회합니다.
+- [주문](/esims/orders): 충전 주문을 하고 조회합니다.
+- [eSIM API 개요](/esims/overview): 전체 연동 흐름입니다.

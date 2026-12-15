@@ -1,0 +1,153 @@
+---
+title: "API 错误"
+description: "按 HTTP 状态码和模块分类的 Roamify API 错误：响应格式，身份验证、eSIM 订单、退款、兑换券和保险错误，以及哪些错误应该重试。"
+---
+
+本页按模块汇总了 Roamify API 的全部错误。您可以在此查找收到的错误，并决定下一步该怎么做。每个模块页面也会在其端点旁列出相应的错误。
+
+## 解读错误 [#reading-an-error]
+
+每个错误都带有 `4xx` 或 `5xx` 范围内的 HTTP 状态码。请优先根据状态码进行分支处理，并将消息视为供人阅读的文本。响应体有以下三种形式：
+
+| 形式 | 出现场景 | 示例 |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | 大多数错误。 | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | [退款端点](/esims/refunds#errors)上的所有错误。请根据 `code` 进行分支处理。 | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | 查询参数或请求体字段在端点执行前未通过校验（`400`），或发生意外的服务器错误（`500`）。 | `{ "error": "\"packageId\" is required" }` |
+
+下表中的消息均与 API 实际发送的内容完全一致，包括其中的拼写错误。
+
+## 哪些错误应该重试 [#which-errors-to-retry]
+
+| HTTP | 含义 | 处理方式 |
+| --- | --- | --- |
+| `400`、`404`、`422` | 请求本身存在问题。 | 修正请求。原样重新发送会返回相同的错误。 |
+| `401`、`403` | 令牌缺失、无效或无权执行此操作。 | 修正令牌，或请支持团队启用该功能。参见[身份验证错误](#authentication-errors)。 |
+| `409` | 资源当前所处的状态与请求冲突，例如 `referenceId` 已被使用。 | 重试前先阅读消息。它通常表示之前的某次尝试已经成功。 |
+| `429` | 已达到用量上限或速率限制。 | 等待一段时间，然后使用退避策略重试。 |
+| `500`、`503` | Roamify 端的临时故障。 | 使用退避策略重试；如果问题持续存在，请联系支持团队。 |
+| `502` | 仅出现在 `POST /api/insurance/apply`：签发保单失败。 | 消息会说明是稍后重试还是核实旅客信息。重试前请先检查保单。 |
+
+重试一个会创建资源的请求，可能导致重复创建。在重试订单、兑换券批次或保险保单之前，请先阅读[重试与幂等性](/guides/retries-and-idempotency)。
+
+## 身份验证错误 [#authentication-errors]
+
+任何需要身份验证的端点都可能返回这些错误。参见[身份验证](/authentication#response-and-error-handling)。
+
+| HTTP | 消息 | 处理方式 |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | 发送 `Authorization: Bearer <token>`。该请求头缺失或格式错误，或令牌已被停用。 |
+| `404` | API key not found, please make sure you have provided a valid API key | 令牌无法识别。请检查是否有拼写错误，并使用当前令牌：已轮换的令牌会立即失效。 |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | 令牌有效，但无权使用此端点。如果它本应有权限，请联系支持团队。 |
+| `429` | API key usage exceeded or rate limited, please try again later | 等待一段时间，然后使用退避策略重试。 |
+
+## eSIM 订单错误 [#esim-order-errors]
+
+来自[订单](/esims/orders)：`POST /api/esim/order`、`POST /api/esim/order/instant`、`POST /api/esim/order/topup` 和 `GET /api/esim/order`。
+
+| HTTP | 消息 |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+出行开始日期错误来自即时订单，因为即时订单无法接收 `startDate`。此时订单已经创建，因此响应中还会携带一个 `recovery` 对象，其中包含 `orderId`、`referenceId` 和一条提示。请使用 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) 并传入 `startDate` 来生成 eSIM，而不要重新下单。
+
+## 退款错误 [#refund-errors]
+
+来自[退款](/esims/refunds#errors)。请根据 `code` 进行分支处理。
+
+| HTTP | `code` | 含义 |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | 某个参数缺失或无效。例如同时提供或同时未提供 `iccid` 和 `esimId`、批量条目超过 20 个，或 `limit` 无效。 |
+| `400` | `REFUND_INVALID_REASON` | `reason` 不是受支持的原因之一。 |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` 为 `OTHER`，但未提供至少 10 个字符的 `notes`。 |
+| `404` | `ESIM_NOT_FOUND` | 您的账户中没有具有该 `iccid` 或 `esimId` 的 eSIM。 |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | 没有与该 `refundId`、`esimId` 或 `iccid` 匹配的申请。 |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | 该 eSIM 已有一个未结的申请。响应体中会携带其 `refundId`。 |
+| `409` | `REFUND_INVALID_STATUS` | 只有 `PENDING` 状态的申请才能取消。 |
+| `422` | `REFUND_NOT_ELIGIBLE` | 该 eSIM 无法退款。`reasons` 列出了原因，例如 `ESIM_ALREADY_REFUNDED`。 |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | 仅支持 `esim`。 |
+| `500` | `REFUND_CREATE_FAILED`、`REFUND_GET_FAILED`、`REFUND_CANCEL_FAILED`、`REFUND_SERVICE_NOT_CONFIGURED` | 临时故障。请稍后重试。 |
+
+退款端点上的身份验证错误也会携带 `code`：`UNAUTHORIZED`、`API_KEY_NOT_FOUND`、`API_KEY_FORBIDDEN` 或 `API_KEY_USAGE_EXCEEDED`。
+
+## 兑换券错误 [#voucher-errors]
+
+来自[兑换券](/esims/vouchers)。兑换券端点仅向部分合作伙伴开放，并按访问令牌单独启用。
+
+| HTTP | 消息 | 端点 |
+| --- | --- | --- |
+| `400` | "packageId" is required | 创建兑换券 |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | 创建兑换券 |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | 创建兑换券 |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | 列出兑换券 |
+| `400` | "limit" must be greater than or equal to 1 | 列出兑换券 |
+| `401` | Unauthorized, please make sure your have provided the correct api key | 所有兑换券端点 |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | 所有兑换券端点 |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | 创建兑换券 |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | 获取、按兑换码获取、撤销 |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | 创建兑换券 |
+| `409` | Voucher has already been redeemed and can no longer be revoked | 撤销 |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | 撤销 |
+| `500` | Failed to create, get or revoke vouchers, please try again later | 所有兑换券端点 |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | 创建兑换券 |
+
+带引号的 `400` 消息属于校验错误，因此会出现在 `error` 字段中。属于其他合作伙伴的兑换券会返回 `404`，而不是 `403`。
+
+## 保险错误 [#insurance-errors]
+
+来自[保险订单](/insurance/orders#errors)、[保单](/insurance/policies#errors)和[套餐](/insurance/packages#errors)。保险仅面向沙特阿拉伯公民或居民身份的旅客。
+
+### 订单 [#orders]
+
+| HTTP | 消息 |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+即使订单存在，在保险订单端点上使用 eSIM 订单 ID 也会返回 `404`。
+
+### 申请和读取保单 [#applying-and-reading-policies]
+
+| HTTP | 消息 |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+属于其他合作伙伴的保单会返回 `404`，而不是 `403`。
+
+### 套餐 [#packages]
+
+| HTTP | 消息 |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

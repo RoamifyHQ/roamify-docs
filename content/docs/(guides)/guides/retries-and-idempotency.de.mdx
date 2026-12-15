@@ -1,0 +1,52 @@
+---
+title: "Wiederholungen und Idempotenz"
+description: "Wiederholen Sie Anfragen an die Roamify API sicher: welche Fehler vorübergehend sind, wie referenceId doppelte Bestellungen und Gutscheine verhindert und warum Sie Versicherungsanfragen nicht blind wiederholen sollten."
+---
+
+Netzwerkaufrufe schlagen fehl, und eine Anfrage, die in ein Timeout läuft, kann trotzdem erfolgreich gewesen sein. Dieser Leitfaden zeigt, wie Sie Anfragen an die Roamify API wiederholen, ohne eine doppelte Bestellung, einen doppelten Gutscheinstapel oder eine doppelte Versicherungspolice zu erzeugen.
+
+## Nur vorübergehende Fehler wiederholen [#retry-only-temporary-errors]
+
+Wiederholen Sie Antworten mit `429`, `500` und `503` mit exponentiellem Backoff und kontaktieren Sie den Support, wenn sie bestehen bleiben. `400`, `404` und `422` beschreiben ein Problem mit der Anfrage. Korrigieren Sie daher die Anfrage, statt sie zu wiederholen. Lesen Sie eine `409`, bevor Sie es erneut versuchen: Sie bedeutet, dass sich die Ressource bereits in einem Zustand befindet, der Ihrer Anfrage widerspricht, oft weil ein früherer Versuch erfolgreich war. Die vollständige Liste finden Sie unter [API-Fehler](/errors#which-errors-to-retry).
+
+## Eine referenceId verwenden [#use-a-referenceid]
+
+Bestellungen und Gutscheinstapel akzeptieren eine optionale eigene `referenceId`. Senden Sie jedes Mal eine mit. Die API lehnt eine zweite Anfrage mit derselben `referenceId` mit `409` ab. So kann eine Wiederholung kein Duplikat erzeugen, und Sie können nachschlagen, was der erste Versuch erstellt hat.
+
+Wenn eine Erstellungsanfrage in ein Timeout läuft oder mit einem `5xx` fehlschlägt, schlagen Sie sie per `referenceId` nach, bevor Sie sie erneut senden:
+
+```mermaid
+flowchart TD
+    A["Erstellungsanfrage läuft in ein Timeout oder schlägt mit 5xx fehl"] --> B["Per referenceId nachschlagen"]
+    B -->|"Gefunden"| C["Verwenden, was der erste Versuch erstellt hat"]
+    B -->|"Nicht gefunden"| D["Mit derselben referenceId erneut senden"]
+```
+
+- **eSIM-Bestellungen** (`POST /api/esim/order`, `POST /api/esim/order/instant` und `POST /api/esim/order/topup`): Eine `referenceId` muss über alle Ihre Bestellungen hinweg eindeutig sein, Versicherungsbestellungen eingeschlossen. Eine Wiederholung liefert `409` "Order with the same referenceId already exists". Schlagen Sie eine Bestellung mit `GET /api/esim/order?referenceId=...` nach. Siehe [Bestellungen](/esims/orders).
+- **Versicherungsbestellungen** (`POST /api/insurance/order`): Es gilt dieselbe Regel, und eine Wiederholung liefert `409`. Siehe [Versicherungsbestellungen](/insurance/orders).
+- **Gutscheine** (`POST /api/esim/vouchers`): Eine Anfrage ohne `referenceId` ist nicht idempotent, und eine Wiederholung erzeugt einen kompletten zweiten Stapel. Mit einer `referenceId` liefert die Wiederholung eines bereits erstellten Stapels `409`, und Sie können diesen Stapel mit `GET /api/esim/vouchers?referenceId=...` abrufen. Siehe [Gutscheine](/esims/vouchers).
+
+### Sofortbestellungen [#instant-orders]
+
+`POST /api/esim/order/instant` erstellt die Bestellung und generiert anschließend im selben Aufruf ihre eSIMs, was eine Weile dauern kann. Setzen Sie ein Client-Timeout von mindestens 60 Sekunden.
+
+Läuft der Aufruf in ein Timeout, schlagen Sie die Bestellung per `referenceId` nach, bevor Sie es erneut versuchen. Existiert die Bestellung, bestellen Sie nicht noch einmal: Lesen Sie die `esimId` jeder Position, rufen Sie die eSIM mit `GET /api/esim?esimId=...` ab und generieren Sie jede eSIM, die noch nicht bereit ist, mit [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Dasselbe gilt, wenn die Sofortbestellung mit `400` und einem Objekt `recovery` antwortet. Das passiert, wenn das Paket ein Reisedatum benötigt. Die Bestellung wurde erstellt, bestellen Sie also nicht noch einmal. Schließen Sie sie mit `POST /api/esim/apply` und einem `startDate` ab und übergeben Sie dabei die `referenceId` aus `recovery`. Wenn Sie keine `referenceId` gesendet haben, rufen Sie die `esimId`s mit `GET /api/esim/order?orderId=...` ab und wenden Sie jede einzeln an.
+
+## Die Ausstellung von Versicherungen ist nicht idempotent [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` stellt eine Police aus. Ein Aufruf für eine Police, die bereits `ISSUED`, `ACTIVE` oder `EXPIRED` ist, liefert `409`. Wiederholen Sie ihn daher nicht blind, sondern lesen Sie die Meldung:
+
+- **"currently being issued"**: Fragen Sie `GET /api/insurance/policy?policyId=...` regelmäßig ab, bis das Policendokument bereit ist.
+- **"already been issued"**: Die Police existiert und kann nicht erneut ausgestellt werden.
+
+Ein `502` bedeutet, dass die Ausstellung fehlgeschlagen ist. Prüfen Sie die Police mit `GET /api/insurance/policy`, bevor Sie es erneut versuchen, und folgen Sie der Meldung: Versuchen Sie es später erneut oder korrigieren Sie die Daten des Reisenden. Siehe [Versicherungspolicen](/insurance/policies).
+
+## Rückerstattungsanfragen [#refund-requests]
+
+Eine eSIM kann immer nur eine offene Rückerstattungsanfrage haben. Eine zweite Anfrage, während eine im Status `PENDING` oder `PROCESSING` ist, liefert `409` mit der `refundId` der offenen Anfrage. So kann eine Wiederholung kein Duplikat erzeugen. In einer Sammelanfrage wird eine wiederholte `iccid` oder `esimId` als `DUPLICATE` zurückgegeben, und nur der erste Eintrag bleibt erhalten. Siehe [Rückerstattungen](/esims/refunds).
+
+## Webhooks können sich wiederholen [#webhooks-can-repeat]
+
+Roamify kann denselben Webhook mehrfach zustellen. Gestalten Sie Ihren Handler daher so, dass er gefahrlos zweimal ausgeführt werden kann. Antwortet Ihr Endpunkt nicht innerhalb von 3 Sekunden mit `200 OK`, wiederholt Roamify den Webhook bis zu 3-mal in zunehmenden Abständen (siehe [Webhook-Verifizierung](/webhooks/verification)). Das Rückerstattungs-Event hat eine stabile `event_id`, die bei jeder Zustellung desselben Events gleich bleibt. So können Sie bereits verarbeitete Events verwerfen. Siehe [Rückerstattungs-Event](/webhooks/types/refund#handling-duplicates).
