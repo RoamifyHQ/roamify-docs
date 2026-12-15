@@ -1,0 +1,119 @@
+---
+title: "Top-up flow"
+sidebarTitle: "Top-up Flow"
+description: "Add data to an eSIM your customer already has: check it supports top-ups, pick a compatible package, place the top-up order and confirm it."
+---
+
+<Callout type="idea">
+Try these requests live in the API reference, with your own access token:
+
+- [Get eSIM compatible top-ups](/api-reference/esims/get-compatible-top-up-packages/)
+- [Create top-up order](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Follow this flow when a customer already has a Roamify eSIM and needs more data or more days. A top-up adds a package to the existing eSIM, which keeps its ICCID.
+
+## When to use this flow [#when-to-use-this-flow]
+Use it when all of these are true:
+
+- The eSIM profile has been generated. If not, call [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) first.
+- The eSIM supports top-ups: `withTopUp` is `true`. You can see this on the package before you sell it, and on the eSIM afterwards.
+- You know the eSIM's `iccid`. It is in the response of `/apply` and of [`GET /api/esim`](/esims/esims).
+
+If the eSIM does not support top-ups, sell your customer a new eSIM instead.
+
+## The flow at a glance [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp is true?"}
+    B -- No --> X["Offer a new eSIM"]
+    B -- Yes --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Any packages?"}
+    D -- No --> X
+    D -- Yes --> E["POST /api/esim/order/topup"]
+    E --> F{"status is COMPLETED?"}
+    F -- Not yet --> G["Wait, then GET /api/esim/order"]
+    G --> F
+    F -- Yes --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Step by step [#step-by-step-flow]
+
+### 1. Check that the eSIM supports top-ups [#step-1-verify-esim-eligibility]
+Call `GET /api/esim?iccid=...` and check that the response has `withTopUp` set to `true`. If it is `false`, stop here: a top-up order for this eSIM fails.
+
+### 2. Find compatible top-up packages [#step-2-find-compatible-top-up-packages]
+Call `GET /api/esim/topup/packages?iccid=...`. It returns only the packages that can be added to this eSIM, as an array in `data`. An empty array means no top-up is available for it.
+
+| Query parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | string | Yes | The ICCID of the eSIM. |
+| `days` | number | No | Only packages valid for exactly this many days. |
+| `gbs` | number | No | Only packages with exactly this much data, in GB. |
+| `isUnlimited` | boolean | No | Send `true` to return only unlimited-data packages. |
+| `packageId` | string | No | Only the package with this ID. |
+
+Show the options to your customer and keep the `packageId` they choose. The response fields are described in [Get eSIM compatible top-ups](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Place the top-up order [#step-3-create-top-up-order]
+Call `POST /api/esim/order/topup` with:
+
+| Body field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `iccid` | string | Yes | The ICCID of the eSIM to top up. |
+| `packageId` | string | Yes | The `packageId` you chose in step 2. |
+| `referenceId` | string | No | Your own unique ID for this order. Strongly recommended. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+The order is paid from your [account balance](/esims/balance). See [Create top-up order](/esims/orders#create-top-up-order) for the full response.
+
+### 4. Confirm the order status [#step-4-confirm-order-status]
+Check `status` in the order response. If it is `COMPLETED`, go to step 5. Otherwise, wait and call `GET /api/esim/order?orderId=...` (or `?referenceId=...`) until it is, backing off between calls. The [order statuses](/esims/orders#order-statuses) are listed on the Orders page.
+
+### 5. Confirm the new allowance [#step-5-confirm-updated-usage]
+Call `GET /api/esim/usage?iccid=...` to check the eSIM's data after the top-up, and tell your customer it is ready. Skip this step for packages where `withUsageCheck` is `false`, because usage is not available for them.
+
+## Error handling [#error-handling]
+| HTTP | When | What to do |
+| --- | --- | --- |
+| `400` | A required field such as `iccid` or `packageId` is missing. | Fix the request. |
+| `401`, `403`, `404` | The access token is missing, disabled, not allowed to make this call, or not recognised. | See [Authentication](/authentication#response-and-error-handling). |
+| `404` | No eSIM with this ICCID exists in your account (message: "eSIM not found..."). | Check the ICCID. |
+| `409` | The `referenceId` was already used, or your balance cannot cover the order. | If the `referenceId` was used, the order already exists: look it up instead of ordering again. If the balance is low, add funds. |
+| `500` | The eSIM does not support top-ups (message: "eSIM topup is unavailable for this eSIM..."). | Do not retry. Offer a new eSIM. |
+| `500` | Any other internal error. | Before you retry the order, look it up by `referenceId` so you do not buy the top-up twice. Then retry with backoff. |
+
+See [API Errors](/errors) and [Retries and idempotency](/guides/retries-and-idempotency).
+
+## Related endpoints [#related-endpoints]
+- [Manage eSIMs](/esims/esims): look up an eSIM, check usage and list compatible top-ups.
+- [Orders](/esims/orders): place and look up top-up orders.
+- [eSIM API overview](/esims/overview): the full integration flow.

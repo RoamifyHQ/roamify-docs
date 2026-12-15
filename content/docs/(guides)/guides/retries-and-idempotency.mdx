@@ -1,0 +1,52 @@
+---
+title: "Retries and idempotency"
+description: "Retry Roamify API requests safely: which errors are temporary, how referenceId prevents duplicate orders and vouchers, and why not to blindly retry insurance."
+---
+
+Network calls fail, and a request that times out may still have succeeded. This guide shows you how to retry Roamify API requests without creating a duplicate order, voucher batch or insurance policy.
+
+## Retry only temporary errors
+
+Retry `429`, `500` and `503` responses with exponential backoff, and contact support if they persist. `400`, `404` and `422` describe a problem with the request, so fix the request instead of repeating it. Read a `409` before you retry: it means the resource is already in a state that conflicts with your request, often because an earlier attempt succeeded. The full list is in [API errors](/errors#which-errors-to-retry).
+
+## Use a referenceId
+
+Orders and voucher batches accept an optional `referenceId` of your own. Send one every time. The API rejects a second request with the same `referenceId` with `409`, so a retry cannot create a duplicate, and you can look up what the first attempt created.
+
+When a create request times out or fails with a `5xx`, look it up by `referenceId` before you send it again:
+
+```mermaid
+flowchart TD
+    A["Create request times out or fails with 5xx"] --> B["Look it up by referenceId"]
+    B -->|"Found"| C["Use what the first attempt created"]
+    B -->|"Not found"| D["Send it again with the same referenceId"]
+```
+
+- **eSIM orders** (`POST /api/esim/order`, `POST /api/esim/order/instant` and `POST /api/esim/order/topup`): a `referenceId` must be unique across all your orders, insurance orders included. A repeat returns `409` "Order with the same referenceId already exists". Look an order up with `GET /api/esim/order?referenceId=...`. See [Orders](/esims/orders).
+- **Insurance orders** (`POST /api/insurance/order`): the same rule applies, and a repeat returns `409`. See [Insurance orders](/insurance/orders).
+- **Vouchers** (`POST /api/esim/vouchers`): a request without a `referenceId` is not idempotent, and a retry mints a whole second batch. With a `referenceId`, a repeat of a batch that was already created returns `409`, and you can fetch that batch with `GET /api/esim/vouchers?referenceId=...`. See [Vouchers](/esims/vouchers).
+
+### Instant orders
+
+`POST /api/esim/order/instant` creates the order and then generates its eSIMs in the same call, which can take a while. Set a client timeout of at least 60 seconds.
+
+If the call times out, look the order up by `referenceId` before you retry. If the order exists, do not order again: read the `esimId` of each item, fetch the eSIM with `GET /api/esim?esimId=...`, and generate any eSIM that is not ready yet with [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+The same applies when the instant order answers `400` with a `recovery` object, which happens when the package needs a travel date. The order was created, so do not order again. Finish it with `POST /api/esim/apply` and a `startDate`, passing the `referenceId` from `recovery`. If you sent no `referenceId`, get the `esimId`s with `GET /api/esim/order?orderId=...` and apply each one.
+
+## Insurance issuance is not idempotent
+
+`POST /api/insurance/apply` issues a policy. Applying to a policy that is already `ISSUED`, `ACTIVE` or `EXPIRED` returns `409`, so do not blindly retry it. Read the message instead:
+
+- **"currently being issued"**: poll `GET /api/insurance/policy?policyId=...` until the policy document is ready.
+- **"already been issued"**: the policy exists and cannot be applied again.
+
+A `502` means issuing failed. Check the policy with `GET /api/insurance/policy` before you apply again, and follow the message: try again later, or correct the traveller details. See [Insurance policies](/insurance/policies).
+
+## Refund requests
+
+An eSIM can have only one open refund request at a time. A second request while one is `PENDING` or `PROCESSING` returns `409` with the `refundId` of the open request, so a retry cannot create a duplicate. In a bulk request, a repeated `iccid` or `esimId` comes back as `DUPLICATE` and only the first entry is kept. See [Refunds](/esims/refunds).
+
+## Webhooks can repeat
+
+Roamify can deliver the same webhook more than once, so make your handler safe to run twice. If your endpoint does not answer `200 OK` within 3 seconds, Roamify retries the webhook up to 3 times at increasing intervals (see [Webhook verification](/webhooks/verification)). The refund event has a stable `event_id` that is the same on every delivery of the same event, so you can drop events you have already processed. See [Refund event](/webhooks/types/refund#handling-duplicates).
