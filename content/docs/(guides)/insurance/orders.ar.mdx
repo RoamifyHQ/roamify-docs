@@ -1,0 +1,344 @@
+---
+title: "طلبات التأمين"
+sidebarTitle: "الطلبات"
+description: "قدّم طلب تأمين لحجز الوثائق مقابل رصيد الشريك، ثم ابحث عن طلب واحد أو اعرض طلبات التأمين الخاصة بك."
+---
+
+استخدم نقاط النهاية هذه لشراء التأمين والبحث عمّا اشتريته. يحجز الطلب الوثائق ويخصم قيمتها من رصيد الشريك. بعد ذلك تُصدِر كل وثيقة محجوزة باسم مسافر محدد كما هو موضح في صفحة [الوثائق](/insurance/policies).
+
+<Callout type="idea">
+جرّب هذه الطلبات مباشرةً في مرجع API باستخدام رمز الوصول الخاص بك:
+
+- [إنشاء طلب تأمين](/api-reference/insurance/create-insurance-order/)
+- [الحصول على طلب تأمين](/api-reference/insurance/get-insurance-order/)
+- [الحصول على طلبات التأمين](/api-reference/insurance/list-insurance-orders/)
+</Callout>
+
+<Callout type="warn">
+**الأهلية: لمواطني المملكة العربية السعودية والمقيمين فيها فقط.** لا يجوز لك بيع باقات التأمين إلا للمسافرين من مواطني المملكة العربية السعودية أو المقيمين فيها.
+</Callout>
+
+## كيف يعمل طلب التأمين [#how-an-insurance-order-works]
+
+الطلب والإصدار خطوتان منفصلتان. يحجز الطلب وثيقة واحدة لكل وحدة من `quantity` ويُعيد `policyId` لكل منها. لا يُصدَر أي شيء إلى أن ترسل بيانات المسافر الخاصة بقيمة `policyId` تلك.
+
+```mermaid
+sequenceDiagram
+    participant App as تطبيقك
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: يخصم من رصيد الشريك ويحجز وثيقة واحدة لكل وحدة
+    R-->>App: طلب يتضمن policyId لكل وثيقة محجوزة
+    loop لكل policyId
+        App->>R: POST /api/insurance/apply مع بيانات المسافر
+        R-->>App: وثيقة صادرة مع رابط مستند الوثيقة
+    end
+```
+
+## إنشاء طلب تأمين [#create-insurance-order]
+
+احجز وثيقة تأمين واحدة أو أكثر واخصم قيمتها من رصيد الشريك.
+
+`POST /api/insurance/order`
+
+**المصادقة:** رمز الوصول في الترويسة `Authorization: Bearer`. راجع [المصادقة](/authentication).
+
+### المعاملات [#parameters]
+
+أرسل محتوى بتنسيق JSON.
+
+| الاسم | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `items` | object[] | نعم | الباقات المطلوبة. عنصر واحد على الأقل. |
+| `items[].packageId` | string | نعم | معرّف الباقة من [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages). يجب أن يبدأ بـ `insurance-`. |
+| `items[].quantity` | integer | نعم | عدد الوثائق المطلوب حجزها لهذه الباقة. `1` على الأقل. |
+| `referenceId` | string | لا | مرجعك الخاص للطلب. يجب أن يكون فريدًا بين جميع طلباتك، بما في ذلك طلبات eSIM. |
+
+الحدود:
+
+- لا يمكن أن يتجاوز إجمالي `quantity` عبر جميع العناصر في طلب واحد `5`.
+- يجب أن تبدأ كل قيمة `packageId` بـ `insurance-`. اطلب باقات eSIM باستخدام `POST /api/esim/order` بدلًا من ذلك. والعكس صحيح أيضًا: ترفض نقاط نهاية طلبات eSIM باقات التأمين.
+
+<Callout type="info">
+أرسل قيمة `referenceId` مع كل طلب. تؤدي إعادة استخدامها إلى الخطأ `409`، فيُرفض الطلب المُعاد بدلًا من إنشاء طلب ثانٍ. إذا انتهت مهلة طلب، فابحث عنه باستخدام `referenceId` الخاص به قبل إرساله مرة أخرى. راجع [إعادة المحاولة وعدم التكرار](/guides/retries-and-idempotency).
+</Callout>
+
+### مثال على الطلب [#usage---create-an-insurance-order]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+        {
+            "packageId": "insurance-saudi-arabia-individual-7days",
+            "quantity": 1
+        }
+    ],
+    "referenceId": "ref-123456"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'insurance-saudi-arabia-individual-7days',
+            quantity: 1
+        }
+    ],
+    referenceId: 'ref-123456'
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### مثال على الاستجابة [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### حقول الاستجابة [#response-fields]
+
+تُعيد نقاط النهاية الثلاث في هذه الصفحة الطلبات بهذه البنية.
+
+| الحقل | النوع | الوصف |
+| --- | --- | --- |
+| `id` | string | معرّف الطلب. |
+| `referenceId` | string | المرجع الذي أرسلته، أو سلسلة فارغة. |
+| `orderType` | string | كيفية تقديم الطلب. دائمًا `api` للطلبات المُنشأة عبر نقطة النهاية هذه. |
+| `status` | string | حالة الطلب، على سبيل المثال `COMPLETED`. |
+| `total` | number | إجمالي المبلغ المخصوم للطلب. |
+| `currency` | string | عملة `total`. |
+| `createdAt` | number | طابع زمني Unix لوقت إنشاء الطلب. |
+| `updatedAt` | number | طابع زمني Unix لآخر تحديث للطلب. |
+| `items` | object[] | إدخال واحد لكل وثيقة محجوزة. |
+| `items[].policyId` | string | معرّف الوثيقة المحجوزة. أرسله إلى [`POST /api/insurance/apply`](/insurance/policies#apply-insurance). |
+| `items[].packageId` | string | معرّف الباقة المطلوبة. |
+| `items[].package` | string | الاسم المعروض للباقة. |
+| `items[].type` | string | نوع الخدمة. دائمًا `insurance`. |
+| `items[].price` | number | سعر الباقة. |
+| `items[].currency` | string | عملة `price`. دائمًا `USD`. |
+| `items[].createdAt` | number | طابع زمني Unix لوقت إنشاء الطلب. |
+| `items[].updatedAt` | number | طابع زمني Unix لآخر تحديث للطلب. |
+
+<Callout type="info">
+تحتوي `items` على إدخال واحد لكل وثيقة، وليس لكل باقة. تُعطي قيمة `quantity` البالغة `2` إدخالين بقيمة `packageId` نفسها، لكل منهما `policyId` خاص به. أصدِر كلًّا منهما على حدة.
+</Callout>
+
+### الأخطاء [#errors]
+
+| حالة HTTP | الرسالة |
+| --- | --- |
+| `400` | رسالة تحقق من صحة الطلب في الحقل `error`، على سبيل المثال `"items" is required` أو `"quantity" must be greater than or equal to 1` |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+أخطاء المصادقة (`401`، `403`) مدرجة في [أخطاء API](/errors#authentication-errors).
+
+## الحصول على طلب تأمين [#get-insurance-order]
+
+اجلب طلب تأمين واحدًا حسب معرّفه أو حسب `referenceId` الخاص بك، على سبيل المثال لاستعادة قيم `policyId` بعد انتهاء المهلة.
+
+`GET /api/insurance/order`
+
+**المصادقة:** رمز الوصول في الترويسة `Authorization: Bearer`. راجع [المصادقة](/authentication).
+
+### المعاملات [#parameters-1]
+
+أرسل واحدًا فقط من معاملات الاستعلام هذه. يؤدي إرسال كليهما، أو عدم إرسال أيٍّ منهما، إلى الخطأ `400`.
+
+| الاسم | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `orderId` | string | أحدهما | معرّف الطلب المُعاد عند إنشاء الطلب. |
+| `referenceId` | string | أحدهما | قيمة `referenceId` التي أرسلتها عند إنشاء الطلب. |
+
+### مثال على الطلب [#usage---fetch-an-insurance-order]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### مثال على الاستجابة [#sample-response-1]
+
+الحقول هي نفسها الموجودة في [حقول الاستجابة](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### الأخطاء [#errors-1]
+
+| حالة HTTP | الرسالة |
+| --- | --- |
+| `400` | رسالة تحقق من صحة الطلب في الحقل `error`، على سبيل المثال عند إرسال `orderId` و`referenceId` معًا |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+<Callout type="info">
+لا تعثر نقطة النهاية هذه إلا على طلبات التأمين. يُعيد معرّف طلب eSIM هنا الخطأ `404`، رغم أن الطلب موجود. استخدم `GET /api/esim/order` لطلبات eSIM.
+</Callout>
+
+## الحصول على طلبات التأمين [#get-insurance-orders]
+
+اعرض طلبات التأمين الخاصة بك، بدءًا من الأحدث.
+
+`GET /api/insurance/orders`
+
+**المصادقة:** رمز الوصول في الترويسة `Authorization: Bearer`. راجع [المصادقة](/authentication).
+
+### المعاملات [#parameters-2]
+
+جميع المعاملات معاملات استعلام اختيارية.
+
+| الاسم | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `status` | string | لا | أعِد فقط الطلبات ذات هذه الحالة، على سبيل المثال `COMPLETED`. مطابقة تامة وحساسة لحالة الأحرف. |
+| `limit` | number | لا | الحد الأقصى لعدد الطلبات المُعادة. القيمة الافتراضية `50`. |
+
+تُرتَّب الطلبات حسب `createdAt`، بدءًا من الأحدث. لا تتضمن القائمة إلا الطلبات التي قدّمتها عبر الـ API.
+
+### مثال على الطلب [#usage---fetch-a-list-of-insurance-orders]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### مثال على الاستجابة [#sample-response-2]
+
+`data.orders` قائمة بالطلبات تتضمن الحقول الواردة في [حقول الاستجابة](#response-fields). وتكون مصفوفة فارغة عند عدم وجود أي تطابق.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"orders": [
+			{
+				"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"referenceId": "ref-123456",
+				"orderType": "api",
+				"status": "COMPLETED",
+				"total": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539,
+				"items": [
+					{
+						"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+						"packageId": "insurance-saudi-arabia-individual-7days",
+						"package": "Individual - 7 Days",
+						"type": "insurance",
+						"price": 12,
+						"currency": "USD",
+						"createdAt": 1731837535,
+						"updatedAt": 1731837539
+					}
+				]
+			}
+		]
+	}
+}
+```

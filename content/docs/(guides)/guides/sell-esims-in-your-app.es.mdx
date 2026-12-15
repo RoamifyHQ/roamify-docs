@@ -1,0 +1,87 @@
+---
+title: "Cómo vender eSIM en su aplicación"
+sidebarTitle: "Vender eSIM en su aplicación"
+description: "Guía paso a paso para vender eSIM de viaje en su aplicación con la API de Roamify: buscar un paquete, hacer el pedido, generar el perfil, compartirlo y seguir el consumo."
+---
+
+Esta guía le muestra el camino más corto desde un token de acceso hasta una eSIM que su cliente puede instalar. Usa los mismos endpoints que las páginas de referencia, así que siga los enlaces para ver cada campo y cada respuesta.
+
+```mermaid
+sequenceDiagram
+    participant App as Su aplicación
+    participant API as Roamify API
+    participant C as Cliente
+    App->>API: GET /api/esim/packages
+    API-->>App: Paquetes
+    App->>API: POST /api/esim/order
+    API-->>App: Pedido con un esimId por eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Perfil de la eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: Enlace de instalación y código de acceso
+    App->>C: Enviar el enlace de instalación
+    API--)App: Webhooks de estado y consumo
+```
+
+## Antes de empezar [#before-you-start]
+
+1. Regístrese en el [Partner Portal de Roamify](https://partner.getroamify.com/sign-up) y copie su token de acceso desde **API Keys** (el Partner Portal lo llama API Key).
+2. Desarrolle contra el entorno de desarrollo, `https://api-dev.getroamify.com`. Cambie a `https://api.getroamify.com` cuando pase a producción.
+3. Envíe `Authorization: Bearer <token>` en cada solicitud. Consulte [Autenticación](/authentication).
+
+## 1. Busque el paquete [#1-find-the-package]
+
+Llame a [`GET /api/esim/countries`](/esims/countries) para listar los destinos que puede vender. Luego consulte [`GET /api/esim/packages`](/esims/packages), pasando un `name` devuelto como `country` o un `code` devuelto como `countryCode`.
+
+Los paquetes están paginados: pase `page` y `pageSize`, e itere cuando necesite el catálogo completo. También puede filtrar por `geography`, `days`, `gbs` e `isUnlimited`. Guarde el `packageId` del paquete que elija su cliente.
+
+Para mostrar los precios en la moneda de su cliente, use la [API de tipos de cambio](/exchange-rates/overview).
+
+## 2. Realice el pedido [#2-place-the-order]
+
+Puede hacer el pedido de dos formas. Ambas aceptan un array `items` de `{ packageId, quantity }` y un `referenceId` propio opcional.
+
+| | Pedido y luego aplicación | Pedido instantáneo |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order` y luego `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Llamadas | Dos | Una: la respuesta ya contiene las eSIM |
+| Úselo cuando | Quiera generar la eSIM más tarde, o el paquete necesite una fecha de viaje | Quiera la eSIM de inmediato |
+| Notas | Devuelve el `esimId` de cada eSIM, que se pasa a `/apply` | Establezca un tiempo de espera del cliente de al menos 60 segundos, porque el tiempo de preparación varía según lo que pida |
+
+Los pedidos se pagan con su saldo de partner. Consúltelo con [`GET /api/balance`](/esims/balance) o suscríbase a los [webhooks de saldo del partner](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Envíe un `referenceId` con cada pedido. Debe ser único entre sus pedidos (una repetición devuelve `409`), y puede buscar el pedido con `GET /api/esim/order?referenceId=...`. Si una solicitud agota el tiempo de espera, busque el pedido antes de volver a enviarla. Consulte [Reintentos e idempotencia](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Genere el perfil de la eSIM [#3-generate-the-esim-profile]
+
+Omita este paso si usó el pedido instantáneo.
+
+De lo contrario, llame a [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) con el `esimId` de los artículos del pedido, o con el `referenceId` del pedido para generar todas sus eSIM a la vez. La respuesta contiene el perfil de la eSIM.
+
+Si el paquete requiere una fecha de viaje (`requirements.travelDate` es `true`), envíe también `startDate` como `YYYY-MM-DD`. El pedido instantáneo no acepta `startDate`, así que use el pedido y luego la aplicación para estos paquetes. Si de todos modos hace un pedido instantáneo de uno de ellos, el pedido se crea igualmente: la respuesta `400` incluye un objeto `recovery` con el `orderId` y el `referenceId`, y usted lo completa con `POST /api/esim/apply`.
+
+## 4. Entregue la eSIM al cliente [#4-give-the-customer-the-esim]
+
+Cree un enlace de instalación con [`POST /api/esim/link`](/esims/esims-link) y envíeselo a su cliente. La respuesta incluye el enlace, un código de acceso y una URL para compartir por WhatsApp ya preparada.
+
+Para comprobar si el teléfono de su cliente admite eSIM, use [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Siga el consumo y recargue [#5-track-usage-and-top-up]
+
+Consulte los datos restantes con `GET /api/esim/usage?iccid=...` y un desglose diario con `GET /api/esim/usage/details?iccid=...`. Consulte [eSIM](/esims/esims).
+
+Cuando su cliente necesite más datos, siga el [flujo de recarga](/esims/topup-flow). La recarga solo funciona con las eSIM que la admiten (`withTopUp` es `true`).
+
+## 6. Escuche los eventos [#6-listen-for-events]
+
+En lugar de hacer consultas periódicas, configure una URL de webhook y deje que Roamify le avise. Roamify envía eventos firmados de [estado de la eSIM](/webhooks/types/esim-status), [consumo de la eSIM](/webhooks/types/esim-usage), [saldo del partner](/webhooks/types/partner-balance), [pedidos de afiliado](/webhooks/types/affiliate-orders) y [reembolsos](/webhooks/types/refund). Consulte [Webhooks](/webhooks/overview).
+
+Verifique cada solicitud con el encabezado `X-Roamify-Signature` (HMAC-SHA256) y responda `200 OK` en un plazo de 3 segundos. Consulte [Verificación de webhooks](/webhooks/verification).
+
+## Si algo sale mal [#if-something-goes-wrong]
+
+- Busque el estado y el mensaje en [Errores de la API](/errors).
+- Si su cliente no puede usar la eSIM, presente una [solicitud de reembolso](/esims/refunds). El soporte de Roamify la revisa, y el reembolso solo se produce tras su aprobación.
+- Para cualquier otra cosa, escriba a [support@getroamify.com](mailto:support@getroamify.com) o consulte las [preguntas frecuentes](/faq).

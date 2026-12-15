@@ -1,0 +1,276 @@
+---
+title: "Insurance API: yleiskatsaus"
+sidebarTitle: "Yleiskatsaus"
+description: "Miten Roamify Insurance API toimii: selaa vakuutustuotteita, varaa vakuutukset tilauksella ja myönnä sitten kukin vakuutus nimetylle matkustajalle."
+---
+
+Insurance API:n avulla voit myydä matkavakuutuksia eSIMien rinnalla. Lue tämä sivu ensin: se selittää, miten vakuutukset eroavat eSIMeistä, ja käy läpi koko integraation paketin löytämisestä vakuutuksen lähettämiseen asiakkaallesi.
+
+<Callout type="warn">
+**Kelpoisuus: vain Saudi-Arabian kansalaiset ja asukkaat.** Saat myydä vakuutuspaketteja vain matkustajille, jotka ovat Saudi-Arabian kansalaisia tai asukkaita. Roamifyn pyyntötarkistukset ovat väljempiä kuin vakuutusyhtiön, joten kelpaamaton matkustaja voi läpäistä `POST /api/insurance/apply` -pyynnön validoinnin ja silti tulla hylätyksi, kun vakuutus myönnetään.
+</Callout>
+
+## Mitä Insurance API kattaa [#roamify-insurance-overview]
+
+<Cards>
+<Card title="Maat" href="/insurance/countries">Listaa maat, jotka vakuutusvalikoima kattaa.</Card>
+<Card title="Paketit" href="/insurance/packages">Selaa vakuutustuotteita ja kunkin edellyttämiä matkustajan tietoja.</Card>
+<Card title="Tilaukset" href="/insurance/orders">Varaa vakuutuksia ja seuraa vakuutustilauksiasi.</Card>
+<Card title="Vakuutukset" href="/insurance/policies">Myönnä varattu vakuutus matkustajalle ja tarkista sen tila.</Card>
+</Cards>
+
+## Miten vakuutukset eroavat eSIMeistä [#how-insurance-differs-from-esims]
+Jos olet jo integroinut eSIM API:n, kolme asiaa toimii eri tavalla:
+
+1. **Tilaaminen ja myöntäminen ovat erillisiä vaiheita.** `POST /api/insurance/order` varaa yhden vakuutuksen kutakin `quantity`-yksikköä kohden ja palauttaa kullekin `policyId`-arvon. Vakuutus myönnetään vasta, kun kutsut `POST /api/insurance/apply` matkustajan tiedoilla.
+2. **Keräät matkustajan tiedot ennen myöntämistä.** Jokaisella paketilla on `requirements`-objekti, joka luettelee matkustajan kentät, jotka sinun on kerättävä. Katso [Vakuutukset](/insurance/policies).
+3. **Valikoimat eivät sekoitu.** Jokainen vakuutuksen `packageId` alkaa merkkijonolla `insurance-`. Et voi tilata vakuutuspaketteja kutsulla `POST /api/esim/order` etkä eSIM-paketteja kutsulla `POST /api/insurance/order`.
+
+## Kulku yhdellä silmäyksellä [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as Sovelluksesi
+    participant R as Roamify
+    participant T as Matkustaja
+    App->>R: GET /api/insurance/packages
+    R-->>App: Paketit, joissa kunkin vaatimukset
+    App->>T: Kerää vaaditut matkustajan tiedot
+    App->>R: POST /api/insurance/order
+    R-->>App: Tilaus, jossa yksi policyId vakuutusta kohden
+    App->>R: POST /api/insurance/apply
+    R-->>App: Myönnetty vakuutus ja policyLink
+    App->>T: Lähetä policyLink
+```
+
+## Integraation vaiheet [#recommended-steps-to-use-insurance-api]
+Jokainen vaihe linkittää viitesivulleen, jolla on täydelliset pyyntö- ja vastausskeemat.
+
+### 1. Hanki käyttöoikeustunnus [#step-1-authentication]
+Jokainen pyyntö maaluetteloa lukuun ottamatta vaatii käyttöoikeustunnuksesi. Hae se [Partner Portalista](https://partner.getroamify.com/sign-in), jossa sen nimi on API Key. Jos sinulla ei ole tiliä, [rekisteröidy](https://partner.getroamify.com/sign-up) tai ota yhteyttä osoitteeseen [support@getroamify.com](mailto:support@getroamify.com).
+
+Lähetä tunnus Bearer-tunnuksena `Authorization`-otsakkeessa. Katso [Todennus](/authentication).
+
+### 2. Listaa tuetut maat [#step-2-get-supported-countries]
+Kutsu `GET /api/insurance/countries` nähdäksesi, mitkä maat vakuutusvalikoima kattaa. Tämä päätepiste ei vaadi käyttöoikeustunnusta.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Katso täydellinen viite kohdasta [Maat](/insurance/countries).
+
+### 3. Etsi paketti [#step-3-get-insurance-packages]
+Kutsu `GET /api/insurance/packages` listataksesi vakuutuspaketit. Suodattaaksesi maan mukaan käytä vaiheen 2 arvoa: maan `name` parametrina `country` tai sen `code` parametrina `countryCode`. Voit suodattaa myös parametreilla `geography`, `day` ja `packageId`.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+Lue sen paketin `requirements`-objekti, jota aiot myydä. Se kertoo, mitkä matkustajan tiedot sinun on kerättävä, ennen kuin voit myöntää vakuutuksen vaiheessa 5.
+</Callout>
+
+Katso täydellinen viite kohdasta [Paketit](/insurance/packages).
+
+### 4. Varaa vakuutukset tilauksella [#step-4-submit-an-insurance-order]
+Kutsu `POST /api/insurance/order` varataksesi vakuutuksia. Tilaus veloitetaan kumppanisaldostasi.
+
+| Rungon kenttä | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `items` | `array` | Kyllä | Tilattavat paketit, vähintään yksi kohde. |
+| `items[].packageId` | `string` | Kyllä | Vakuutuspaketin tunniste. Sen on alettava merkkijonolla `insurance-`. |
+| `items[].quantity` | `integer` | Kyllä | Kuinka monta vakuutusta tälle paketille varataan, vähintään `1`. Tilauksessa voi olla yhteensä enintään 5 vakuutusta. |
+| `referenceId` | `string` | Ei | Tilauksen oma tunnisteesi. Se ei saa olla sama kuin minkään aiemman tilauksesi. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Vastauksessa on yksi kohde kutakin varattua vakuutusta kohden, ja kullakin on oma `policyId`. Kun `quantity` on `2`, palautetaan kaksi kohdetta, joilla on kaksi eri `policyId`-arvoa. Katso täydellinen viite kohdasta [Tilaukset](/insurance/orders).
+
+### 5. Myönnä kukin vakuutus [#step-5-apply-insurance]
+Varatulla vakuutuksella ei vielä ole matkustajaa. Myöntääksesi sen kutsu `POST /api/insurance/apply` vaiheen 4 `policyId`-arvolla ja matkustajan tiedoilla.
+
+| Rungon kenttä | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `policyId` | `string` | Kyllä | Varatun vakuutuksen tunniste. |
+| `startDate` | `string` | Kyllä | Vakuutusturvan alkamispäivä, `DD/MM/YYYY`. |
+| `endDate` | `string` | Kyllä | Vakuutusturvan päättymispäivä, `DD/MM/YYYY`. |
+| `mobile` | `string` | Kyllä | Matkustajan matkapuhelinnumero: 8–15 numeroa kansainvälisessä muodossa ilman alun `+`-merkkiä. |
+| `email` | `string` | Kyllä | Matkustajan sähköpostiosoite. |
+| `insurer` | `object` | Kyllä | Ensisijainen vakuutettu matkustaja. `firstName`, `lastName` ja `nationality` ovat aina pakollisia. `dateOfBirth`, `idNumber` ja `passportNumber` ovat pakollisia, kun paketin `requirements` edellyttää niitä. |
+
+<Callout type="warn">
+Vakuutusturva ei voi alkaa tänään. `startDate`-arvon on oltava vähintään 1 päivän päässä tulevaisuudessa, `endDate`-arvon on oltava `startDate`-arvon jälkeen, ja ajanjakson on mahduttava paketin kattamiin päiviin.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Onnistuessaan vastaus on myönnetty vakuutus. Sen `policy`-objekti sisältää vakuutusyhtiön vakuutusnumeron `policyNo` sekä `policyLink`-linkin, jonka voit lähettää asiakkaallesi. Katso täydellinen viite kohdasta [Vakuutukset](/insurance/policies), mukaan lukien [mitkä matkustajan kentät ovat pakollisia](/insurance/policies#which-traveller-fields-are-required).
+
+### 6. Tarkista vakuutus [#step-6-get-policy]
+Kutsu `GET /api/insurance/policy` `policyId`-arvolla lukeaksesi vakuutuksen nykyisen tilan.
+
+<Callout type="info">
+Jos `POST /api/insurance/apply` palauttaa `409` ja ilmoittaa, että vakuutusta myönnetään parhaillaan, älä kutsu apply-päätepistettä uudelleen. Kysele kutsulla `GET /api/insurance/policy?policyId=...`, kunnes `status` on `ISSUED`.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Katso täydellinen viite ja luettelo [vakuutusten tiloista](/insurance/policies#policy-statuses) kohdasta [Vakuutukset](/insurance/policies).
+
+## Hanki apua [#the-end]
+Integraatio on nyt valmis. Jos sinulla on kysyttävää, ota yhteyttä osoitteeseen [support@getroamify.com](mailto:support@getroamify.com).

@@ -1,0 +1,455 @@
+---
+title: "保險保單"
+sidebarTitle: "保單"
+description: "為具名旅客開立已預留的保險保單，然後讀取單一保單，或列出您的保單及其狀態。"
+---
+
+請在[建立保險訂單](/insurance/orders#create-insurance-order)之後使用這些端點。訂單會為每張預留的保單提供一個 `policyId`。請附上旅客資料逐一申請開立，再讀取保單以取得要交給客戶的保單文件。
+
+<Callout type="idea">
+您可以在 API 參考中使用自己的存取權杖即時試用以下請求：
+
+- [申請保險](/api-reference/insurance/apply-insurance/)
+- [取得保險保單](/api-reference/insurance/get-insurance-policy/)
+- [取得保險保單清單](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**資格限制：僅限沙烏地阿拉伯公民與居民。** 您只能將保險方案銷售給具沙烏地阿拉伯公民或居民身分的旅客。Roamify 的驗證刻意比任何單一保險公司的規則寬鬆，因此不符資格的旅客可能會通過此處的驗證，但仍在開立保單時遭保險公司拒絕。
+</Callout>
+
+## 申請保險 [#apply-insurance]
+
+為具名旅客開立已預留的保單。這個步驟才會建立實際的保險保單。
+
+`POST /api/insurance/apply`
+
+**驗證：** 在 `Authorization: Bearer` 標頭中附上存取權杖。請參閱[驗證](/authentication)。
+
+### 參數 [#parameters]
+
+請傳送 JSON 主體。所有日期皆採用 `DD/MM/YYYY` 格式。
+
+| 名稱 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `policyId` | string | 是 | 預留保單的 ID，來自 [`POST /api/insurance/order`](/insurance/orders#create-insurance-order) 的 `items`。 |
+| `startDate` | string | 是 | 保障的第一天。 |
+| `endDate` | string | 是 | 保障的最後一天。 |
+| `mobile` | string | 是 | 旅客的手機號碼。 |
+| `email` | string | 是 | 旅客的電子郵件地址。 |
+| `insurer` | object | 是 | 被保險的旅客。 |
+| `insurer.firstName` | string | 是 | 旅客的名字。 |
+| `insurer.lastName` | string | 是 | 旅客的姓氏。 |
+| `insurer.nationality` | string | 是 | 旅客的國籍。 |
+| `insurer.dateOfBirth` | string | 方案要求時 | 旅客的出生日期。 |
+| `insurer.idNumber` | string | 方案要求時 | 旅客的身分證號碼。 |
+| `insurer.passportNumber` | string | 方案要求時 | 旅客的護照號碼。 |
+
+### 哪些旅客欄位為必填 [#which-traveller-fields-are-required]
+
+您所訂購的方案會透過其 `requirements` 旗標，決定 `dateOfBirth`、`idNumber`、`passportNumber` 與 `mobile` 是否為必填。這些旗標會在您下單時複製到保單上。請在建立結帳表單之前，從 [`GET /api/insurance/packages`](/insurance/packages#requirements) 讀取；若是已持有的保單，則從 [`GET /api/insurance/policy`](#get-insurance-policy) 讀取。
+
+| `requirements` 旗標 | 對應的欄位 | 為 `true` 時 |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | 必須傳送 |
+| `idNumber` | `insurer.idNumber` | 必須傳送 |
+| `passportNumber` | `insurer.passportNumber` | 必須傳送 |
+| `phoneNumber` | `mobile` | 必須傳送 |
+
+方案未要求的欄位會被忽略。方案要求的欄位則必須提供，且格式必須正確。
+
+<Callout type="warn">
+無論 `requirements` 旗標為何，**每次**呼叫 apply 時 `mobile` 與 `email` 都是必填。保險公司需要能聯絡到旅客，才能開立保單。
+</Callout>
+
+### 驗證規則 [#validation-rules]
+
+| 欄位 | 規則 |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`，至少為未來 1 天。保障不能從今天開始。日期以 UTC 進行比較。 |
+| `endDate` | `DD/MM/YYYY`，必須晚於 `startDate`，且在所訂購方案的 `day` 天數之內。 |
+| `mobile` | 採國際格式的 8 至 15 位數字，不含開頭的 `+`。例如 `966512345678`。 |
+| `email` | 有效的電子郵件地址。 |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`，必須是過去的日期，且不超過 120 年前。 |
+| `insurer.idNumber` | 5 至 20 個英文字母或數字。 |
+| `insurer.passportNumber` | 5 至 20 個英文字母或數字。 |
+
+API 會在發現第一個問題時就停止，因此含有多個錯誤的請求會逐一回報這些錯誤。
+
+<Callout type="info">
+這些規則刻意比任何單一保險公司接受的範圍更寬鬆。例如，目前的沙烏地阿拉伯保險公司只接受 10 位數的沙烏地身分證號碼，以及以 `966` 開頭的手機號碼，並會在開立時自行檢查。通過 Roamify 的驗證並不保證保險公司會開立保單。
+</Callout>
+
+### 請求範例 [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### 回應範例 [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+保單回應絕不會傳回旅客的個人資料。您傳送的身分證號碼、護照號碼、出生日期、國籍、手機號碼與電子郵件都不會回傳。您只會取得 `insurerName` 及已開立的保單文件。
+</Callout>
+
+### 回應欄位 [#response-fields]
+
+本頁的三個端點都會以此結構傳回保單。
+
+| 欄位 | 類型 | 說明 |
+| --- | --- | --- |
+| `policyId` | string | 保單 ID。 |
+| `orderId` | string | 預留此保單之訂單的 ID。 |
+| `packageId` | string | 保險方案 ID。 |
+| `package` | string | 方案的顯示名稱。 |
+| `countryName` | string | 保單適用的國家。 |
+| `type` | string | 服務類型。一律為 `insurance`。 |
+| `status` | string | 保單狀態。請參閱[保單狀態](#policy-statuses)。 |
+| `startDate` | string | 保障開始日期，格式為 `DD/MM/YYYY`。申請前為空值。 |
+| `endDate` | string | 保障結束日期，格式為 `DD/MM/YYYY`。申請前為空值。 |
+| `insurerName` | string | 被保險旅客的全名。申請前為空值。 |
+| `requirements` | object | 此保單所屬方案要求的旅客欄位。請參閱[哪些旅客欄位為必填](#which-traveller-fields-are-required)。 |
+| `coverage` | object | 保障摘要：`insuredType`、`day` 與 `benefits`。 |
+| `policy` | object or null | 已開立的保單文件；在保險公司開立之前為 `null`。 |
+| `policy.policyNo` | string | 保險公司的保單號碼。 |
+| `policy.policyIssuanceDate` | string | 保險公司開立保單的日期。 |
+| `policy.policyLink` | string | 保單文件的連結。請將此連結提供給客戶。 |
+| `createdAt` | number | 保單預留時間的 Unix 時間戳記。 |
+| `updatedAt` | number | 保單最後更新時間的 Unix 時間戳記。 |
+| `expiredAt` | number | 保障到期時間的 Unix 時間戳記；若尚未設定則為 `-1`。 |
+
+### 錯誤 [#errors]
+
+| HTTP 狀態 | 訊息 |
+| --- | --- |
+| `400` | `error` 欄位中的請求驗證訊息，例如 `"mobile" is required` 或 `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+驗證錯誤（`401`、`403`）列於 [API 錯誤](/errors#authentication-errors)。
+
+### 申請失敗時 [#when-an-apply-call-fails]
+
+開立保單不具冪等性，因此請勿盲目重試 `POST /api/insurance/apply`。已處於 `ISSUED`、`ACTIVE` 或 `EXPIRED` 狀態的保單會傳回 `409`。請先閱讀狀態碼與訊息，並以 [`GET /api/insurance/policy`](#get-insurance-policy) 檢查保單，再決定是否重試。
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{"狀態碼"}
+    B -->|200| C["將 policy.policyLink 提供給客戶"]
+    B -->|400| D["修正旅客資料後再次申請"]
+    B -->|"409：開立中"| E["輪詢 GET /api/insurance/policy"]
+    E -->|"policy 已設定"| C
+    B -->|"409：已開立"| F["以 GET /api/insurance/policy 讀取"]
+    B -->|502| G["檢查 GET /api/insurance/policy，再重試或聯絡客服"]
+```
+
+此做法如何與 API 的其他部分搭配，請參閱[重試與冪等性](/guides/retries-and-idempotency)。
+
+## 取得保險保單 [#get-insurance-policy]
+
+讀取單一保單：其狀態、`requirements`，以及開立後的保單文件。
+
+`GET /api/insurance/policy`
+
+**驗證：** 在 `Authorization: Bearer` 標頭中附上存取權杖。請參閱[驗證](/authentication)。
+
+### 參數 [#parameters-1]
+
+| 名稱 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `policyId` | string | 是 | 保單 ID。 |
+
+您可以使用此端點讀取已持有保單的 `requirements`，或在收到表示開立進行中的 `409` 後，輪詢保單文件。
+
+### 請求範例 [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### 回應範例 [#sample-response-1]
+
+此保單已預留但尚未申請，因此其旅客欄位為空值，`policy` 為 `null`。欄位與[回應欄位](#response-fields)相同。
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### 錯誤 [#errors-1]
+
+| HTTP 狀態 | 訊息 |
+| --- | --- |
+| `400` | `error` 欄位中的請求驗證訊息，例如 `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+屬於其他合作夥伴的保單會傳回 `404`，而不是 `403`。
+</Callout>
+
+## 取得保險保單清單 [#get-insurance-policies]
+
+列出您的保險保單，最新的排在最前面，可選擇只列出單一訂單或單一狀態的保單。
+
+`GET /api/insurance/policies`
+
+**驗證：** 在 `Authorization: Bearer` 標頭中附上存取權杖。請參閱[驗證](/authentication)。
+
+### 參數 [#parameters-2]
+
+所有參數皆為選用的查詢參數。
+
+| 名稱 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `orderId` | string | 否 | 只傳回此訂單所預留的保單。 |
+| `status` | string | 否 | 只傳回具有此狀態的保單，例如 `ISSUED`。須完全相符，且區分大小寫。請參閱[保單狀態](#policy-statuses)。 |
+| `limit` | number | 否 | 要傳回的保單數量上限。預設為 `50`。 |
+
+保單依 `createdAt` 排序，最新的排在最前面。
+
+### 請求範例 [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### 回應範例 [#sample-response-2]
+
+`data.policies` 為保單清單，欄位與[回應欄位](#response-fields)相同。若沒有符合條件的保單，則為空陣列。
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## 保單狀態 [#policy-statuses]
+
+保單的 `status` 為下列其中之一。
+
+| 狀態 | 意義 |
+| --- | --- |
+| `NEW` | 已由訂單預留，尚未開立。可呼叫 `POST /api/insurance/apply`。 |
+| `PENDING` | 正在開立中。 |
+| `ISSUED` | 保險公司已開立保單，且 `policy` 物件已填入資料。 |
+| `ACTIVE` | 保障生效中。 |
+| `EXPIRED` | 保障已結束。 |
+| `CANCELLED` | 保單已取消。 |
+| `REQUIRE_ACTION` | 保單需要處理後才能繼續。 |
+| `UNKNOWN` | 無法判斷狀態。 |
+
+對於處於 `ISSUED`、`ACTIVE` 或 `EXPIRED` 狀態的保單，`POST /api/insurance/apply` 會傳回 `409`。

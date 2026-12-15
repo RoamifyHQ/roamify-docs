@@ -1,0 +1,477 @@
+---
+title: "Pantanir"
+sidebarTitle: "Pantanir"
+description: "Keyptu eSIM og áfyllingar með inneign Roamify-reikningsins og flettu upp pöntununum sem þú gerðir eftir pöntunarauðkenni eða eigin tilvísunarauðkenni."
+---
+
+<Callout type="idea">
+Prófaðu þessar beiðnir í rauntíma í API-tilvísuninni með þínum eigin aðgangslykli:
+
+- [Stofna eSIM-pöntun](/api-reference/orders/create-esim-order/)
+- [Stofna tafarlausa eSIM-pöntun](/api-reference/orders/create-instant-esim-order/)
+- [Stofna áfyllingarpöntun](/api-reference/orders/create-top-up-order/)
+- [Sækja eSIM-pöntun](/api-reference/orders/get-esim-order/)
+- [Sækja eSIM-pantanir](/api-reference/orders/list-esim-orders/)
+</Callout>
+
+Notaðu pöntunarendapunktana til að kaupa ný eSIM og áfyllingar og til að fletta upp pöntunum sem þú hefur gert. Hver pöntun er greidd af [inneign reikningsins](/esims/balance) á `price` pakkans sem þú sérð í [vörulistanum](/esims/packages).
+
+## Veldu hvernig þú pantar [#choose-how-to-order]
+| Þú vilt | Notaðu | Það sem þú færð til baka |
+| --- | --- | --- |
+| Kaupa eSIM og búa þau til þegar þú ert tilbúin(n) | [`POST /api/esim/order`](#create-esim-order), svo [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) | `esimId` fyrir hvert eSIM. Prófíllinn kemur frá `/apply`. |
+| Kaupa eSIM og fá prófílana í einu kalli | [`POST /api/esim/order/instant`](#create-instant-esim-order) | Pöntunina með tilbúnu eSIM-prófílunum. |
+| Bæta gagnamagni við eSIM sem viðskiptavinurinn á þegar | [`POST /api/esim/order/topup`](#create-top-up-order) | Áfyllingarpöntunina. |
+
+Þessar reglur gilda um allar pantanir:
+
+- **Tilvísunarauðkenni.** `referenceId` er þitt eigið auðkenni fyrir pöntunina. Það er valfrjálst en verður að vera einkvæmt á reikningnum þínum: endurnotkun skilar `409`. Sendu það með hverri pöntun, svo þú getir flett pöntuninni upp eftir að tímamörk renna út í stað þess að kaupa tvisvar. Sjá [Endurtilraunir og idempotency](/guides/retries-and-idempotency#use-a-referenceid).
+- **Magn.** Hvert atriði þarf `quantity` upp á að minnsta kosti 1 og heildarmagn allra atriða í einni pöntun má ekki vera hærra en 5.
+- **Inneign.** Ef inneignin dugar ekki fyrir pöntuninni mistekst hún með `409`.
+
+## Stofna eSIM-pöntun [#create-esim-order]
+Kaupir eitt eða fleiri eSIM. Svarið gefur þér `esimId` fyrir hvert eSIM; búðu til prófílinn með [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) þegar þú ert tilbúin(n) að afhenda viðskiptavininum hann.
+
+**Beiðni:** `POST /api/esim/order`, með aðgangslyklinum þínum í hausnum `Authorization`.
+
+| Reitur í meginmáli | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `items` | array | Já | eSIM sem á að kaupa. Að minnsta kosti eitt atriði. |
+| `items[].packageId` | string | Já | `packageId` úr [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | Já | Hversu mörg eSIM af þessum pakka á að kaupa. |
+| `referenceId` | string | Nei | Þitt eigið einkvæma auðkenni fyrir pöntunina. |
+
+### Dæmi um beiðni [#usage---create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Dæmi um svar [#sample-response]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+Reitunum er lýst í [Pöntunarhluturinn](#the-order-object).
+
+### Villur [#create-esim-order-errors]
+| HTTP | Skilaboð |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Meginmál sem stenst ekki staðfestingu, til dæmis án `items`, skilar `400` með `error`-reit sem tilgreinir vandann.
+
+## Stofna tafarlausa eSIM-pöntun [#create-instant-esim-order]
+Kaupir eSIM og býr til prófíla þeirra í sama kalli, svo þú kallar ekki á `/apply`. Meginmál beiðnarinnar er það sama og fyrir [Stofna eSIM-pöntun](#create-esim-order).
+
+**Beiðni:** `POST /api/esim/order/instant`, með aðgangslyklinum þínum í hausnum `Authorization`.
+
+<Callout type="warn">
+Stilltu tímamörk beiðnarinnar á að minnsta kosti 60 sekúndur. Afgreiðslutími er breytilegur eftir því hvað þú pantar. Ef beiðnin rennur út á tíma skaltu fletta pöntuninni upp eftir `referenceId` áður en þú reynir aftur.
+</Callout>
+
+<Callout type="warn">
+Þessi endapunktur tekur ekki við `startDate`. Fyrir pakka þar sem `requirements.travelDate` er `true` skaltu nota [Stofna eSIM-pöntun](#create-esim-order) og svo `/apply` með `startDate`. Ef þú pantar slíkan pakka hér er pöntunin samt stofnuð en eSIM hennar eru ekki búin til og svarið er `400`. Kláraðu þau með [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+</Callout>
+
+| Reitur í meginmáli | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `items` | array | Já | eSIM sem á að kaupa. Að minnsta kosti eitt atriði. |
+| `items[].packageId` | string | Já | `packageId` úr [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | Já | Hversu mörg eSIM af þessum pakka á að kaupa. |
+| `referenceId` | string | Nei | Þitt eigið einkvæma auðkenni fyrir pöntunina. |
+
+### Dæmi um beiðni [#usage---create-an-instant-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/instant' \
+  --max-time 60 \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/instant',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    {
+      headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+      timeout: 60000,
+    },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Dæmi um svar [#sample-response-2]
+Reitir pöntunarinnar eru þeir sömu og fyrir venjulega pöntun, en í stað `items` hefur svarið `esims`: einn tilbúinn prófíl fyrir hvert eSIM, á sama formi og [`GET /api/esim`](/esims/esims).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "esims": [
+      {
+        "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "iccid": "894000000000029365",
+        "status": "READY",
+        "activation": "first-use",
+        "withTopUp": true,
+        "withHotspot": true,
+        "withDataRoaming": true,
+        "withDestinationInstall": false,
+        "withUsageCheck": true,
+        "esim": {
+          "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+          "smdpAddress": "lpa.roamify.com",
+          "activationCode": "TEST",
+          "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+          "pin": "",
+          "puk": "",
+          "number": "",
+          "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+          "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+        },
+        "apn": {
+          "apnAutomatic": true,
+          "apnName": "",
+          "apnUsername": "",
+          "apnPassword": ""
+        },
+        "data": {
+          "isUnlimited": false
+        },
+        "call": {
+          "withCall": false,
+          "callType": "all"
+        },
+        "sms": {
+          "withSMS": false,
+          "smsType": "all"
+        },
+        "notes": [],
+        "createdAt": 1731837539,
+        "updatedAt": 1731837987,
+        "expiredAt": 1763373985
+      }
+    ]
+  }
+}
+```
+
+### Villur [#create-instant-esim-order-errors]
+Villurnar í [Stofna eSIM-pöntun](#create-esim-order-errors) eiga við, auk:
+
+| HTTP | Skilaboð |
+| --- | --- |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+
+## Sækja eSIM-pöntun [#get-esim-order]
+Skilar einni pöntun. Notaðu hann til að athuga `status` pöntunar, eða til að finna pöntun eftir að tímamörk renna út eftir `referenceId` sem þú sendir.
+
+**Beiðni:** `GET /api/esim/order`, með aðgangslyklinum þínum í hausnum `Authorization`.
+
+Sendu nákvæmlega eina af þessum fyrirspurnarfæribreytum:
+
+| Fyrirspurnarfæribreyta | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `orderId` | string | Önnur af þessum tveimur | `id` pöntunarinnar. |
+| `referenceId` | string | Önnur af þessum tveimur | `referenceId` sem þú sendir þegar þú gerðir pöntunina. |
+
+### Dæmi um beiðni [#usage---fetch-an-esim-order]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Dæmi um svar [#sample-response-3]
+Svarið inniheldur aðeins `referenceId` þegar þú flettir pöntuninni upp eftir `referenceId`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+### Villur [#get-esim-order-errors]
+| HTTP | Skilaboð |
+| --- | --- |
+| `400` | Staðfestingarskilaboð, þegar þú sendir hvorugt eða bæði af `orderId` og `referenceId` |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+## Sækja eSIM-pantanir [#get-esim-orders]
+Skilar pöntununum sem þú gerðir í gegnum API, nýjustu fyrst.
+
+**Beiðni:** `GET /api/esim/orders`, með aðgangslyklinum þínum í hausnum `Authorization`.
+
+| Fyrirspurnarfæribreyta | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `status` | string | Nei | Aðeins pantanir með þessa [stöðu](#order-statuses). |
+| `limit` | number | Nei | Hámarksfjöldi pantana sem á að skila. Sjálfgefið: `50`. |
+
+Til að finna pöntun eftir eigin tilvísunarauðkenni skaltu nota [Sækja eSIM-pöntun](#get-esim-order) með `referenceId`. Þessi endapunktur tekur ekki við `referenceId`.
+
+### Dæmi um beiðni [#usage---fetch-a-list-of-esim-orders]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/orders?status=PENDING&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/orders', {
+    params: { status: 'PENDING', limit: 10 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Dæmi um svar [#sample-response-4]
+```json
+{
+  "status": "success",
+  "data": {
+    "orders": [
+      {
+        "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+        "orderType": "api",
+        "status": "COMPLETED",
+        "total": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539,
+        "items": [
+          {
+            "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+            "packageId": "esim-cambodia-7days-1gb-all",
+            "package": "1 GB - 7 Days",
+            "type": "esim",
+            "price": 5,
+            "currency": "USD",
+            "createdAt": 1731837535,
+            "updatedAt": 1731837539
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+## Stofna áfyllingarpöntun [#create-top-up-order]
+Bætir áfyllingarpakka við eSIM sem viðskiptavinurinn á þegar. eSIM verður að styðja áfyllingu (`withTopUp` er `true`) og pakkinn verður að vera ein af [samhæfum áfyllingum](/esims/esims#get-esim-compatible-top-ups) þess. [Áfyllingarferlið](/esims/topup-flow) fer í gegnum allt ferlið.
+
+**Beiðni:** `POST /api/esim/order/topup`, með aðgangslyklinum þínum í hausnum `Authorization`.
+
+| Reitur í meginmáli | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `iccid` | string | Já | ICCID eSIM sem á að fylla á. |
+| `packageId` | string | Já | `packageId` samhæfs áfyllingarpakka. |
+| `referenceId` | string | Nei | Þitt eigið einkvæma auðkenni fyrir pöntunina. |
+
+### Dæmi um beiðni [#usage---create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Dæmi um svar [#sample-response-1]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "0501aef3-7cf1-4b4c-a293-c03a6bd7a8ab",
+    "referenceId": "ref-topup-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731838277,
+    "updatedAt": 1731838280,
+    "items": [
+      {
+        "esimId": "22dcdb84-968b-415c-bb70-79e2f3ffc296",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731838277,
+        "updatedAt": 1731838280
+      }
+    ]
+  }
+}
+```
+
+### Villur [#create-top-up-order-errors]
+| HTTP | Skilaboð |
+| --- | --- |
+| `404` | eSIM not found, please make sure your have provided the correct ICCID or eSIM ID |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+| `500` | eSIM topup is unavailable for this eSIM, we are sorry for the inconvenience |
+
+Síðasta villan þýðir að eSIM styður ekki áfyllingu. Ekki reyna aftur; bjóddu viðskiptavininum nýtt eSIM í staðinn.
+
+## Pöntunarhluturinn [#the-order-object]
+| Reitur | Tegund | Lýsing |
+| --- | --- | --- |
+| `id` | string | Auðkenni pöntunarinnar. |
+| `referenceId` | string | Tilvísunarauðkennið þitt, ef þú sendir það. |
+| `orderType` | string | `api` fyrir pantanir sem gerðar eru í gegnum API. |
+| `status` | string | [Staða pöntunarinnar](#order-statuses). |
+| `total` | number | Heildarupphæð sem var gjaldfærð á inneignina. |
+| `currency` | string | Gjaldmiðill `total`, til dæmis `USD`. |
+| `createdAt`, `updatedAt` | number | Unix-tímastimplar í sekúndum. |
+| `items` | array | Ein færsla fyrir hvert eSIM eða hverja áfyllingu í pöntuninni. |
+| `items[].esimId` | string | Auðkenni eSIM. Notaðu það með [`POST /api/esim/apply`](/esims/esims#generate-esim-profile). |
+| `items[].packageId` | string | Pakkinn sem var pantaður. |
+| `items[].package` | string | Heiti pakkans. |
+| `items[].type` | string | Tegund atriðisins, `esim`. |
+| `items[].price`, `items[].currency` | number, string | Verð atriðisins. |
+
+## Stöður pantana [#order-statuses]
+| Staða | Merking |
+| --- | --- |
+| `PENDING` | Verið er að vinna úr pöntuninni. |
+| `COMPLETED` | Pöntuninni er lokið. |
+| `REQUIRE_ACTION` | Pöntunin krefst aðgerða áður en henni getur lokið. |
+| `CANCELLED` | Hætt var við pöntunina. |
+| `REFUNDED` | Pöntunin var endurgreidd. |
+| `ARCHIVED` | Pöntunin var sett í geymslu. |

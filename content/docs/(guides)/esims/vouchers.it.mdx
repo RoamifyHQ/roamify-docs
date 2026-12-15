@@ -1,0 +1,520 @@
+---
+title: "eSIM API: voucher"
+sidebarTitle: "Voucher"
+description: "Genera lotti di codici voucher riscattabili, ciascuno dei quali consegna una eSIM a chi lo riscatta. Disponibile per partner selezionati, attivato per singolo access token."
+---
+
+Usa i voucher quando vuoi regalare eSIM senza sapere chi le userà. Generi un lotto di codici, li distribuisci come preferisci e ogni codice diventa una eSIM per la persona che lo riscatta.
+
+<Callout type="idea">
+Prova queste richieste in tempo reale nel riferimento API, con il tuo access token:
+
+- [Creare voucher](/api-reference/vouchers/create-vouchers/)
+- [Ottenere i voucher](/api-reference/vouchers/list-vouchers/)
+- [Ottenere un voucher](/api-reference/vouchers/get-voucher/)
+- [Ottenere un voucher per codice](/api-reference/vouchers/get-voucher-by-code/)
+- [Revocare un voucher](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Solo per partner selezionati.** Gli endpoint dei voucher non fanno parte della partner API standard. Roamify li attiva per singolo access token (nel Partner Portal si chiama API Key), insieme a una allow-list dei pacchetti esatti per cui quel token può generare voucher. Se la funzionalità non è attiva sul tuo token, ogni endpoint di questa pagina restituisce `403`. Contatta [support@getroamify.com](mailto:support@getroamify.com) per attivarla.
+</Callout>
+
+## Come funzionano i voucher [#how-vouchers-work]
+Un voucher è un codice riscattabile che vale una eSIM. A differenza di un [ordine](/esims/orders), un voucher non è legato a un viaggiatore al momento della creazione. Generi un lotto, distribuisci i codici (gift card, campagne, check-in in hotel, gesti di cortesia del supporto) e la persona che riscatta un codice ottiene la eSIM.
+
+Roamify crea la eSIM associata a ogni voucher al momento della generazione, quindi un lotto è limitato a 10 voucher. Ogni voucher ha un `code` e un `redeemUrl` nella forma `https://www.getroamify.com/voucher/{code}`. Fornisci al tuo cliente il codice se lo digiterà, oppure l'URL se invii un link.
+
+```mermaid
+sequenceDiagram
+    participant App as La tua app
+    participant R as Roamify
+    participant C as Cliente
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Voucher con code e redeemUrl
+    App->>C: Invia il codice o il redeemUrl
+    C->>R: Riscatta sul sito web di Roamify
+    Note over R: Lo stato del voucher diventa REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Voucher con il suo stato attuale
+```
+
+## Requisiti di accesso [#access-requirements]
+Sulle richieste relative ai voucher vengono eseguiti due controlli, entrambi legati al tuo access token:
+
+| Controllo | Si applica a | Errore in caso di esito negativo |
+| --- | --- | --- |
+| La funzionalità voucher è attiva sul tuo token | Ogni endpoint dei voucher | `403` Voucher creation is not enabled for this API key |
+| Il `packageId` è nella allow-list del tuo token | Solo [Creare voucher](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+La allow-list concede l'accesso; non filtra. Un token senza pacchetti nella lista non può generare nulla. I pacchetti consentiti vengono concordati con Roamify quando la funzionalità viene attivata. L'API non restituisce l'elenco, quindi conservane una copia.
+
+## Creare voucher [#create-vouchers]
+Genera un lotto di voucher per un pacchetto.
+
+`POST /api/esim/vouchers`. Richiede il tuo access token.
+
+| Campo del corpo | Tipo | Obbligatorio | Descrizione |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Sì | Il pacchetto eSIM per cui generare i voucher. Deve essere nella allow-list del tuo token. |
+| `quantity` | `integer` | No | Quanti voucher generare, da `1` a `10`. Predefinito: `1`. |
+| `referenceId` | `string` | No | Un tuo identificativo per il lotto. Non deve essere vuoto e non deve coincidere con quello di un lotto precedente. |
+| `notes` | `string` | No | Una nota di testo libero salvata su ogni voucher del lotto. Può essere una stringa vuota. |
+
+<Callout type="warn">
+**Invia sempre un `referenceId`.** La creazione dei voucher non è idempotente di per sé: una richiesta ritentata senza `referenceId` genera un secondo lotto. Con un `referenceId`, la ripetizione di un lotto già creato restituisce `409` e puoi recuperare i voucher creati con [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Richiesta di esempio [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Risposta di esempio [#sample-response]
+Una richiesta riuscita restituisce `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Campi della risposta [#response-fields]
+
+| Campo | Tipo | Descrizione |
+| --- | --- | --- |
+| `referenceId` | `string` | Il `referenceId` che hai inviato, oppure una stringa vuota se non ne hai inviato uno. |
+| `requestedQuantity` | `integer` | Quanti voucher hai richiesto. |
+| `quantity` | `integer` | Quanti voucher sono stati effettivamente creati. |
+| `vouchers` | `array` | I voucher creati. Vedi [l'oggetto voucher](#the-voucher-object). |
+
+<Callout type="warn">
+Un lotto comprende più ordini eSIM, quindi `quantity` può essere inferiore a `requestedQuantity` se il lotto si è interrotto a metà. Confronta i due valori in ogni risposta. Non ritentare la stessa richiesta per compensare la differenza: i voucher creati sono già tuoi e puoi recuperarli tramite `referenceId`. Genera quelli mancanti come nuovo lotto con un nuovo `referenceId`.
+</Callout>
+
+### Errori [#errors]
+
+| Stato HTTP | Messaggio |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Ottenere i voucher [#get-vouchers]
+Elenca i tuoi voucher, dal più recente, con filtri facoltativi.
+
+`GET /api/esim/vouchers`. Richiede il tuo access token.
+
+| Parametro di query | Tipo | Obbligatorio | Descrizione |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | No | Restituisce solo i voucher generati con questo `referenceId`. |
+| `status` | `string` | No | Restituisce solo i voucher in questo stato: `ACTIVE`, `REDEEMED` o `CANCELLED`, in maiuscolo. Vedi [stati dei voucher](#voucher-statuses). |
+| `packageId` | `string` | No | Restituisce solo i voucher per questo pacchetto. |
+| `limit` | `integer` | No | Il numero massimo di voucher da restituire, almeno `1`. |
+
+I risultati sono ordinati per `createdAt`, dal più recente. `limit` si applica dopo l'ordinamento, quindi restituisce i voucher più recenti. Senza `limit` ottieni tutti i voucher corrispondenti.
+
+<Callout type="info">
+Questo endpoint non è paginato. Se generi grandi volumi, filtra per `referenceId` per leggere un lotto alla volta.
+</Callout>
+
+### Richiesta di esempio [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Risposta di esempio [#sample-response-1]
+`data.referenceId` riporta il `referenceId` usato come filtro, oppure è una stringa vuota se non hai filtrato per `referenceId`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Errori [#errors-1]
+
+| Stato HTTP | Messaggio |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Ottenere un voucher [#get-voucher]
+Restituisce un voucher tramite il suo ID.
+
+`GET /api/esim/voucher/{voucherId}`. Richiede il tuo access token.
+
+| Parametro di percorso | Tipo | Obbligatorio | Descrizione |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Sì | L'`id` del voucher. |
+
+### Richiesta di esempio [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Risposta di esempio [#sample-response-2]
+Questo voucher è stato riscattato, quindi `redeemedAt` è valorizzato.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Errori [#errors-2]
+Un voucher che appartiene a un altro partner restituisce `404`, non `403`.
+
+| Stato HTTP | Messaggio |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Ottenere un voucher per codice [#get-voucher-by-code]
+Restituisce un voucher tramite il codice che hai distribuito. Usalo quando un cliente ti contatta fornendo solo un codice.
+
+`GET /api/esim/voucher/code/{code}`. Richiede il tuo access token.
+
+| Parametro di percorso | Tipo | Obbligatorio | Descrizione |
+| --- | --- | --- | --- |
+| `code` | `string` | Sì | Il codice del voucher. |
+
+Roamify normalizza il codice prima di confrontarlo: rimuove gli spazi iniziali e finali, lo converte in maiuscolo e rimuove ogni carattere che non sia una lettera o una cifra. Quindi `r7k2-m9qx-4b1d` e `R7K2M9QX4B1D` trovano lo stesso voucher. Dopo la normalizzazione, il codice deve essere composto esattamente da **12 lettere e cifre**; qualsiasi altro valore restituisce `404`.
+
+### Richiesta di esempio [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Risposta di esempio [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Errori [#errors-3]
+
+| Stato HTTP | Messaggio |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Revocare un voucher [#revoke-voucher]
+Annulla un voucher e la eSIM associata. Usalo per un codice inviato per errore, divulgato o non più necessario.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Richiede il tuo access token. Nessun corpo della richiesta.
+
+| Parametro di percorso | Tipo | Obbligatorio | Descrizione |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Sì | L'`id` del voucher da revocare. |
+
+<Callout type="warn">
+La revoca è definitiva: annulla sia il codice sia la eSIM associata. Puoi revocare solo i voucher `ACTIVE`. Un voucher già riscattato da un cliente non può essere ritirato e restituisce `409`.
+</Callout>
+
+### Richiesta di esempio [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Risposta di esempio [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Errori [#errors-4]
+
+| Stato HTTP | Messaggio |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## L'oggetto voucher [#the-voucher-object]
+Creare voucher, Ottenere i voucher, Ottenere un voucher e Ottenere un voucher per codice restituiscono tutti i voucher in questa forma.
+
+| Campo | Tipo | Descrizione |
+| --- | --- | --- |
+| `id` | `string` | L'ID del voucher. Usalo con [Ottenere un voucher](#get-voucher) e [Revocare un voucher](#revoke-voucher). |
+| `code` | `string` | Il codice di 12 caratteri da fornire al tuo cliente. |
+| `redeemUrl` | `string` | Il link di riscatto, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Lo stato del voucher. Vedi [stati dei voucher](#voucher-statuses). |
+| `referenceId` | `string` | Il `referenceId` del lotto, oppure una stringa vuota. |
+| `packageId` | `string` | Il pacchetto eSIM a cui dà diritto il voucher. |
+| `package` | `string` | Il nome visualizzato del pacchetto, ad esempio `1 GB - 365 Days`. |
+| `destination` | `string` | Il paese o la regione coperti dal pacchetto. |
+| `price` | `number` | Il prezzo del pacchetto. |
+| `currency` | `string` | La valuta di `price`. Sempre `USD`. |
+| `esimId` | `string` | L'ID della eSIM associata al voucher. |
+| `orderId` | `string` | L'ID dell'ordine con cui è stata creata la eSIM. |
+| `notes` | `string` | La nota salvata sul lotto, oppure una stringa vuota. |
+| `redeemedAt` | `number \| null` | Timestamp Unix del riscatto, oppure `null` se non è ancora stato riscattato. |
+| `createdAt` | `number` | Timestamp Unix della creazione del voucher. |
+| `updatedAt` | `number` | Timestamp Unix dell'ultima modifica al voucher. |
+
+## Stati dei voucher [#voucher-statuses]
+
+| Stato | Significato |
+| --- | --- |
+| `ACTIVE` | Generato e non ancora riscattato. Il codice può essere riscattato e puoi revocare il voucher. |
+| `REDEEMED` | Un cliente ha riscattato il voucher. `redeemedAt` è valorizzato e non puoi più revocarlo. |
+| `CANCELLED` | Hai revocato il voucher. Il codice e la eSIM associata non funzionano più. |

@@ -1,0 +1,344 @@
+---
+title: "保険の注文"
+sidebarTitle: "注文"
+description: "保険の注文を行ってパートナー残高で保険契約を確保し、1 件の注文を照会したり、保険の注文を一覧表示したりします。"
+---
+
+これらのエンドポイントを使って、保険を購入し、購入したものを照会します。注文によって保険契約が確保され、パートナー残高に請求されます。その後、確保した各保険契約を、[保険契約](/insurance/policies)ページの手順で指名された旅行者向けに発行します。
+
+<Callout type="idea">
+これらのリクエストは、ご自身のアクセストークンを使って API リファレンスで実際に試せます:
+
+- [保険の注文を作成する](/api-reference/insurance/create-insurance-order/)
+- [保険の注文を取得する](/api-reference/insurance/get-insurance-order/)
+- [保険の注文一覧を取得する](/api-reference/insurance/list-insurance-orders/)
+</Callout>
+
+<Callout type="warn">
+**対象者: サウジアラビアの国民および居住者のみ。** 保険パッケージを販売できるのは、サウジアラビアの国民または居住者である旅行者に限られます。
+</Callout>
+
+## 保険の注文の仕組み [#how-an-insurance-order-works]
+
+注文と発行は 2 つの別々の手順です。注文は `quantity` 1 単位につき 1 件の保険契約を確保し、それぞれの `policyId` を返します。その `policyId` について旅行者の情報を送信するまで、何も発行されません。
+
+```mermaid
+sequenceDiagram
+    participant App as あなたのアプリ
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: パートナー残高に請求し、1 単位につき 1 件の保険契約を確保
+    R-->>App: 確保した保険契約ごとに policyId を含む注文
+    loop 各 policyId について
+        App->>R: 旅行者の情報を指定して POST /api/insurance/apply
+        R-->>App: 保険証券のリンクを含む発行済みの保険契約
+    end
+```
+
+## 保険の注文を作成する [#create-insurance-order]
+
+1 件以上の保険契約を確保し、パートナー残高に請求します。
+
+`POST /api/insurance/order`
+
+**認証:** `Authorization: Bearer` ヘッダーにアクセストークンを指定します。[認証](/authentication)を参照してください。
+
+### パラメータ [#parameters]
+
+JSON 本文を送信します。
+
+| 名前 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `items` | object[] | はい | 注文するパッケージ。1 件以上の商品が必要です。 |
+| `items[].packageId` | string | はい | [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages) で取得したパッケージ ID。`insurance-` で始まる必要があります。 |
+| `items[].quantity` | integer | はい | このパッケージで確保する保険契約の数。`1` 以上。 |
+| `referenceId` | string | いいえ | 注文の独自のリファレンス。eSIM の注文を含むすべての注文の中で一意である必要があります。 |
+
+制限:
+
+- 1 件の注文に含まれるすべての商品の `quantity` の合計は、`5` を超えることはできません。
+- すべての `packageId` は `insurance-` で始まる必要があります。eSIM パッケージは、代わりに `POST /api/esim/order` で注文してください。逆も同様で、eSIM の注文エンドポイントは保険パッケージを拒否します。
+
+<Callout type="info">
+すべての注文に `referenceId` を付けて送信してください。同じ値を再利用すると `409` が返るため、再試行したリクエストは 2 件目の注文を作成せずに拒否されます。リクエストがタイムアウトした場合は、再送信する前に `referenceId` で注文を照会してください。[再試行と冪等性](/guides/retries-and-idempotency)を参照してください。
+</Callout>
+
+### リクエスト例 [#usage---create-an-insurance-order]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+        {
+            "packageId": "insurance-saudi-arabia-individual-7days",
+            "quantity": 1
+        }
+    ],
+    "referenceId": "ref-123456"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'insurance-saudi-arabia-individual-7days',
+            quantity: 1
+        }
+    ],
+    referenceId: 'ref-123456'
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### レスポンス例 [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### レスポンスフィールド [#response-fields]
+
+このページの 3 つのエンドポイントはすべて、この形式で注文を返します。
+
+| フィールド | 型 | 説明 |
+| --- | --- | --- |
+| `id` | string | 注文 ID。 |
+| `referenceId` | string | 送信したリファレンス、または空文字列。 |
+| `orderType` | string | 注文の方法。このエンドポイントで作成した注文では常に `api`。 |
+| `status` | string | 注文のステータス。例: `COMPLETED`。 |
+| `total` | number | 注文に対して請求された合計金額。 |
+| `currency` | string | `total` の通貨。 |
+| `createdAt` | number | 注文が作成された日時の Unix タイムスタンプ。 |
+| `updatedAt` | number | 注文が最後に更新された日時の Unix タイムスタンプ。 |
+| `items` | object[] | 確保した保険契約ごとに 1 件のエントリ。 |
+| `items[].policyId` | string | 確保した保険契約の ID。[`POST /api/insurance/apply`](/insurance/policies#apply-insurance) に送信します。 |
+| `items[].packageId` | string | 注文したパッケージの ID。 |
+| `items[].package` | string | パッケージの表示名。 |
+| `items[].type` | string | サービスの種類。常に `insurance`。 |
+| `items[].price` | number | パッケージの価格。 |
+| `items[].currency` | string | `price` の通貨。常に `USD`。 |
+| `items[].createdAt` | number | 注文が作成された日時の Unix タイムスタンプ。 |
+| `items[].updatedAt` | number | 注文が最後に更新された日時の Unix タイムスタンプ。 |
+
+<Callout type="info">
+`items` のエントリは、パッケージごとではなく保険契約ごとに 1 件です。`quantity` が `2` の場合、同じ `packageId` を持つ 2 件のエントリがあり、それぞれに固有の `policyId` があります。それぞれ個別に発行してください。
+</Callout>
+
+### エラー [#errors]
+
+| HTTP ステータス | メッセージ |
+| --- | --- |
+| `400` | `error` フィールドのリクエスト検証メッセージ。例: `"items" is required`、`"quantity" must be greater than or equal to 1` |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+認証エラー（`401`、`403`）は [API エラー](/errors#authentication-errors)に記載しています。
+
+## 保険の注文を取得する [#get-insurance-order]
+
+ID または `referenceId` で 1 件の保険の注文を取得します。たとえば、タイムアウト後に `policyId` の値を取り戻すために使用します。
+
+`GET /api/insurance/order`
+
+**認証:** `Authorization: Bearer` ヘッダーにアクセストークンを指定します。[認証](/authentication)を参照してください。
+
+### パラメータ [#parameters-1]
+
+次のクエリパラメータのうち、どちらか 1 つだけを送信します。両方を送信した場合、またはどちらも送信しなかった場合は `400` が返ります。
+
+| 名前 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `orderId` | string | どちらか一方 | 注文の作成時に返された注文 ID。 |
+| `referenceId` | string | どちらか一方 | 注文の作成時に送信した `referenceId`。 |
+
+### リクエスト例 [#usage---fetch-an-insurance-order]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### レスポンス例 [#sample-response-1]
+
+フィールドは[レスポンスフィールド](#response-fields)と同じです。
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### エラー [#errors-1]
+
+| HTTP ステータス | メッセージ |
+| --- | --- |
+| `400` | `error` フィールドのリクエスト検証メッセージ。例: `orderId` と `referenceId` の両方を送信した場合 |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+<Callout type="info">
+このエンドポイントで見つかるのは保険の注文だけです。eSIM の注文 ID を指定すると、注文が存在していてもここでは `404` が返ります。eSIM の注文には `GET /api/esim/order` を使用してください。
+</Callout>
+
+## 保険の注文一覧を取得する [#get-insurance-orders]
+
+保険の注文を新しい順に一覧表示します。
+
+`GET /api/insurance/orders`
+
+**認証:** `Authorization: Bearer` ヘッダーにアクセストークンを指定します。[認証](/authentication)を参照してください。
+
+### パラメータ [#parameters-2]
+
+パラメータはすべて任意のクエリパラメータです。
+
+| 名前 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `status` | string | いいえ | このステータスの注文のみを返します。例: `COMPLETED`。完全一致で、大文字と小文字を区別します。 |
+| `limit` | number | いいえ | 返す注文の最大数。デフォルトは `50`。 |
+
+注文は `createdAt` の新しい順に並びます。リストには、API 経由で行った注文だけが含まれます。
+
+### リクエスト例 [#usage---fetch-a-list-of-insurance-orders]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### レスポンス例 [#sample-response-2]
+
+`data.orders` は、[レスポンスフィールド](#response-fields)のフィールドを持つ注文のリストです。一致するものがない場合は空の配列です。
+
+```json
+{
+	"status": "success",
+	"data": {
+		"orders": [
+			{
+				"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"referenceId": "ref-123456",
+				"orderType": "api",
+				"status": "COMPLETED",
+				"total": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539,
+				"items": [
+					{
+						"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+						"packageId": "insurance-saudi-arabia-individual-7days",
+						"package": "Individual - 7 Days",
+						"type": "insurance",
+						"price": 12,
+						"currency": "USD",
+						"createdAt": 1731837535,
+						"updatedAt": 1731837539
+					}
+				]
+			}
+		]
+	}
+}
+```

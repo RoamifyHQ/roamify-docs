@@ -1,0 +1,102 @@
+---
+title: "Verifiering av webhooks"
+sidebarTitle: "Verifiering"
+description: "Kontrollera headern X-Roamify-Signature i varje webhook från Roamify och uppfyll kraven på HTTPS och svar inom 3 sekunder."
+---
+
+Vem som helst som känner till din webhook-URL kan skicka ett anrop till den. Verifiera headern `X-Roamify-Signature` i varje anrop, så att du bara agerar på händelser som verkligen kommer från Roamify och inte har ändrats på vägen. Den här sidan listar vad din endpoint måste göra och visar hur du kontrollerar signaturen.
+
+## Krav på endpointen [#pre-requisites]
+
+1. **HTTPS.** Din webhook-endpoint måste gå att nå över HTTPS, så att datat krypteras under överföringen.
+2. **Giltigt SSL-certifikat.** Certifikatet måste vara giltigt och betrott.
+3. **Snabbt svar.** Svara med `200 OK` inom 3 sekunder för att kvittera webhooken. Om din endpoint inte svarar inom den tiden försöker Roamify skicka webhooken igen upp till 3 gånger med ökande intervall.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Din endpoint
+    R->>E: POST med händelse
+    alt 200 OK inom 3 sekunder
+        E-->>R: 200 OK
+        Note over R: Levererad, inget nytt försök
+    else Inget svar i tid
+        loop Upp till 3 nya försök, med ökande intervall
+            R->>E: POST med samma händelse igen
+        end
+    end
+```
+
+På grund av omförsöken kan samma händelse nå dig mer än en gång. Gör din bearbetning idempotent.
+
+## Verifieringsprocess [#verification-process]
+
+`X-Roamify-Signature` är den hexkodade HMAC-SHA256 av anropets råa body, beräknad med din hemliga webhook-nyckel. Så fort ett anrop når din endpoint:
+
+1. Läs anropets råa body som bytes, före all JSON-tolkning.
+2. Läs headern `X-Roamify-Signature`.
+3. Beräkna HMAC-SHA256 av den råa bodyn med din hemliga webhook-nyckel, som en hexsträng.
+4. Jämför den med headern med en jämförelse i konstant tid.
+5. Om de inte stämmer överens avvisar du anropet, till exempel med `401`. Om de stämmer returnerar du `200 OK` och bearbetar händelsen.
+
+<Callout type="warn">
+Beräkna signaturen över exakt de bytes som du tog emot. Om du tolkar JSON-datat och serialiserar det igen kan mellanrum eller nyckelordning ändras, och då stämmer signaturen inte längre.
+</Callout>
+
+### Exempelkod för verifiering [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+En komplett hanterare som verifierar, kvitterar och köar händelsen finns i [exempelhanteraren](/webhooks/overview#sample-webhook-flow).

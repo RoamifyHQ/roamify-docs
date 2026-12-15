@@ -1,0 +1,338 @@
+---
+title: "Povrati novca"
+sidebarTitle: "Povrati novca"
+description: "Izradite, skupno izradite, dohvatite, ispišite i otkažite zahtjeve za povrat novca za eSIM-ove iz svojih narudžbi. Povrat se provodi tek nakon što Roamify podrška odobri zahtjev."
+---
+
+Zahtjevima za povrat novca tražite od Roamifyja da vam vrati novac za eSIM, na primjer kad ga kupac nije mogao instalirati ili je putovanje otkazano. Zahtjev podnosite putem API-ja ili Partner Portala, a odluku donosi Roamify podrška.
+
+<Callout type="idea">
+Isprobajte ove zahtjeve uživo u API referenci, sa svojim pristupnim tokenom:
+
+- [Izrada zahtjeva za povrat novca](/api-reference/refunds/create-refund-request/)
+- [Skupna izrada zahtjeva za povrat novca](/api-reference/refunds/create-bulk-refund-requests/)
+- [Dohvaćanje zahtjeva za povrat novca](/api-reference/refunds/get-refund-request/)
+- [Popis zahtjeva za povrat novca](/api-reference/refunds/list-refund-requests/)
+- [Otkazivanje zahtjeva za povrat novca](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Kako funkcioniraju zahtjevi za povrat novca [#how-refund-requests-work]
+Zahtjevom za povrat novca tražite od Roamify podrške povrat novca za jedan eSIM iz jedne od vaših narudžbi. **Vi podnosite zahtjev, Roamify podrška ga pregledava, a povrat se provodi tek nakon što ga podrška odobri.** Podnošenje zahtjeva samo po sebi nikada ne prenosi novac i ne opoziva eSIM.
+
+```mermaid
+flowchart LR
+    S["Podnosite zahtjev"] --> P[PENDING]
+    P -->|Vi otkazujete| C[CANCELLED]
+    P -->|Podrška odobrava| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM deaktiviran, novac vraćen"]
+    P -->|Podrška odbija| RJ["REJECTED, s razlogom"]
+```
+
+- Roamify podrška odlučuje o svakom zahtjevu. Zahtjev za eSIM koji je već instaliran ili je potrošio podatke prihvaća se na pregled, a ne odbija odmah.
+- Odmah se odbija samo zahtjev za eSIM za koji je **već izvršen povrat novca** (`422`).
+- eSIM može imati **samo jedan otvoren zahtjev istodobno**. Drugi zahtjev dok je jedan u statusu `PENDING` ili `PROCESSING` odbija se s `409` i vrijednošću `refundId` otvorenog zahtjeva.
+- Povrat se isplaćuje na isti način na koji je narudžba plaćena. Za narudžbu plaćenu iz salda iznos se vraća na vaš saldo.
+- U Partner Portalu zahtjeve mogu podnositi i otkazivati samo članovi tima s ulogom **ADMIN** ili **OPERATION**. Ostale uloge mogu ih samo pratiti.
+
+Svaki endpoint u nastavku zahtijeva vaš pristupni token u zaglavlju `Authorization: Bearer <token>`. Pogledajte [Autentikaciju](/authentication).
+
+<Callout type="info">
+Zahtjev pratite pomoću [Dohvaćanja zahtjeva za povrat novca](#get-a-refund-request) ili konfigurirajte webhook URL kako biste primili [događaj povrata novca](/webhooks/types/refund) kad je za zahtjev izvršen povrat ili je odbijen.
+</Callout>
+
+## Zahtjev za povrat novca u Partner Portalu [#request-a-refund-in-the-partner-portal]
+Zahtjeve možete podnositi i pratiti i u Roamify Partner Portalu. On primjenjuje ista pravila kao API.
+
+- **Inventory** (eSIM-ovi koji još nisu dodijeljeni): na eSIM-u odaberite **Request refund**. Otvara se bočni prozor s već upisanim ID-om eSIM-a. Odaberite razlog, po želji dodajte napomene i pošaljite.
+- **eSIMs**: na eSIM-u otvorite **View eSIM** i odaberite **Request refund**. Prozor se otvara s već upisanim ICCID-om. Odaberite razlog i pošaljite.
+- **Refund Requests**: prikazuje sve zahtjeve s njihovim statusom. Pretražujte po ICCID-u, otkažite zahtjev na čekanju ili otvorite njegove pojedinosti. **New refund request** odjednom podnosi do 50 ICCID-ova ili jedan ID eSIM-a za eSIM koji još nema ICCID.
+
+Razlog je obavezan. Kad je razlog `OTHER`, obavezne su i napomene od najmanje 10 znakova.
+
+## Izrada zahtjeva za povrat novca [#create-a-refund-request]
+Zatražite povrat novca za jedan eSIM.
+
+`POST /api/refund`
+
+| Naziv | Vrsta | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `productType` | string | Da | Za što se traži povrat. Zasad je podržan samo `esim`; svaka druga vrijednost vraća `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | Jedno od `iccid` i `esimId` | ICCID eSIM-a. Koristite ga kad eSIM već ima ICCID. |
+| `esimId` | string | Jedno od `iccid` i `esimId` | ID eSIM-a. Koristite ga za eSIM koji još nema ICCID, primjerice onaj koji nikada nije dodijeljen. |
+| `reason` | string | Da | Zašto tražite povrat novca. Pogledajte [Razloge povrata novca](#refund-reasons). |
+| `notes` | string | Samo kad je `reason` `OTHER` | Slobodan tekst za tim podrške, do 1000 znakova. Uz `OTHER` najmanje 10 znakova. |
+
+Pošaljite **točno jedno** od `iccid` i `esimId`.
+
+### Primjer zahtjeva [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Odgovor [#response]
+Novi zahtjev vraća `201`. `data` je [objekt zahtjeva za povrat novca](#the-refund-request-object), uz objekt `tracking` koji govori gdje pratiti zahtjev.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Skupna izrada zahtjeva za povrat novca [#create-refund-requests-in-bulk]
+Zatražite povrat novca za do 20 eSIM-ova u jednom pozivu.
+
+`POST /api/refund/bulk`
+
+| Naziv | Vrsta | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `productType` | string | Da | Kao kod pojedinačnog zahtjeva. Primjenjuje se na svaki unos. |
+| `refunds` | array | Da | Između `1` i `20` unosa. Svaki unos ima točno jedno od `iccid` i `esimId`, uz `reason` i `notes`, prema istim pravilima kao [pojedinačni zahtjev](#create-a-refund-request). |
+
+<Callout type="warn">
+Neispravan unos uzrokuje neuspjeh **cijelog poziva** s `400` i ništa se ne stvara. Ispravite unos i ponovno pošaljite poziv. Unosi koji su ispravni, ali su pojedinačno odbijeni (na primjer eSIM koji već ima otvoren zahtjev), umjesto toga navode se u rezultatima.
+</Callout>
+
+### Primjer zahtjeva [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Primjer odgovora [#bulk-response]
+Poziv vraća `200` sa sažetkom `summary` i jednim rezultatom po unosu, redoslijedom kojim ste ih poslali. Objekt `refund` ovdje je skraćen; to je potpuni [objekt zahtjeva za povrat novca](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Svaki rezultat ima `status`:
+
+| Status | Značenje |
+| --- | --- |
+| `CREATED` | Zahtjev je stvoren. Nalazi se u `refund`. |
+| `FAILED` | Zahtjev je odbijen. `error` sadrži `code` i `message` te `reasons` (za `REFUND_NOT_ELIGIBLE`) ili `refundId` otvorenog zahtjeva (za `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | Isti `iccid` ili `esimId` pojavio se ranije u pozivu. Stvara se samo prvi, a `duplicateOf` je indeks zadržanog unosa. |
+
+## Dohvaćanje zahtjeva za povrat novca [#get-a-refund-request]
+Dohvatite jedan zahtjev, po njegovu ID-u ili po eSIM-u na koji se odnosi.
+
+`GET /api/refund`
+
+Pošaljite **točno jedan** od ovih parametara upita:
+
+| Naziv | Vrsta | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `refundId` | string | Jedan od tri | Vraća ovaj zahtjev. |
+| `esimId` | string | Jedan od tri | Vraća najnoviji zahtjev za ovaj eSIM. |
+| `iccid` | string | Jedan od tri | Vraća najnoviji zahtjev za ovaj ICCID. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Vraća `200` s `{ "status": "success", "data": { ... } }`, gdje je `data` [objekt zahtjeva za povrat novca](#the-refund-request-object). Ako ništa ne odgovara, vraća `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Popis zahtjeva za povrat novca [#list-refund-requests]
+Dohvatite popis svojih zahtjeva, od najnovijeg.
+
+`GET /api/refunds`
+
+Svi parametri upita su neobavezni:
+
+| Naziv | Vrsta | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `status` | string | Ne | Samo zahtjevi s ovim [statusom](#refund-statuses). |
+| `iccid` | string | Ne | Samo zahtjevi za ovaj eSIM. Pošaljite najviše jedno od `iccid` i `esimId`. |
+| `esimId` | string | Ne | Samo zahtjevi za ovaj eSIM. |
+| `limit` | number | Ne | Veličina stranice, od `1` do `100`. |
+| `cursor` | string | Ne | `nextCursor` prethodne stranice. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` sadrži [objekte zahtjeva za povrat novca](#the-refund-request-object), ovdje skraćene:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Kad `nextCursor` nije `null`, vratite ga kao `cursor` kako biste dobili sljedeću stranicu.
+
+## Otkazivanje zahtjeva za povrat novca [#cancel-a-refund-request]
+Povucite zahtjev o kojem podrška još nije odlučivala.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Naziv | Vrsta | Obavezno | Opis |
+| --- | --- | --- | --- |
+| `refundId` | string (putanja) | Da | Zahtjev koji otkazujete. |
+
+Otkazati se može samo zahtjev u statusu `PENDING`. Nakon što podrška poduzme radnju, poziv vraća `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Vraća `200` s `{ "status": "success", "data": { ... } }`, gdje je `data` otkazani zahtjev sa `status` `CANCELLED`. Nakon toga za isti eSIM možete podnijeti novi zahtjev.
+
+## Objekt zahtjeva za povrat novca [#the-refund-request-object]
+| Polje | Vrsta | Opis |
+| --- | --- | --- |
+| `refundId` | string | ID zahtjeva. |
+| `status` | string | Pogledajte [Statuse povrata novca](#refund-statuses). |
+| `productType` | string | Zasad uvijek `esim`. |
+| `item` | object | eSIM: `esimId` i `orderId` te, kad su poznati, `iccid` (kad ga eSIM ima), `referenceId`, `countryName` i `optionName`. |
+| `reason` | string | Pogledajte [Razloge povrata novca](#refund-reasons). |
+| `notes` | string | Vaše napomene. |
+| `amount` | number \| null | Iznos povrata, u valuti `currency`. `null` dok zahtjev ne prijeđe u `REFUNDED`. |
+| `currency` | string \| null | Valuta iznosa `amount`. |
+| `balanceCreditUsd` | number \| null | Iznos odobren vašem saldu u USD, za narudžbe plaćene iz salda. |
+| `transaction` | object \| null | Povrat plaćanja: `id`, `paymentMethod`, `paymentStatus` i `refundedAt`. |
+| `rejectionReason` | string \| null | Zašto ga je podrška odbila: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` ili `OTHER`. |
+| `rejectionNote` | string \| null | Objašnjenje podrške, ako je navedeno. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Unix vremenske oznake u sekundama. |
+| `history` | array | Svi statusi kroz koje je zahtjev prošao, kao `{ status, at }`. |
+
+## Razlozi povrata novca [#refund-reasons]
+| Razlog | Koristite kada |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM se nije mogao instalirati ili aktivirati na uređaju. |
+| `NO_CONNECTIVITY` | eSIM je instaliran, ali na odredištu nema podatkovnu vezu. |
+| `WRONG_PACKAGE` | Kupljeno je pogrešno odredište ili pogrešna podatkovna tarifa. |
+| `DUPLICATE_PURCHASE` | eSIM je greškom kupljen više puta. |
+| `TRIP_CANCELLED` | Putovanje je otkazano ili promijenjeno. |
+| `DEVICE_NOT_COMPATIBLE` | Uređaj kupca ne podržava eSIM ili je zaključan. |
+| `CUSTOMER_REQUEST` | Kupac se predomislio. |
+| `OTHER` | Bilo što drugo. Obavezne su `notes` od najmanje 10 znakova. |
+
+## Statusi povrata novca [#refund-statuses]
+| Status | Značenje |
+| --- | --- |
+| `PENDING` | Podnesen. Roamify podrška o njemu još nije odlučivala. Možete ga otkazati. |
+| `PROCESSING` | Odobren. Povrat novca se obrađuje. |
+| `REFUNDED` | Povrat novca je dovršen, a eSIM je deaktiviran. |
+| `REJECTED` | Podrška je odbila zahtjev. Pogledajte `rejectionReason` i `rejectionNote`. |
+| `CANCELLED` | Otkazali ste zahtjev prije pregleda. |
+
+## Pogreške [#errors]
+Svaka pogreška povrata novca ima oblik `{ "message": "...", "status": "failed", "code": "..." }`, pa logiku možete granati prema `code`.
+
+| HTTP | `code` | Značenje |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parametar nedostaje ili nije valjan, ili tijelo nije valjan JSON. Na primjer, poslana su oba ili nijedan od `iccid` i `esimId`, više od 20 skupnih unosa ili nevaljan `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` nije jedan od [podržanih razloga](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` je `OTHER` bez `notes` od najmanje 10 znakova. |
+| `404` | `ESIM_NOT_FOUND` | Nijedan eSIM vašeg računa nema taj `iccid` ili `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Nijedan zahtjev ne odgovara vrijednosti `refundId`, `esimId` ili `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM već ima otvoren zahtjev. Tijelo sadrži njegov `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Otkazati se može samo zahtjev u statusu `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | Za eSIM nije moguć povrat novca. `reasons` navodi zašto, na primjer `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Podržan je samo `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Privremeni kvar. Pokušajte ponovno kasnije. |
+
+Pogreške autentikacije također sadrže `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` i `429` `API_KEY_USAGE_EXCEEDED`. Pogledajte [Autentikaciju](/authentication).

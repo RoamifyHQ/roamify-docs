@@ -1,0 +1,520 @@
+---
+title: "eSIM API: vauçerlər"
+sidebarTitle: "Vauçerlər"
+description: "Hər biri onu istifadə edən şəxsə bir eSIM verən, istifadə oluna bilən vauçer kodlarının partiyalarını yaradın. Seçilmiş partnyorlar üçün mövcuddur və hər giriş tokeni üzrə aktivləşdirilir."
+---
+
+eSIM-ləri onlardan kimin istifadə edəcəyini bilmədən paylamaq istədikdə vauçerlərdən istifadə edin. Kodların partiyasını yaradırsınız, onları istədiyiniz kimi paylayırsınız və hər kod onu istifadə edən şəxs üçün bir eSIM-ə çevrilir.
+
+<Callout type="idea">
+Bu sorğuları öz giriş tokeninizlə API arayışında canlı sınayın:
+
+- [Vauçerlər yaradın](/api-reference/vouchers/create-vouchers/)
+- [Vauçerləri əldə edin](/api-reference/vouchers/list-vouchers/)
+- [Vauçeri əldə edin](/api-reference/vouchers/get-voucher/)
+- [Vauçeri kod üzrə əldə edin](/api-reference/vouchers/get-voucher-by-code/)
+- [Vauçeri ləğv edin](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Yalnız seçilmiş partnyorlar üçün.** Vauçer endpoint-ləri standart partnyor API-sinin bir hissəsi deyil. Roamify onları hər giriş tokeni (Partner Portal onu API Key adlandırır) üzrə, həmin tokenin vauçer yarada biləcəyi paketlərin dəqiq icazə siyahısı ilə birlikdə aktivləşdirir. Funksiya tokeninizdə aktiv deyilsə, bu səhifədəki hər endpoint `403` qaytarır. Onu aktivləşdirmək üçün [support@getroamify.com](mailto:support@getroamify.com) ilə əlaqə saxlayın.
+</Callout>
+
+## Vauçerlər necə işləyir [#how-vouchers-work]
+Vauçer bir eSIM dəyərində olan, istifadə oluna bilən koddur. [Sifarişdən](/esims/orders) fərqli olaraq vauçer yaradılarkən səyahətçiyə bağlanmır. Partiya yaradırsınız, kodları paylayırsınız (hədiyyə kartları, kampaniyalar, oteldə qeydiyyat, dəstək jestləri) və kodu istifadə edən şəxs eSIM-i əldə edir.
+
+Roamify hər vauçerin arxasındakı eSIM-i siz onu yaratdığınız anda yaradır, ona görə də partiya 10 vauçerlə məhdudlaşır. Hər vauçerin `code` dəyəri və `https://www.getroamify.com/voucher/{code}` formasında `redeemUrl` dəyəri var. Müştəriniz kodu yazacaqsa, ona kodu, link göndərirsinizsə, URL-i verin.
+
+```mermaid
+sequenceDiagram
+    participant App as Tətbiqiniz
+    participant R as Roamify
+    participant C as Müştəri
+    App->>R: POST /api/esim/vouchers
+    R-->>App: code və redeemUrl olan vauçerlər
+    App->>C: Kodu və ya redeemUrl-i göndərir
+    C->>R: Roamify veb-saytında istifadə edir
+    Note over R: Vauçerin statusu REDEEMED olur
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Cari statusu ilə vauçer
+```
+
+## Giriş tələbləri [#access-requirements]
+Vauçer sorğularında hər ikisi giriş tokeninizə bağlı olan iki yoxlama aparılır:
+
+| Yoxlama | Nəyə tətbiq olunur | Uğursuz olduqda xəta |
+| --- | --- | --- |
+| Vauçer funksiyası tokeninizdə aktivdir | Bütün vauçer endpoint-ləri | `403` Voucher creation is not enabled for this API key |
+| `packageId` tokeninizin icazə siyahısındadır | Yalnız [Vauçerlər yaradın](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+İcazə siyahısı giriş verir; süzgəc rolunu oynamır. Siyahısında paket olmayan token heç nə yarada bilməz. İcazə verilən paketlər funksiya aktivləşdirilərkən Roamify ilə razılaşdırılır. API siyahını qaytarmır, ona görə də onun nüsxəsini öz tərəfinizdə saxlayın.
+
+## Vauçerlər yaradın [#create-vouchers]
+Bir paket üçün vauçer partiyası yaradır.
+
+`POST /api/esim/vouchers`. Giriş tokeninizi tələb edir.
+
+| Gövdə sahəsi | Tip | Məcburi | Təsvir |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Bəli | Vauçer yaradılacaq eSIM paketi. Tokeninizin icazə siyahısında olmalıdır. |
+| `quantity` | `integer` | Xeyr | Neçə vauçer yaradılacağı, `1`-dən `10`-a qədər. Standart olaraq `1`. |
+| `referenceId` | `string` | Xeyr | Partiya üçün öz identifikatorunuz. Boş olmamalı və əvvəlki partiya ilə üst-üstə düşməməlidir. |
+| `notes` | `string` | Xeyr | Partiyadakı hər vauçerdə saxlanılan sərbəst mətnli qeyd. Boş sətir ola bilər. |
+
+<Callout type="warn">
+**Həmişə `referenceId` göndərin.** Vauçer yaratmaq özlüyündə idempotent deyil: `referenceId` olmadan təkrarlanan sorğu ikinci partiya yaradır. `referenceId` ilə artıq keçmiş partiyanın təkrarı `409` qaytarır və onun yaratdığı vauçerləri [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers) ilə əldə edə bilərsiniz.
+</Callout>
+
+### Sorğu nümunəsi [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Cavab nümunəsi [#sample-response]
+Uğurlu sorğu `201 Created` qaytarır.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Cavab sahələri [#response-fields]
+
+| Sahə | Tip | Təsvir |
+| --- | --- | --- |
+| `referenceId` | `string` | Göndərdiyiniz `referenceId` və ya heç nə göndərməmisinizsə, boş sətir. |
+| `requestedQuantity` | `integer` | Neçə vauçer istədiyiniz. |
+| `quantity` | `integer` | Faktiki olaraq neçə vauçer yaradıldığı. |
+| `vouchers` | `array` | Yaradılmış vauçerlər. [Vauçer obyekti](#the-voucher-object) bölməsinə baxın. |
+
+<Callout type="warn">
+Partiya bir neçə eSIM sifarişini əhatə edir, ona görə də partiya yarıda dayanarsa, `quantity` `requestedQuantity`-dən az ola bilər. Hər cavabda ikisini müqayisə edin. Fərqi tamamlamaq üçün eyni sorğunu təkrarlamayın: yaradılmış vauçerlər artıq sizindir və onları `referenceId` üzrə əldə edə bilərsiniz. Çatışmayan miqdarı yeni `referenceId` ilə yeni partiya kimi yaradın.
+</Callout>
+
+### Xətalar [#errors]
+
+| HTTP status | Mesaj |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Vauçerləri əldə edin [#get-vouchers]
+Vauçerlərinizi ən yenidən başlayaraq, istəyə görə süzgəclərlə siyahılayır.
+
+`GET /api/esim/vouchers`. Giriş tokeninizi tələb edir.
+
+| Sorğu parametri | Tip | Məcburi | Təsvir |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Xeyr | Yalnız bu `referenceId` altında yaradılmış vauçerləri qaytarın. |
+| `status` | `string` | Xeyr | Yalnız bu statusdakı vauçerləri qaytarın: böyük hərflərlə `ACTIVE`, `REDEEMED` və ya `CANCELLED`. [Vauçer statusları](#voucher-statuses) bölməsinə baxın. |
+| `packageId` | `string` | Xeyr | Yalnız bu paket üçün vauçerləri qaytarın. |
+| `limit` | `integer` | Xeyr | Qaytarılacaq vauçerlərin maksimum sayı, ən azı `1`. |
+
+Nəticələr `createdAt` üzrə, ən yenidən başlayaraq sıralanır. `limit` sıralamadan sonra tətbiq olunur, ona görə də ən son vauçerləri qaytarır. `limit` olmadan bütün uyğun vauçerləri alırsınız.
+
+<Callout type="info">
+Bu endpoint səhifələnmir. Böyük həcmdə vauçer yaradırsınızsa, hər dəfə bir partiyanı oxumaq üçün `referenceId` üzrə süzün.
+</Callout>
+
+### Sorğu nümunəsi [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Cavab nümunəsi [#sample-response-1]
+`data.referenceId` süzgəc kimi istifadə etdiyiniz `referenceId` dəyərini təkrarlayır, onunla süzməmisinizsə, boş sətirdir.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Xətalar [#errors-1]
+
+| HTTP status | Mesaj |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Vauçeri əldə edin [#get-voucher]
+Bir vauçeri ID-si üzrə qaytarır.
+
+`GET /api/esim/voucher/{voucherId}`. Giriş tokeninizi tələb edir.
+
+| Yol parametri | Tip | Məcburi | Təsvir |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Bəli | Vauçerin `id` dəyəri. |
+
+### Sorğu nümunəsi [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Cavab nümunəsi [#sample-response-2]
+Bu vauçer istifadə olunub, ona görə də `redeemedAt` təyin edilib.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Xətalar [#errors-2]
+Başqa partnyora məxsus vauçer `403` deyil, `404` qaytarır.
+
+| HTTP status | Mesaj |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Vauçeri kod üzrə əldə edin [#get-voucher-by-code]
+Payladığınız kod üzrə bir vauçeri qaytarır. Müştəri sizinlə yalnız kodla əlaqə saxladıqda ondan istifadə edin.
+
+`GET /api/esim/voucher/code/{code}`. Giriş tokeninizi tələb edir.
+
+| Yol parametri | Tip | Məcburi | Təsvir |
+| --- | --- | --- | --- |
+| `code` | `string` | Bəli | Vauçer kodu. |
+
+Roamify kodu uyğunlaşdırmazdan əvvəl normallaşdırır: boşluqları kəsir, onu böyük hərflərə çevirir və hərf və ya rəqəm olmayan bütün simvolları silir. Beləliklə, `r7k2-m9qx-4b1d` və `R7K2M9QX4B1D` eyni vauçeri tapır. Normallaşdırmadan sonra kod dəqiq **12 hərf və rəqəmdən** ibarət olmalıdır; digər hər şey `404` qaytarır.
+
+### Sorğu nümunəsi [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Cavab nümunəsi [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Xətalar [#errors-3]
+
+| HTTP status | Mesaj |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Vauçeri ləğv edin [#revoke-voucher]
+Vauçeri və onun arxasındakı eSIM-i ləğv edir. Səhvən göndərilmiş, sızdırılmış və ya artıq lazım olmayan kod üçün ondan istifadə edin.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Giriş tokeninizi tələb edir. Sorğu gövdəsi yoxdur.
+
+| Yol parametri | Tip | Məcburi | Təsvir |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Bəli | Ləğv ediləcək vauçerin `id` dəyəri. |
+
+<Callout type="warn">
+Ləğvetmə daimidir: o, həm kodu, həm də onun arxasındakı eSIM-i ləğv edir. Yalnız `ACTIVE` vauçerləri ləğv edə bilərsiniz. Müştərinin artıq istifadə etdiyi vauçer geri alına bilməz və `409` qaytarır.
+</Callout>
+
+### Sorğu nümunəsi [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Cavab nümunəsi [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Xətalar [#errors-4]
+
+| HTTP status | Mesaj |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Vauçer obyekti [#the-voucher-object]
+Vauçerlər yaradın, vauçerləri əldə edin, vauçeri əldə edin və vauçeri kod üzrə əldə edin endpoint-lərinin hamısı vauçerləri bu formada qaytarır.
+
+| Sahə | Tip | Təsvir |
+| --- | --- | --- |
+| `id` | `string` | Vauçer ID-si. Onu [vauçeri əldə edin](#get-voucher) və [vauçeri ləğv edin](#revoke-voucher) ilə istifadə edin. |
+| `code` | `string` | Müştərinizə verdiyiniz 12 simvollu kod. |
+| `redeemUrl` | `string` | İstifadə linki, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Vauçerin statusu. [Vauçer statusları](#voucher-statuses) bölməsinə baxın. |
+| `referenceId` | `string` | Partiyanın `referenceId` dəyəri və ya boş sətir. |
+| `packageId` | `string` | Vauçerin dəyərində olduğu eSIM paketi. |
+| `package` | `string` | Paketin göstərilən adı, məsələn, `1 GB - 365 Days`. |
+| `destination` | `string` | Paketin əhatə etdiyi ölkə və ya region. |
+| `price` | `number` | Paketin qiyməti. |
+| `currency` | `string` | `price` valyutası. Həmişə `USD`. |
+| `esimId` | `string` | Vauçerin arxasındakı eSIM-in ID-si. |
+| `orderId` | `string` | eSIM-in altında yaradıldığı sifarişin ID-si. |
+| `notes` | `string` | Partiyada saxladığınız qeyd və ya boş sətir. |
+| `redeemedAt` | `number \| null` | İstifadənin Unix vaxt damğası və ya hələ istifadə olunmayıbsa, `null`. |
+| `createdAt` | `number` | Vauçerin yaradıldığı anın Unix vaxt damğası. |
+| `updatedAt` | `number` | Vauçerdəki son dəyişikliyin Unix vaxt damğası. |
+
+## Vauçer statusları [#voucher-statuses]
+
+| Status | Mənası |
+| --- | --- |
+| `ACTIVE` | Yaradılıb və hələ istifadə olunmayıb. Kod istifadə oluna bilər və siz vauçeri ləğv edə bilərsiniz. |
+| `REDEEMED` | Müştəri vauçeri istifadə edib. `redeemedAt` təyin edilib və siz onu artıq ləğv edə bilməzsiniz. |
+| `CANCELLED` | Siz vauçeri ləğv etmisiniz. Kod və onun arxasındakı eSIM artıq işləmir. |

@@ -1,0 +1,153 @@
+---
+title: "Ошибки API"
+description: "Ошибки Roamify API по HTTP-статусам и модулям: форматы ответов, ошибки аутентификации, заказов eSIM, возвратов, ваучеров и страхования, а также какие из них стоит повторять."
+---
+
+На этой странице собраны все ошибки Roamify API, сгруппированные по модулям. Используйте её, чтобы найти полученную ошибку и решить, что делать дальше. На странице каждого модуля ошибки также перечислены рядом с эндпоинтами.
+
+## Как читать ошибку [#reading-an-error]
+
+У каждой ошибки есть код HTTP-статуса в диапазоне `4xx` или `5xx`. Сначала ориентируйтесь на статус, а сообщение рассматривайте как текст для человека. Тело ответа имеет одну из трёх форм:
+
+| Форма | Когда | Пример |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Большинство ошибок. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Все ошибки на [эндпоинтах возвратов](/esims/refunds#errors). Ориентируйтесь на `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Параметр запроса или поле тела не прошли валидацию до выполнения эндпоинта (`400`), либо произошла непредвиденная ошибка сервера (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Сообщения в таблицах ниже приведены дословно, в том виде, в каком их отправляет API, включая опечатки.
+
+## Какие ошибки повторять [#which-errors-to-retry]
+
+| HTTP | Что это значит | Что делать |
+| --- | --- | --- |
+| `400`, `404`, `422` | Ошибка в самом запросе. | Исправьте запрос. Повторная отправка без изменений вернёт ту же ошибку. |
+| `401`, `403` | Токен отсутствует, недействителен или не имеет прав на это действие. | Исправьте токен или попросите поддержку включить функцию. См. [Ошибки аутентификации](#authentication-errors). |
+| `409` | Состояние ресурса конфликтует с запросом, например `referenceId` уже используется. | Прочитайте сообщение, прежде чем повторять. Часто это значит, что предыдущая попытка уже прошла успешно. |
+| `429` | Достигнут лимит использования или частоты запросов. | Подождите, затем повторите с увеличивающейся задержкой. |
+| `500`, `503` | Временный сбой на стороне Roamify. | Повторите с увеличивающейся задержкой, а если сбой не проходит, обратитесь в поддержку. |
+| `502` | Только для `POST /api/insurance/apply`: не удалось оформить полис. | Сообщение подскажет, повторить ли попытку позже или проверить данные путешественника. Проверьте полис, прежде чем повторять. |
+
+Повтор запроса, который что-то создаёт, может создать это дважды. Прежде чем повторять заказ, создание партии ваучеров или оформление страхового полиса, прочитайте раздел [Повторы и идемпотентность](/guides/retries-and-idempotency).
+
+## Ошибки аутентификации [#authentication-errors]
+
+Эти ошибки может вернуть любой эндпоинт, требующий аутентификации. См. [Аутентификация](/authentication#response-and-error-handling).
+
+| HTTP | Сообщение | Что делать |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Передайте `Authorization: Bearer <token>`. Заголовок отсутствует или имеет неверный формат, либо токен отключён. |
+| `404` | API key not found, please make sure you have provided a valid API key | Токен не распознан. Проверьте его на опечатки и используйте текущий токен: после ротации старый токен сразу перестаёт работать. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Токен действителен, но не имеет доступа к этому эндпоинту. Если доступ должен быть, обратитесь в поддержку. |
+| `429` | API key usage exceeded or rate limited, please try again later | Подождите, затем повторите с увеличивающейся задержкой. |
+
+## Ошибки заказов eSIM [#esim-order-errors]
+
+Из раздела [Заказы](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` и `GET /api/esim/order`.
+
+| HTTP | Сообщение |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Ошибка о дате начала поездки возникает при мгновенном заказе, который не принимает `startDate`. К этому моменту заказ уже создан, поэтому ответ также содержит объект `recovery` с `orderId`, `referenceId` и подсказкой. Вместо повторного заказа сгенерируйте eSIM с помощью [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) и `startDate`.
+
+## Ошибки возвратов [#refund-errors]
+
+Из раздела [Возвраты](/esims/refunds#errors). Ориентируйтесь на `code`.
+
+| HTTP | `code` | Значение |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Параметр отсутствует или недействителен. Например, переданы оба поля `iccid` и `esimId` или ни одного, больше 20 записей в пакетном запросе либо недопустимый `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` не входит в число поддерживаемых причин. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` равен `OTHER`, но `notes` не переданы или короче 10 символов. |
+| `404` | `ESIM_NOT_FOUND` | В вашем аккаунте нет eSIM с таким `iccid` или `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Нет запроса, соответствующего `refundId`, `esimId` или `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | У eSIM уже есть открытый запрос. Тело ответа содержит его `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Отменить можно только запрос в статусе `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | Возврат за eSIM невозможен. В `reasons` перечислены причины, например `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Поддерживается только `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Временный сбой. Повторите попытку позже. |
+
+Ошибки аутентификации на эндпоинтах возвратов тоже содержат `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` или `API_KEY_USAGE_EXCEEDED`.
+
+## Ошибки ваучеров [#voucher-errors]
+
+Из раздела [Ваучеры](/esims/vouchers). Эндпоинты ваучеров включаются для конкретного токена доступа у отдельных партнёров.
+
+| HTTP | Сообщение | Эндпоинты |
+| --- | --- | --- |
+| `400` | "packageId" is required | Создание ваучеров |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Создание ваучеров |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Создание ваучеров |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Список ваучеров |
+| `400` | "limit" must be greater than or equal to 1 | Список ваучеров |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Все эндпоинты ваучеров |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Все эндпоинты ваучеров |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Создание ваучеров |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Получение, получение по коду, отзыв |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Создание ваучеров |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Отзыв |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Отзыв |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Все эндпоинты ваучеров |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Создание ваучеров |
+
+Сообщения `400` в кавычках — это ошибки валидации, поэтому они приходят в поле `error`. Ваучер, принадлежащий другому партнёру, возвращает `404`, а не `403`.
+
+## Ошибки страхования [#insurance-errors]
+
+Из разделов [Заказы страховки](/insurance/orders#errors), [полисы](/insurance/policies#errors) и [пакеты](/insurance/packages#errors). Страхование доступно путешественникам, которые являются гражданами или резидентами Саудовской Аравии.
+
+### Заказы [#orders]
+
+| HTTP | Сообщение |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+ID заказа eSIM на эндпоинте заказов страховки возвращает `404`, даже если такой заказ существует.
+
+### Оформление и получение полисов [#applying-and-reading-policies]
+
+| HTTP | Сообщение |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Полис, принадлежащий другому партнёру, возвращает `404`, а не `403`.
+
+### Пакеты [#packages]
+
+| HTTP | Сообщение |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

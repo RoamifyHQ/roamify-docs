@@ -1,0 +1,344 @@
+---
+title: "Поруџбине осигурања"
+sidebarTitle: "Поруџбине"
+description: "Направите поруџбину осигурања да бисте резервисали полисе на терет свог партнерског салда, а затим потражите једну поруџбину или добијте листу својих поруџбина осигурања."
+---
+
+Користите ове крајње тачке да купите осигурање и потражите шта сте купили. Поруџбина резервише полисе и терети ваш партнерски салдо. Затим сваку резервисану полису издајете на име путника на страници [Полисе](/insurance/policies).
+
+<Callout type="idea">
+Испробајте ове захтеве уживо у API референци, са сопственим приступним токеном:
+
+- [Креирање поруџбине осигурања](/api-reference/insurance/create-insurance-order/)
+- [Преузимање поруџбине осигурања](/api-reference/insurance/get-insurance-order/)
+- [Преузимање поруџбина осигурања](/api-reference/insurance/list-insurance-orders/)
+</Callout>
+
+<Callout type="warn">
+**Услов: само држављани и резиденти Саудијске Арабије.** Пакете осигурања можете да продајете само путницима који су држављани или резиденти Саудијске Арабије.
+</Callout>
+
+## Како функционише поруџбина осигурања [#how-an-insurance-order-works]
+
+Поручивање и издавање су два одвојена корака. Поруџбина резервише једну полису за сваку јединицу `quantity` и враћа `policyId` за сваку. Ништа се не издаје док не пошаљете податке о путнику за тај `policyId`.
+
+```mermaid
+sequenceDiagram
+    participant App as Your app
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: Charges your partner balance and reserves one policy per unit
+    R-->>App: Order with one policyId per reserved policy
+    loop For each policyId
+        App->>R: POST /api/insurance/apply with the traveller's details
+        R-->>App: Issued policy with its policy document link
+    end
+```
+
+## Креирање поруџбине осигурања [#create-insurance-order]
+
+Резервишите једну или више полиса осигурања и наплатите их са свог партнерског салда.
+
+`POST /api/insurance/order`
+
+**Аутентификација:** приступни токен у заглављу `Authorization: Bearer`. Погледајте [Аутентификација](/authentication).
+
+### Параметри [#parameters]
+
+Пошаљите JSON тело.
+
+| Назив | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `items` | object[] | Да | Пакети за поручивање. Најмање једна ставка. |
+| `items[].packageId` | string | Да | ID пакета из [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages). Мора да почиње са `insurance-`. |
+| `items[].quantity` | integer | Да | Број полиса које треба резервисати за овај пакет. Најмање `1`. |
+| `referenceId` | string | Не | Ваша сопствена референца за поруџбину. Мора бити јединствена међу свим вашим поруџбинама, укључујући eSIM поруџбине. |
+
+Ограничења:
+
+- Укупна `quantity` свих ставки у једној поруџбини не сме да премаши `5`.
+- Сваки `packageId` мора да почиње са `insurance-`. eSIM пакете уместо тога поручујте помоћу `POST /api/esim/order`. Важи и обрнуто: крајње тачке за eSIM поруџбине одбијају пакете осигурања.
+
+<Callout type="info">
+Шаљите `referenceId` уз сваку поруџбину. Поновна употреба враћа `409`, па се поновљени захтев одбија уместо да креира другу поруџбину. Ако захтеву истекне време, потражите поруџбину по њеном `referenceId` пре него што је поново пошаљете. Погледајте [Понављање захтева и идемпотентност](/guides/retries-and-idempotency).
+</Callout>
+
+### Пример захтева [#usage---create-an-insurance-order]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+        {
+            "packageId": "insurance-saudi-arabia-individual-7days",
+            "quantity": 1
+        }
+    ],
+    "referenceId": "ref-123456"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'insurance-saudi-arabia-individual-7days',
+            quantity: 1
+        }
+    ],
+    referenceId: 'ref-123456'
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Пример одговора [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### Поља одговора [#response-fields]
+
+Све три крајње тачке на овој страници враћају поруџбине у овом облику.
+
+| Поље | Тип | Опис |
+| --- | --- | --- |
+| `id` | string | ID поруџбине. |
+| `referenceId` | string | Референца коју сте послали, или празан стринг. |
+| `orderType` | string | Начин на који је поруџбина направљена. Увек `api` за поруџбине креиране преко ове крајње тачке. |
+| `status` | string | Статус поруџбине, на пример `COMPLETED`. |
+| `total` | number | Укупан износ наплаћен за поруџбину. |
+| `currency` | string | Валута за `total`. |
+| `createdAt` | number | Unix временска ознака креирања поруџбине. |
+| `updatedAt` | number | Unix временска ознака последњег ажурирања поруџбине. |
+| `items` | object[] | Један унос по резервисаној полиси. |
+| `items[].policyId` | string | ID резервисане полисе. Пошаљите га у [`POST /api/insurance/apply`](/insurance/policies#apply-insurance). |
+| `items[].packageId` | string | ID порученог пакета. |
+| `items[].package` | string | Назив пакета за приказ. |
+| `items[].type` | string | Тип услуге. Увек `insurance`. |
+| `items[].price` | number | Цена пакета. |
+| `items[].currency` | string | Валута за `price`. Увек `USD`. |
+| `items[].createdAt` | number | Unix временска ознака креирања поруџбине. |
+| `items[].updatedAt` | number | Unix временска ознака последњег ажурирања поруџбине. |
+
+<Callout type="info">
+`items` има један унос по полиси, а не по пакету. `quantity` од `2` даје два уноса са истим `packageId`, сваки са сопственим `policyId`. Издајте сваки посебно.
+</Callout>
+
+### Грешке [#errors]
+
+| HTTP статус | Порука |
+| --- | --- |
+| `400` | Порука о валидацији захтева у пољу `error`, на пример `"items" is required` или `"quantity" must be greater than or equal to 1` |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Грешке аутентификације (`401`, `403`) наведене су у [Грешке API-ја](/errors#authentication-errors).
+
+## Преузимање поруџбине осигурања [#get-insurance-order]
+
+Преузмите једну поруџбину осигурања по њеном ID-ју или по вашем `referenceId`, на пример да повратите вредности `policyId` после истека времена.
+
+`GET /api/insurance/order`
+
+**Аутентификација:** приступни токен у заглављу `Authorization: Bearer`. Погледајте [Аутентификација](/authentication).
+
+### Параметри [#parameters-1]
+
+Пошаљите тачно један од ових параметара упита. Слање оба или ниједног враћа `400`.
+
+| Назив | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `orderId` | string | Један од два | ID поруџбине враћен при креирању поруџбине. |
+| `referenceId` | string | Један од два | `referenceId` који сте послали при креирању поруџбине. |
+
+### Пример захтева [#usage---fetch-an-insurance-order]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Пример одговора [#sample-response-1]
+
+Поља су иста као у [Поља одговора](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### Грешке [#errors-1]
+
+| HTTP статус | Порука |
+| --- | --- |
+| `400` | Порука о валидацији захтева у пољу `error`, на пример када пошаљете и `orderId` и `referenceId` |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+<Callout type="info">
+Ова крајња тачка проналази само поруџбине осигурања. ID eSIM поруџбине овде враћа `404`, иако поруџбина постоји. За eSIM поруџбине користите `GET /api/esim/order`.
+</Callout>
+
+## Преузимање поруџбина осигурања [#get-insurance-orders]
+
+Листа ваших поруџбина осигурања, од најновије.
+
+`GET /api/insurance/orders`
+
+**Аутентификација:** приступни токен у заглављу `Authorization: Bearer`. Погледајте [Аутентификација](/authentication).
+
+### Параметри [#parameters-2]
+
+Сви параметри су опциони параметри упита.
+
+| Назив | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `status` | string | Не | Враћа само поруџбине са овим статусом, на пример `COMPLETED`. Тачно поклапање, разликује велика и мала слова. |
+| `limit` | number | Не | Највећи број поруџбина које се враћају. Подразумевано `50`. |
+
+Поруџбине су сортиране по `createdAt`, од најновије. Листа садржи само поруџбине које сте направили преко API-ја.
+
+### Пример захтева [#usage---fetch-a-list-of-insurance-orders]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Пример одговора [#sample-response-2]
+
+`data.orders` је листа поруџбина са пољима из [Поља одговора](#response-fields). Празан је низ када ништа не одговара.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"orders": [
+			{
+				"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"referenceId": "ref-123456",
+				"orderType": "api",
+				"status": "COMPLETED",
+				"total": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539,
+				"items": [
+					{
+						"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+						"packageId": "insurance-saudi-arabia-individual-7days",
+						"package": "Individual - 7 Days",
+						"type": "insurance",
+						"price": 12,
+						"currency": "USD",
+						"createdAt": 1731837535,
+						"updatedAt": 1731837539
+					}
+				]
+			}
+		]
+	}
+}
+```

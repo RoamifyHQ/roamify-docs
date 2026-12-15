@@ -1,0 +1,119 @@
+---
+title: "Postup dobití"
+sidebarTitle: "Postup dobití"
+description: "Přidejte data k eSIM, kterou zákazník již má: ověřte, že podporuje dobití, vyberte kompatibilní balíček, zadejte objednávku dobití a potvrďte ji."
+---
+
+<Callout type="idea">
+Vyzkoušejte si tyto požadavky naživo v referenci API s vlastním přístupovým tokenem:
+
+- [Získání kompatibilních dobití eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Vytvoření objednávky dobití](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Tento postup použijte, když zákazník již má eSIM Roamify a potřebuje více dat nebo více dní. Dobití přidá balíček ke stávající eSIM, která si zachová své ICCID.
+
+## Kdy tento postup použít [#when-to-use-this-flow]
+Použijte ho, když platí všechny následující podmínky:
+
+- Profil eSIM byl vygenerován. Pokud ne, nejprve zavolejte [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM podporuje dobití: `withTopUp` je `true`. To zjistíte u balíčku ještě před prodejem a u eSIM po něm.
+- Znáte `iccid` eSIM. Najdete ho v odpovědi `/apply` a [`GET /api/esim`](/esims/esims).
+
+Pokud eSIM dobití nepodporuje, prodejte zákazníkovi místo toho novou eSIM.
+
+## Postup v kostce [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp je true?"}
+    B -- Ne --> X["Nabídnout novou eSIM"]
+    B -- Ano --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Nějaké balíčky?"}
+    D -- Ne --> X
+    D -- Ano --> E["POST /api/esim/order/topup"]
+    E --> F{"status je COMPLETED?"}
+    F -- Zatím ne --> G["Počkat, pak GET /api/esim/order"]
+    G --> F
+    F -- Ano --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Krok za krokem [#step-by-step-flow]
+
+### 1. Ověřte, že eSIM podporuje dobití [#step-1-verify-esim-eligibility]
+Zavolejte `GET /api/esim?iccid=...` a ověřte, že odpověď má `withTopUp` nastaveno na `true`. Pokud je `false`, zde skončete: objednávka dobití pro tuto eSIM selže.
+
+### 2. Najděte kompatibilní balíčky pro dobití [#step-2-find-compatible-top-up-packages]
+Zavolejte `GET /api/esim/topup/packages?iccid=...`. Vrací pouze balíčky, které lze k této eSIM přidat, jako pole v `data`. Prázdné pole znamená, že pro ni není dobití k dispozici.
+
+| Parametr dotazu | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `iccid` | string | Ano | ICCID eSIM. |
+| `days` | number | Ne | Pouze balíčky s platností přesně tolik dní. |
+| `gbs` | number | Ne | Pouze balíčky s přesně tímto objemem dat v GB. |
+| `isUnlimited` | boolean | Ne | Pošlete `true`, chcete-li vrátit pouze balíčky s neomezenými daty. |
+| `packageId` | string | Ne | Pouze balíček s tímto ID. |
+
+Ukažte možnosti zákazníkovi a uložte si `packageId`, který zvolí. Pole odpovědi jsou popsána v části [Získání kompatibilních dobití eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Zadejte objednávku dobití [#step-3-create-top-up-order]
+Zavolejte `POST /api/esim/order/topup` s těmito údaji:
+
+| Pole těla | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `iccid` | string | Ano | ICCID eSIM, kterou chcete dobít. |
+| `packageId` | string | Ano | `packageId`, který jste zvolili v kroku 2. |
+| `referenceId` | string | Ne | Vaše vlastní jedinečné ID této objednávky. Důrazně doporučeno. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Objednávka se hradí ze [zůstatku vašeho účtu](/esims/balance). Úplnou odpověď najdete v části [Vytvoření objednávky dobití](/esims/orders#create-top-up-order).
+
+### 4. Potvrďte stav objednávky [#step-4-confirm-order-status]
+Zkontrolujte `status` v odpovědi objednávky. Pokud je `COMPLETED`, přejděte ke kroku 5. Jinak počkejte a volejte `GET /api/esim/order?orderId=...` (nebo `?referenceId=...`), dokud tomu tak nebude, s prodlužujícími se prodlevami mezi voláními. [Stavy objednávek](/esims/orders#order-statuses) jsou uvedeny na stránce Objednávky.
+
+### 5. Potvrďte nový objem [#step-5-confirm-updated-usage]
+Zavolejte `GET /api/esim/usage?iccid=...`, zkontrolujte data eSIM po dobití a sdělte zákazníkovi, že je vše připraveno. U balíčků, kde je `withUsageCheck` nastaveno na `false`, tento krok přeskočte, protože pro ně není spotřeba k dispozici.
+
+## Zpracování chyb [#error-handling]
+| HTTP | Kdy | Co dělat |
+| --- | --- | --- |
+| `400` | Chybí povinné pole, například `iccid` nebo `packageId`. | Opravte požadavek. |
+| `401`, `403`, `404` | Přístupový token chybí, je zakázaný, nemá oprávnění k tomuto volání nebo nebyl rozpoznán. | Viz [Ověření](/authentication#response-and-error-handling). |
+| `404` | Ve vašem účtu neexistuje eSIM s tímto ICCID (zpráva: „eSIM not found...“). | Zkontrolujte ICCID. |
+| `409` | `referenceId` již bylo použito, nebo váš zůstatek na objednávku nestačí. | Pokud bylo `referenceId` použito, objednávka již existuje: místo nové objednávky ji dohledejte. Pokud je zůstatek nízký, doplňte prostředky. |
+| `500` | eSIM nepodporuje dobití (zpráva: „eSIM topup is unavailable for this eSIM...“). | Neopakujte. Nabídněte novou eSIM. |
+| `500` | Jakákoli jiná interní chyba. | Před opakováním objednávky ji dohledejte podle `referenceId`, abyste dobití nekoupili dvakrát. Poté opakujte s backoffem. |
+
+Viz [Chyby API](/errors) a [Opakování požadavků a idempotence](/guides/retries-and-idempotency).
+
+## Související endpointy [#related-endpoints]
+- [Správa eSIM](/esims/esims): vyhledání eSIM, kontrola spotřeby a seznam kompatibilních dobití.
+- [Objednávky](/esims/orders): zadávání a dohledávání objednávek dobití.
+- [Přehled eSIM API](/esims/overview): celý postup integrace.

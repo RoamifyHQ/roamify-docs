@@ -1,0 +1,87 @@
+---
+title: "Jak sprzedawać eSIM w swojej aplikacji"
+sidebarTitle: "Sprzedawaj eSIM w swojej aplikacji"
+description: "Przewodnik krok po kroku po sprzedaży podróżnych eSIM w aplikacji z Roamify API: wyszukaj pakiet, złóż zamówienie, wygeneruj profil, udostępnij go i śledź zużycie."
+---
+
+Ten przewodnik prowadzi najkrótszą drogą od tokenu dostępu do eSIM, którą klient może zainstalować. Korzysta z tych samych endpointów co strony referencyjne, więc szczegóły każdego pola i odpowiedzi znajdziesz pod linkami.
+
+```mermaid
+sequenceDiagram
+    participant App as Twoja aplikacja
+    participant API as Roamify API
+    participant C as Klient
+    App->>API: GET /api/esim/packages
+    API-->>App: Pakiety
+    App->>API: POST /api/esim/order
+    API-->>App: Zamówienie z esimId dla każdej eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Profil eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: Link instalacyjny i kod dostępu
+    App->>C: Wyślij link instalacyjny
+    API--)App: Webhooki statusu i zużycia
+```
+
+## Zanim zaczniesz [#before-you-start]
+
+1. Zarejestruj się w [Roamify Partner Portal](https://partner.getroamify.com/sign-up) i skopiuj token dostępu z sekcji **API Keys** (w Partner Portal nazywa się on API Key).
+2. Buduj integrację w środowisku deweloperskim, `https://api-dev.getroamify.com`. Po uruchomieniu produkcyjnym przełącz się na `https://api.getroamify.com`.
+3. Wysyłaj `Authorization: Bearer <token>` w każdym żądaniu. Zobacz [Uwierzytelnianie](/authentication).
+
+## 1. Znajdź pakiet [#1-find-the-package]
+
+Wywołaj [`GET /api/esim/countries`](/esims/countries), aby pobrać listę miejsc docelowych, które możesz sprzedawać. Następnie odpytaj [`GET /api/esim/packages`](/esims/packages), przekazując zwrócone `name` jako `country` lub zwrócony `code` jako `countryCode`.
+
+Pakiety są paginowane: przekaż `page` i `pageSize` i iteruj, gdy potrzebujesz pełnego katalogu. Możesz też filtrować według `geography`, `days`, `gbs` i `isUnlimited`. Zachowaj `packageId` pakietu wybranego przez klienta.
+
+Aby pokazywać ceny w walucie klienta, użyj [API kursów walut](/exchange-rates/overview).
+
+## 2. Złóż zamówienie [#2-place-the-order]
+
+Zamówienie możesz złożyć na dwa sposoby. Oba przyjmują tablicę `items` z obiektami `{ packageId, quantity }` oraz opcjonalne, własne `referenceId`.
+
+| | Zamówienie, potem zastosowanie | Zamówienie natychmiastowe |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, następnie `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Wywołania | Dwa | Jedno: odpowiedź zawiera już eSIM |
+| Kiedy używać | Chcesz wygenerować eSIM później lub pakiet wymaga daty podróży | Chcesz otrzymać eSIM od razu |
+| Uwagi | Zwraca `esimId` każdej eSIM, które przekazujesz do `/apply` | Ustaw limit czasu po stronie klienta na co najmniej 60 sekund, ponieważ czas realizacji zależy od zamówienia |
+
+Zamówienia są opłacane z salda partnera. Sprawdź je za pomocą [`GET /api/balance`](/esims/balance) lub zasubskrybuj [webhooki salda partnera](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Wysyłaj `referenceId` z każdym zamówieniem. Musi być ono unikalne wśród Twoich zamówień (powtórzenie zwraca `409`), a zamówienie możesz sprawdzić za pomocą `GET /api/esim/order?referenceId=...`. Jeśli żądanie przekroczy limit czasu, sprawdź zamówienie, zanim wyślesz je ponownie. Zobacz [Ponawianie i idempotentność](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Wygeneruj profil eSIM [#3-generate-the-esim-profile]
+
+Pomiń ten krok, jeśli użyto zamówienia natychmiastowego.
+
+W przeciwnym razie wywołaj [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) z `esimId` z pozycji zamówienia lub z `referenceId` zamówienia, aby wygenerować od razu wszystkie jego eSIM. Odpowiedź zawiera profil eSIM.
+
+Jeśli pakiet wymaga daty podróży (`requirements.travelDate` ma wartość `true`), wyślij również `startDate` w formacie `YYYY-MM-DD`. Zamówienie natychmiastowe nie przyjmuje `startDate`, więc dla takich pakietów używaj trybu zamówienie, potem zastosowanie. Jeśli mimo to zamówisz taki pakiet natychmiastowo, zamówienie i tak zostanie utworzone: odpowiedź `400` zawiera obiekt `recovery` z `orderId` i `referenceId`, a proces kończysz za pomocą `POST /api/esim/apply`.
+
+## 4. Przekaż eSIM klientowi [#4-give-the-customer-the-esim]
+
+Utwórz link instalacyjny za pomocą [`POST /api/esim/link`](/esims/esims-link) i wyślij go klientowi. Odpowiedź zawiera link, kod dostępu i gotowy URL do udostępnienia przez WhatsApp.
+
+Aby sprawdzić, czy telefon klienta obsługuje eSIM, użyj [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Śledź zużycie i doładowuj [#5-track-usage-and-top-up]
+
+Pozostałe dane odczytasz za pomocą `GET /api/esim/usage?iccid=...`, a podział na dni za pomocą `GET /api/esim/usage/details?iccid=...`. Zobacz [eSIM](/esims/esims).
+
+Gdy klient potrzebuje więcej danych, postępuj zgodnie z [procesem doładowania](/esims/topup-flow). Doładowanie działa tylko dla eSIM, które je obsługują (`withTopUp` ma wartość `true`).
+
+## 6. Nasłuchuj zdarzeń [#6-listen-for-events]
+
+Zamiast odpytywać API, skonfiguruj URL webhooka i pozwól, aby Roamify Cię powiadamiało. Roamify wysyła podpisane zdarzenia dotyczące [statusu eSIM](/webhooks/types/esim-status), [zużycia eSIM](/webhooks/types/esim-usage), [salda partnera](/webhooks/types/partner-balance), [zamówień partnerskich](/webhooks/types/affiliate-orders) i [zwrotów](/webhooks/types/refund). Zobacz [Webhooki](/webhooks/overview).
+
+Weryfikuj każde żądanie za pomocą nagłówka `X-Roamify-Signature` (HMAC-SHA256) i odpowiadaj `200 OK` w ciągu 3 sekund. Zobacz [Weryfikacja webhooków](/webhooks/verification).
+
+## Gdy coś pójdzie nie tak [#if-something-goes-wrong]
+
+- Sprawdź status i komunikat w [Błędach API](/errors).
+- Jeśli klient nie może korzystać z eSIM, złóż [wniosek o zwrot](/esims/refunds). Wsparcie Roamify go rozpatrzy, a zwrot nastąpi dopiero po zatwierdzeniu.
+- W pozostałych sprawach napisz na [support@getroamify.com](mailto:support@getroamify.com) lub zajrzyj do [FAQ](/faq).

@@ -1,0 +1,153 @@
+---
+title: "Шарҳи умумии вебҳукҳо"
+sidebarTitle: "Шарҳи умумӣ"
+description: "Огоҳиҳои рӯйдодҳои Roamify-ро барои истифодаи eSIM, тағйири ҳолати eSIM, баланси шарик, фармоишҳои аффилиатӣ ва баргардонидани маблағ гиред."
+---
+
+Вебҳукҳо ба Roamify имкон медиҳанд, ки ба системаи шумо ҳангоми рух додани чизе хабар диҳад, то ба шумо пурсиши мунтазами API лозим нашавад. Roamify ба URL-и вебҳуке, ки шумо дар панели идоракунии Roamify танзим мекунед, `POST`-и HTTPS бо payload-и JSON-и имзошуда мефиристад. Ин саҳифаро хонед, то бифаҳмед, ки расонидан чӣ тавр кор мекунад ва endpoint-и шумо бояд чӣ кор кунад. Ҳар рӯйдод дар бахши Намудҳо саҳифаи худро дорад.
+
+## Рӯйдодҳо [#events]
+
+Ҳар payload `event_category` ва `event_type` дорад. Аз рӯи ҳардуи онҳо самтдиҳӣ кунед.
+
+| Рӯйдод | `event_category` | `event_type` | Кай фиристода мешавад |
+| --- | --- | --- | --- |
+| [Ҳолати eSIM](/webhooks/types/esim-status) | `esim` | `status` | Ҳолати eSIM тағйир меёбад, масалан ҳангоми насб ё фаъол шудани он. |
+| [Истифодаи eSIM](/webhooks/types/esim-usage) | `esim` | `usage` | Ҳар 4 соат барои ҳар eSIM-и фаъолшуда ва вақте ки истифодаи интернет ба 25%, 50%, 75%, 90% ва 100% мерасад. |
+| [Баланси шарик](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | Баланси шумо кам мешавад, амалиёт аз баланси шумо зиёд аст ё шумо маблағ илова мекунед. |
+| [Фармоишҳои аффилиатӣ](/webhooks/types/affiliate-orders) | `affiliate` | `order` | Фармоиш тавассути пайвандҳои аффилиатии шумо дода мешавад. |
+| [Баргардонидани маблағ](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | Дастгирии Roamify дар бораи яке аз дархостҳои баргардонии шумо қарор қабул мекунад. |
+
+Мо бо гузашти вақт рӯйдодҳо илова мекунем. Ҳар `event_category` ё `event_type`-ро, ки коркардкунандаи шумо намешиносад, ба ҷои рад кардан қабул кунед ва нодида гиред.
+
+## Расонидан чӣ тавр кор мекунад [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as Endpoint-и вебҳуки шумо
+    participant W as Коркардкунандаи заминавии шумо
+    Note over R: Рӯйдод рух медиҳад
+    R->>E: POST payload-и JSON бо сарлавҳаи X-Roamify-Signature
+    E->>E: HMAC-SHA256-и бадани хомро аз нав ҳисоб ва муқоиса мекунад
+    alt Имзо мувофиқ аст
+        E->>W: Рӯйдодро ба навбат мегузорад
+        E-->>R: 200 OK дар давоми 3 сония
+        W->>W: Онро аз рӯи event_category ва event_type коркард мекунад
+    else Имзо мувофиқ нест
+        E-->>R: 401 ва дархостро рад мекунад
+    end
+```
+
+Агар endpoint-и шумо дар давоми 3 сония ҷавоб надиҳад, Roamify вебҳукро то 3 маротиба бо фосилаҳои афзоянда такрор мекунад. [Тасдиқ](/webhooks/verification) санҷиши имзо ва такрорҳоро муфассал шарҳ медиҳад.
+
+## Талаботи ҳатмӣ [#mandatory-requirements]
+
+Endpoint-и вебҳуки шумо бояд:
+
+- **HTTPS-ро истифода барад** бо сертификати SSL-и эътибордор.
+- **Имзоро тасдиқ кунад.** Ҳар дархост сарлавҳаи `X-Roamify-Signature` дорад: HMAC-SHA256-и бадани хоми дархост, ки бо калиди махфии вебҳуки шумо ҳисоб шуда ва дар шакли hex рамзгузорӣ шудааст. Онро аз нав ҳисоб кунед ва агар мувофиқ набошад, дархостро рад кунед.
+- **Зуд ҷавоб диҳад.** `200 OK`-ро дар давоми 3 сония, пеш аз ҳар гуна коркарди суст, баргардонед.
+
+## Намунаи коркардкунанда [#sample-webhook-flow]
+
+Ин коркардкунандаҳои соддатарин имзоро тасдиқ мекунанд, дархостро қабул мекунанд ва кори асосиро ба вазифаи заминавӣ мегузоранд. Баданро ҳамчун байтҳои хом хонед. Агар шумо JSON-ро таҳлил ва аз нав сериализатсия кунед, байтҳо метавонанд тағйир ёбанд ва имзо мувофиқ намеояд.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## Таҷрибаҳои тавсияшаванда [#recommended-practices]
+
+- **Аввал қабул кунед, баъд коркард кунед.** Рӯйдодро ба навбат гузоред ва фавран `200 OK` баргардонед. Сабт ба пойгоҳи додаҳо ва даъватҳо ба хизматрасониҳои дигарро дар коркардкунандаи заминавӣ иҷро кунед.
+- **Такрорҳоро интизор шавед.** Расонидани такрорӣ бо ҳамон payload меояд, бинобар ин коркарди худро идемпотентӣ созед. Рӯйдодҳои баргардонии маблағ [`event_id`](/webhooks/types/refund#handling-duplicates) доранд, ки шумо метавонед барои партофтани нусхаҳои такрорӣ истифода баред.
+- **Ҳар дархостро сабт кунед** ва ҷавоби худро ба он низ, то шумо расонидани ноком ё радшударо ислоҳ карда тавонед.
+- **Хатоҳоро дар коркардкунанда коркард кунед.** Нокомиҳои коркардро дар он ҷо дастгир, сабт ва дар бораи онҳо огоҳ кунед, на ин ки дархости вебҳукро ноком созед.
+- **Ҳолатҳои ҳассосро санҷед:** имзои нодуруст, `event_type`-и номаълум, хизматрасонии сусти поёноб ва як рӯйдоде, ки ду маротиба расонида шудааст.
+- **Калиди махфиро пинҳон нигоҳ доред.** Калиди махфии вебҳуки худро берун аз коди худ, масалан дар тағйирёбандаи муҳит, нигоҳ доред ва ҳеҷ гоҳ онро сабт накунед.

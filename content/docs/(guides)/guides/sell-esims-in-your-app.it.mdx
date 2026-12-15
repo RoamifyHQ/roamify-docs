@@ -1,0 +1,87 @@
+---
+title: "Come vendere eSIM nella tua app"
+sidebarTitle: "Vendere eSIM nella tua app"
+description: "Guida passo passo per vendere eSIM da viaggio nella tua app con la Roamify API: trova un pacchetto, ordina, genera il profilo, condividilo e monitora il consumo."
+---
+
+Questa guida ti accompagna lungo il percorso più breve da un access token a una eSIM che il tuo cliente può installare. Usa gli stessi endpoint delle pagine di riferimento, quindi segui i link per ogni campo e ogni risposta.
+
+```mermaid
+sequenceDiagram
+    participant App as La tua app
+    participant API as Roamify API
+    participant C as Cliente
+    App->>API: GET /api/esim/packages
+    API-->>App: Pacchetti
+    App->>API: POST /api/esim/order
+    API-->>App: Ordine con un esimId per ogni eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Profilo eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: Link di installazione e codice di accesso
+    App->>C: Invia il link di installazione
+    API--)App: Webhook per stato e consumo
+```
+
+## Prima di iniziare [#before-you-start]
+
+1. Registrati al [Roamify Partner Portal](https://partner.getroamify.com/sign-up) e copia il tuo access token da **API Keys** (nel Partner Portal si chiama API Key).
+2. Sviluppa sull'ambiente di sviluppo, `https://api-dev.getroamify.com`. Passa a `https://api.getroamify.com` quando vai live.
+3. Invia `Authorization: Bearer <token>` in ogni richiesta. Vedi [Autenticazione](/authentication).
+
+## 1. Trovare il pacchetto [#1-find-the-package]
+
+Chiama [`GET /api/esim/countries`](/esims/countries) per elencare le destinazioni che puoi vendere. Poi interroga [`GET /api/esim/packages`](/esims/packages), passando un `name` restituito come `country` oppure un `code` restituito come `countryCode`.
+
+I pacchetti sono paginati: passa `page` e `pageSize` e scorri le pagine quando ti serve il catalogo completo. Puoi anche filtrare per `geography`, `days`, `gbs` e `isUnlimited`. Conserva il `packageId` del pacchetto scelto dal tuo cliente.
+
+Per mostrare i prezzi nella valuta del tuo cliente, usa l'[API dei tassi di cambio](/exchange-rates/overview).
+
+## 2. Effettuare l'ordine [#2-place-the-order]
+
+Puoi ordinare in due modi. Entrambi accettano un array `items` di `{ packageId, quantity }` e un `referenceId` facoltativo definito da te.
+
+| | Ordine, poi apply | Ordine istantaneo |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, poi `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Chiamate | Due | Una: la risposta contiene già le eSIM |
+| Quando usarlo | Vuoi generare la eSIM in un secondo momento, oppure il pacchetto richiede una data di viaggio | Vuoi subito la eSIM |
+| Note | Restituisce l'`esimId` di ogni eSIM, da passare a `/apply` | Imposta un timeout lato client di almeno 60 secondi, perché il tempo di evasione varia in base a ciò che ordini |
+
+Gli ordini vengono pagati con il tuo saldo partner. Controllalo con [`GET /api/balance`](/esims/balance) oppure iscriviti ai [webhook del saldo partner](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Invia un `referenceId` con ogni ordine. Deve essere univoco tra i tuoi ordini (una ripetizione restituisce `409`) e puoi cercare l'ordine con `GET /api/esim/order?referenceId=...`. Se una richiesta va in timeout, cerca l'ordine prima di inviarlo di nuovo. Vedi [Retry e idempotenza](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Generare il profilo eSIM [#3-generate-the-esim-profile]
+
+Salta questo passaggio se hai usato l'ordine istantaneo.
+
+Altrimenti chiama [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) con l'`esimId` degli elementi dell'ordine, oppure con il `referenceId` dell'ordine per generare tutte le sue eSIM in una volta. La risposta contiene il profilo eSIM.
+
+Se il pacchetto richiede una data di viaggio (`requirements.travelDate` è `true`), invia anche `startDate` nel formato `YYYY-MM-DD`. L'ordine istantaneo non accetta `startDate`, quindi per questi pacchetti usa ordine e poi apply. Se ordini comunque uno di questi pacchetti con l'ordine istantaneo, l'ordine viene creato lo stesso: la risposta `400` contiene un oggetto `recovery` con `orderId` e `referenceId`, e completi con `POST /api/esim/apply`.
+
+## 4. Consegnare la eSIM al cliente [#4-give-the-customer-the-esim]
+
+Crea un link di installazione con [`POST /api/esim/link`](/esims/esims-link) e invialo al tuo cliente. La risposta include il link, un codice di accesso e un URL di condivisione WhatsApp già pronto.
+
+Per verificare se il telefono del tuo cliente supporta le eSIM, usa [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Monitorare il consumo e ricaricare [#5-track-usage-and-top-up]
+
+Leggi i dati rimanenti con `GET /api/esim/usage?iccid=...` e il dettaglio giorno per giorno con `GET /api/esim/usage/details?iccid=...`. Vedi [eSIM](/esims/esims).
+
+Quando il tuo cliente ha bisogno di più dati, segui il [flusso di ricarica](/esims/topup-flow). La ricarica funziona solo per le eSIM che la supportano (`withTopUp` è `true`).
+
+## 6. Ascoltare gli eventi [#6-listen-for-events]
+
+Invece di interrogare periodicamente l'API, configura un URL webhook e lascia che sia Roamify ad avvisarti. Roamify invia eventi firmati per [stato eSIM](/webhooks/types/esim-status), [consumo eSIM](/webhooks/types/esim-usage), [saldo partner](/webhooks/types/partner-balance), [ordini affiliate](/webhooks/types/affiliate-orders) e [rimborsi](/webhooks/types/refund). Vedi [Webhook](/webhooks/overview).
+
+Verifica ogni richiesta con l'header `X-Roamify-Signature` (HMAC-SHA256) e rispondi `200 OK` entro 3 secondi. Vedi [Verifica dei webhook](/webhooks/verification).
+
+## Se qualcosa va storto [#if-something-goes-wrong]
+
+- Cerca lo stato e il messaggio in [Errori dell'API](/errors).
+- Se il tuo cliente non riesce a usare la eSIM, invia una [richiesta di rimborso](/esims/refunds). Il supporto Roamify la esamina e il rimborso avviene solo dopo l'approvazione.
+- Per qualsiasi altra cosa, scrivi a [support@getroamify.com](mailto:support@getroamify.com) oppure consulta le [FAQ](/faq).

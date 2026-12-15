@@ -1,0 +1,52 @@
+---
+title: "重試與冪等性"
+description: "安全地重試 Roamify API 請求：哪些錯誤是暫時性的、referenceId 如何防止重複的訂單與兌換券，以及為何不應盲目重試保險請求。"
+---
+
+網路呼叫可能會失敗，而逾時的請求也可能其實已經成功。本指南說明如何重試 Roamify API 請求，同時避免建立重複的訂單、兌換券批次或保險保單。
+
+## 只重試暫時性錯誤 [#retry-only-temporary-errors]
+
+遇到 `429`、`500` 與 `503` 回應時，請以指數退避方式重試；若問題持續發生，請聯絡客服。`400`、`404` 與 `422` 表示請求本身有問題，因此請修正請求，而不是重複傳送。重試 `409` 之前請先閱讀訊息：它表示資源已處於與您的請求衝突的狀態，通常是因為先前的嘗試已經成功。完整清單請參閱 [API 錯誤](/errors#which-errors-to-retry)。
+
+## 使用 referenceId [#use-a-referenceid]
+
+訂單與兌換券批次都接受由您自訂的選用 `referenceId`。請每次都傳送此值。API 會以 `409` 拒絕帶有相同 `referenceId` 的第二個請求，因此重試不會建立重複項目，您也可以查詢第一次嘗試建立了什麼。
+
+當建立請求逾時或以 `5xx` 失敗時，請先依 `referenceId` 查詢，再決定是否重新傳送：
+
+```mermaid
+flowchart TD
+    A["建立請求逾時或以 5xx 失敗"] --> B["依 referenceId 查詢"]
+    B -->|"找到"| C["使用第一次嘗試建立的項目"]
+    B -->|"找不到"| D["以相同的 referenceId 重新傳送"]
+```
+
+- **eSIM 訂單**（`POST /api/esim/order`、`POST /api/esim/order/instant` 與 `POST /api/esim/order/topup`）：`referenceId` 在您所有的訂單（包含保險訂單）中都必須是唯一的。重複傳送會傳回 `409`「Order with the same referenceId already exists」。請使用 `GET /api/esim/order?referenceId=...` 查詢訂單。請參閱[訂單](/esims/orders)。
+- **保險訂單**（`POST /api/insurance/order`）：適用相同規則，重複傳送會傳回 `409`。請參閱[保險訂單](/insurance/orders)。
+- **兌換券**（`POST /api/esim/vouchers`）：未附 `referenceId` 的請求不具冪等性，重試會產生另一整批兌換券。附上 `referenceId` 時，重複傳送已建立的批次會傳回 `409`，您可以使用 `GET /api/esim/vouchers?referenceId=...` 取得該批次。請參閱[兌換券](/esims/vouchers)。
+
+### 即時訂單 [#instant-orders]
+
+`POST /api/esim/order/instant` 會在同一次呼叫中建立訂單並產生其 eSIM，可能需要一些時間。請將用戶端逾時時間設為至少 60 秒。
+
+若呼叫逾時，請先依 `referenceId` 查詢訂單再重試。若訂單已存在，請勿重新下單：讀取每個項目的 `esimId`，以 `GET /api/esim?esimId=...` 取得 eSIM，並使用 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) 產生尚未就緒的 eSIM。
+
+當即時訂單以 `400` 回應並附上 `recovery` 物件時（發生於方案需要旅行日期的情況），也適用相同做法。訂單已經建立，因此請勿重新下單。請使用 `POST /api/esim/apply` 搭配 `startDate` 完成訂單，並傳入 `recovery` 中的 `referenceId`。若您未傳送 `referenceId`，請使用 `GET /api/esim/order?orderId=...` 取得各個 `esimId`，再逐一套用。
+
+## 保險開立不具冪等性 [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` 會開立保單。對已處於 `ISSUED`、`ACTIVE` 或 `EXPIRED` 狀態的保單再次申請會傳回 `409`，因此請勿盲目重試，而是先閱讀訊息：
+
+- **「currently being issued」**：輪詢 `GET /api/insurance/policy?policyId=...`，直到保單文件準備就緒。
+- **「already been issued」**：保單已存在，無法再次申請。
+
+`502` 表示開立失敗。再次申請前，請先以 `GET /api/insurance/policy` 檢查保單，並依照訊息處理：稍後再試，或修正旅客資料。請參閱[保險保單](/insurance/policies)。
+
+## 退款申請 [#refund-requests]
+
+每張 eSIM 同一時間只能有一筆未結案的退款申請。在已有一筆申請處於 `PENDING` 或 `PROCESSING` 狀態時再提出第二筆，會傳回 `409` 並附上該未結案申請的 `refundId`，因此重試不會建立重複的申請。在批次請求中，重複的 `iccid` 或 `esimId` 會以 `DUPLICATE` 傳回，且只保留第一筆。請參閱[退款](/esims/refunds)。
+
+## Webhook 可能重複送達 [#webhooks-can-repeat]
+
+Roamify 可能會多次傳送同一個 Webhook，因此請確保您的處理程式即使執行兩次也不會出錯。若您的端點未在 3 秒內回應 `200 OK`，Roamify 會以逐漸拉長的間隔重試該 Webhook，最多 3 次（請參閱 [Webhook 驗證](/webhooks/verification)）。退款事件具有固定的 `event_id`，同一事件的每次傳送都相同，因此您可以捨棄已處理過的事件。請參閱[退款事件](/webhooks/types/refund#handling-duplicates)。

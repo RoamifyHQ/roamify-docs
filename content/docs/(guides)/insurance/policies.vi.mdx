@@ -1,0 +1,455 @@
+---
+title: "Hợp đồng bảo hiểm"
+sidebarTitle: "Hợp đồng bảo hiểm"
+description: "Phát hành hợp đồng bảo hiểm đã giữ chỗ cho một khách du lịch cụ thể, sau đó đọc một hợp đồng hoặc liệt kê các hợp đồng của bạn cùng trạng thái của chúng."
+---
+
+Dùng các endpoint này sau khi bạn đã [đặt đơn hàng bảo hiểm](/insurance/orders#create-insurance-order). Đơn hàng cung cấp cho bạn một `policyId` cho mỗi hợp đồng đã giữ chỗ. Hãy apply từng hợp đồng với thông tin của khách du lịch để phát hành, sau đó đọc hợp đồng để lấy tài liệu hợp đồng cho khách hàng.
+
+<Callout type="idea">
+Thử các request này trực tiếp trong tài liệu tham chiếu API, với access token của riêng bạn:
+
+- [Apply bảo hiểm](/api-reference/insurance/apply-insurance/)
+- [Lấy hợp đồng bảo hiểm](/api-reference/insurance/get-insurance-policy/)
+- [Lấy danh sách hợp đồng bảo hiểm](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Điều kiện: chỉ dành cho công dân và cư dân Saudi Arabia.** Bạn chỉ được bán các gói bảo hiểm cho khách du lịch là công dân hoặc cư dân của Saudi Arabia. Việc xác thực của Roamify được thiết kế lỏng hơn quy tắc của bất kỳ nhà cung cấp riêng lẻ nào, vì vậy một khách du lịch không đủ điều kiện có thể vượt qua bước xác thực ở đây nhưng vẫn bị nhà cung cấp từ chối khi phát hành hợp đồng.
+</Callout>
+
+## Apply bảo hiểm [#apply-insurance]
+
+Phát hành một hợp đồng đã giữ chỗ cho một khách du lịch cụ thể. Đây là bước tạo ra hợp đồng bảo hiểm thực tế.
+
+`POST /api/insurance/apply`
+
+**Xác thực:** access token trong header `Authorization: Bearer`. Xem [Xác thực](/authentication).
+
+### Tham số [#parameters]
+
+Gửi một JSON body. Tất cả ngày tháng đều dùng định dạng `DD/MM/YYYY`.
+
+| Tên | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `policyId` | string | Có | ID của hợp đồng đã giữ chỗ, lấy từ `items` của [`POST /api/insurance/order`](/insurance/orders#create-insurance-order). |
+| `startDate` | string | Có | Ngày đầu tiên của thời gian bảo hiểm. |
+| `endDate` | string | Có | Ngày cuối cùng của thời gian bảo hiểm. |
+| `mobile` | string | Có | Số điện thoại di động của khách du lịch. |
+| `email` | string | Có | Địa chỉ email của khách du lịch. |
+| `insurer` | object | Có | Khách du lịch được bảo hiểm. |
+| `insurer.firstName` | string | Có | Tên của khách du lịch. |
+| `insurer.lastName` | string | Có | Họ của khách du lịch. |
+| `insurer.nationality` | string | Có | Quốc tịch của khách du lịch. |
+| `insurer.dateOfBirth` | string | Nếu gói yêu cầu | Ngày sinh của khách du lịch. |
+| `insurer.idNumber` | string | Nếu gói yêu cầu | Số định danh của khách du lịch. |
+| `insurer.passportNumber` | string | Nếu gói yêu cầu | Số hộ chiếu của khách du lịch. |
+
+### Những trường thông tin khách du lịch nào là bắt buộc [#which-traveller-fields-are-required]
+
+Gói bạn đã đặt quyết định `dateOfBirth`, `idNumber`, `passportNumber` và `mobile` có bắt buộc hay không, thông qua các cờ `requirements` của gói. Các cờ này được sao chép sang hợp đồng khi bạn đặt đơn hàng. Hãy đọc chúng từ [`GET /api/insurance/packages`](/insurance/packages#requirements) trước khi xây dựng biểu mẫu thanh toán, hoặc từ [`GET /api/insurance/policy`](#get-insurance-policy) đối với hợp đồng bạn đã có.
+
+| Cờ `requirements` | Trường chịu ảnh hưởng | Khi là `true` |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | Bắt buộc gửi |
+| `idNumber` | `insurer.idNumber` | Bắt buộc gửi |
+| `passportNumber` | `insurer.passportNumber` | Bắt buộc gửi |
+| `phoneNumber` | `mobile` | Bắt buộc gửi |
+
+Trường mà gói không yêu cầu sẽ bị bỏ qua. Trường mà gói yêu cầu phải có mặt và đúng định dạng.
+
+<Callout type="warn">
+`mobile` và `email` là bắt buộc trong **mọi** lời gọi apply, bất kể các cờ `requirements` nói gì. Nhà cung cấp cần có cách liên lạc với khách du lịch để phát hành hợp đồng.
+</Callout>
+
+### Quy tắc xác thực [#validation-rules]
+
+| Trường | Quy tắc |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, cách hiện tại ít nhất 1 ngày. Thời gian bảo hiểm không thể bắt đầu ngay trong ngày hôm nay. Ngày được so sánh theo UTC. |
+| `endDate` | `DD/MM/YYYY`, phải sau `startDate`, và nằm trong số ngày `day` của gói đã đặt. |
+| `mobile` | Từ 8 đến 15 chữ số theo định dạng quốc tế, không có dấu `+` ở đầu. Ví dụ `966512345678`. |
+| `email` | Một địa chỉ email hợp lệ. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, trong quá khứ và không quá 120 năm trước. |
+| `insurer.idNumber` | Từ 5 đến 20 chữ cái hoặc chữ số. |
+| `insurer.passportNumber` | Từ 5 đến 20 chữ cái hoặc chữ số. |
+
+API dừng lại ở lỗi đầu tiên tìm thấy, vì vậy một request có nhiều lỗi sẽ được báo cáo lần lượt từng lỗi.
+
+<Callout type="info">
+Các quy tắc này được thiết kế rộng hơn những gì bất kỳ nhà cung cấp riêng lẻ nào chấp nhận. Ví dụ, nhà cung cấp hiện tại cho Saudi Arabia chỉ chấp nhận số ID Saudi gồm 10 chữ số và số điện thoại bắt đầu bằng `966`, và tự kiểm tra điều này khi phát hành. Vượt qua bước xác thực của Roamify không đảm bảo nhà cung cấp sẽ phát hành hợp đồng.
+</Callout>
+
+### Ví dụ request [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Ví dụ response [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+Response của hợp đồng không bao giờ trả về thông tin cá nhân của khách du lịch. Số ID, số hộ chiếu, ngày sinh, quốc tịch, số điện thoại và email bạn gửi sẽ không được trả lại. Bạn chỉ nhận được `insurerName` và tài liệu hợp đồng đã phát hành.
+</Callout>
+
+### Các trường trong response [#response-fields]
+
+Cả ba endpoint trên trang này đều trả về hợp đồng theo cấu trúc này.
+
+| Trường | Kiểu | Mô tả |
+| --- | --- | --- |
+| `policyId` | string | ID của hợp đồng. |
+| `orderId` | string | ID của đơn hàng đã giữ chỗ hợp đồng. |
+| `packageId` | string | ID của gói bảo hiểm. |
+| `package` | string | Tên hiển thị của gói. |
+| `countryName` | string | Quốc gia mà hợp đồng áp dụng. |
+| `type` | string | Loại dịch vụ. Luôn là `insurance`. |
+| `status` | string | Trạng thái hợp đồng. Xem [Trạng thái hợp đồng](#policy-statuses). |
+| `startDate` | string | Ngày bắt đầu bảo hiểm, `DD/MM/YYYY`. Để trống cho đến khi bạn apply. |
+| `endDate` | string | Ngày kết thúc bảo hiểm, `DD/MM/YYYY`. Để trống cho đến khi bạn apply. |
+| `insurerName` | string | Họ tên đầy đủ của khách du lịch được bảo hiểm. Để trống cho đến khi bạn apply. |
+| `requirements` | object | Các trường thông tin khách du lịch mà gói của hợp đồng này yêu cầu. Xem [Những trường thông tin khách du lịch nào là bắt buộc](#which-traveller-fields-are-required). |
+| `coverage` | object | Tóm tắt phạm vi bảo hiểm: `insuredType`, `day` và `benefits`. |
+| `policy` | object or null | Tài liệu hợp đồng đã phát hành, hoặc `null` cho đến khi nhà cung cấp phát hành. |
+| `policy.policyNo` | string | Số hợp đồng của nhà cung cấp. |
+| `policy.policyIssuanceDate` | string | Ngày nhà cung cấp phát hành hợp đồng. |
+| `policy.policyLink` | string | Liên kết tới tài liệu hợp đồng. Hãy gửi liên kết này cho khách hàng. |
+| `createdAt` | number | Unix timestamp thời điểm hợp đồng được giữ chỗ. |
+| `updatedAt` | number | Unix timestamp thời điểm hợp đồng được cập nhật lần cuối. |
+| `expiredAt` | number | Unix timestamp thời điểm bảo hiểm hết hạn, hoặc `-1` nếu chưa được thiết lập. |
+
+### Lỗi [#errors]
+
+| Mã trạng thái HTTP | Thông báo |
+| --- | --- |
+| `400` | Một thông báo lỗi xác thực request trong trường `error`, ví dụ `"mobile" is required` hoặc `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Các lỗi xác thực (`401`, `403`) được liệt kê trong [Lỗi API](/errors#authentication-errors).
+
+### Khi lời gọi apply thất bại [#when-an-apply-call-fails]
+
+Việc phát hành hợp đồng không có tính idempotent, vì vậy đừng bao giờ thử lại `POST /api/insurance/apply` một cách mù quáng. Một hợp đồng đã ở trạng thái `ISSUED`, `ACTIVE` hoặc `EXPIRED` sẽ trả về `409`. Hãy đọc mã trạng thái và thông báo, và kiểm tra hợp đồng bằng [`GET /api/insurance/policy`](#get-insurance-policy) trước khi thử lại.
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Mã trạng thái}
+    B -->|200| C["Gửi policy.policyLink cho khách hàng"]
+    B -->|400| D[Sửa thông tin khách du lịch và apply lại]
+    B -->|"409: đang được phát hành"| E["Poll GET /api/insurance/policy"]
+    E -->|đã có policy| C
+    B -->|"409: đã được phát hành"| F["Đọc bằng GET /api/insurance/policy"]
+    B -->|502| G["Kiểm tra GET /api/insurance/policy, sau đó thử lại hoặc liên hệ hỗ trợ"]
+```
+
+Xem [Thử lại và tính idempotent](/guides/retries-and-idempotency) để biết cách bước này phối hợp với phần còn lại của API.
+
+## Lấy hợp đồng bảo hiểm [#get-insurance-policy]
+
+Đọc một hợp đồng: trạng thái, `requirements`, và tài liệu hợp đồng khi đã được phát hành.
+
+`GET /api/insurance/policy`
+
+**Xác thực:** access token trong header `Authorization: Bearer`. Xem [Xác thực](/authentication).
+
+### Tham số [#parameters-1]
+
+| Tên | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `policyId` | string | Có | ID của hợp đồng. |
+
+Dùng endpoint này để đọc `requirements` của hợp đồng bạn đã có, và để poll tài liệu hợp đồng sau khi nhận `409` cho biết việc phát hành đang diễn ra.
+
+### Ví dụ request [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Ví dụ response [#sample-response-1]
+
+Hợp đồng này đã được giữ chỗ nhưng chưa được apply, nên các trường thông tin khách du lịch để trống và `policy` là `null`. Các trường giống như trong [Các trường trong response](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Lỗi [#errors-1]
+
+| Mã trạng thái HTTP | Thông báo |
+| --- | --- |
+| `400` | Một thông báo lỗi xác thực request trong trường `error`, ví dụ `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+Một hợp đồng thuộc về đối tác khác sẽ trả về `404`, không phải `403`.
+</Callout>
+
+## Lấy danh sách hợp đồng bảo hiểm [#get-insurance-policies]
+
+Liệt kê các hợp đồng bảo hiểm của bạn, mới nhất trước, có thể lọc theo một đơn hàng hoặc một trạng thái.
+
+`GET /api/insurance/policies`
+
+**Xác thực:** access token trong header `Authorization: Bearer`. Xem [Xác thực](/authentication).
+
+### Tham số [#parameters-2]
+
+Tất cả tham số đều là tham số query tùy chọn.
+
+| Tên | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `orderId` | string | Không | Chỉ trả về các hợp đồng được giữ chỗ bởi đơn hàng này. |
+| `status` | string | Không | Chỉ trả về các hợp đồng có trạng thái này, ví dụ `ISSUED`. So khớp chính xác và phân biệt chữ hoa chữ thường. Xem [Trạng thái hợp đồng](#policy-statuses). |
+| `limit` | number | Không | Số hợp đồng tối đa được trả về. Mặc định là `50`. |
+
+Hợp đồng được sắp xếp theo `createdAt`, mới nhất trước.
+
+### Ví dụ request [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Ví dụ response [#sample-response-2]
+
+`data.policies` là danh sách hợp đồng với các trường trong [Các trường trong response](#response-fields). Đây là mảng rỗng khi không có hợp đồng nào khớp.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Trạng thái hợp đồng [#policy-statuses]
+
+`status` của một hợp đồng là một trong các giá trị sau.
+
+| Trạng thái | Ý nghĩa |
+| --- | --- |
+| `NEW` | Đã được giữ chỗ bởi một đơn hàng và chưa được phát hành. Sẵn sàng cho `POST /api/insurance/apply`. |
+| `PENDING` | Việc phát hành đang diễn ra. |
+| `ISSUED` | Nhà cung cấp đã phát hành hợp đồng, và object `policy` đã được điền. |
+| `ACTIVE` | Bảo hiểm đang có hiệu lực. |
+| `EXPIRED` | Thời gian bảo hiểm đã kết thúc. |
+| `CANCELLED` | Hợp đồng đã bị hủy. |
+| `REQUIRE_ACTION` | Hợp đồng cần được xử lý trước khi có thể tiếp tục. |
+| `UNKNOWN` | Không thể xác định trạng thái. |
+
+`POST /api/insurance/apply` trả về `409` đối với hợp đồng ở trạng thái `ISSUED`, `ACTIVE` hoặc `EXPIRED`.

@@ -41,10 +41,11 @@ export function markdownUrl(slugs: string[]): string {
 
 const getImageUrl = createGetUrl(docsImageRoute);
 
-export function getPageImageUrl(page: { slugs: string[]; locale?: string }) {
+/** The OG image of a page. Images are English only, so a translation uses the English page's image. */
+export function getPageImageUrl(page: { slugs: string[] }) {
   const segments = [...page.slugs, 'image.png'];
 
-  return { segments, url: getImageUrl(segments, page.locale) };
+  return { segments, url: getImageUrl(segments) };
 }
 
 /** The folder of the generated API reference, under content/docs. */

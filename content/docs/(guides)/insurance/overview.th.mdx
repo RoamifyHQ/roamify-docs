@@ -1,0 +1,276 @@
+---
+title: "ภาพรวม Insurance API"
+sidebarTitle: "ภาพรวม"
+description: "วิธีการทำงานของ Roamify Insurance API: เรียกดูผลิตภัณฑ์ประกันภัย จองกรมธรรม์ด้วยคำสั่งซื้อ แล้วออกกรมธรรม์แต่ละฉบับให้กับนักเดินทางที่ระบุชื่อ"
+---
+
+Insurance API ช่วยให้คุณขายประกันการเดินทางควบคู่ไปกับ eSIM อ่านหน้านี้ก่อน: หน้านี้อธิบายว่าประกันภัยแตกต่างจาก eSIM อย่างไร และพาคุณผ่านการเชื่อมต่อทั้งหมด ตั้งแต่การค้นหาแพ็กเกจไปจนถึงการส่งกรมธรรม์ให้ลูกค้าของคุณ
+
+<Callout type="warn">
+**คุณสมบัติผู้ซื้อ: เฉพาะพลเมืองและผู้พำนักในซาอุดีอาระเบียเท่านั้น** คุณขายแพ็กเกจประกันภัยได้เฉพาะนักเดินทางที่เป็นพลเมืองหรือผู้พำนักในซาอุดีอาระเบียเท่านั้น การตรวจสอบคำขอของ Roamify หลวมกว่าของบริษัทประกันภัย ดังนั้นนักเดินทางที่ไม่มีคุณสมบัติอาจผ่านการตรวจสอบใน `POST /api/insurance/apply` แต่ยังถูกปฏิเสธเมื่อออกกรมธรรม์
+</Callout>
+
+## สิ่งที่ Insurance API ครอบคลุม [#roamify-insurance-overview]
+
+<Cards>
+<Card title="ประเทศ" href="/insurance/countries">แสดงรายการประเทศที่แคตตาล็อกประกันภัยครอบคลุม</Card>
+<Card title="แพ็กเกจ" href="/insurance/packages">เรียกดูผลิตภัณฑ์ประกันภัยและรายละเอียดนักเดินทางที่แต่ละผลิตภัณฑ์ต้องการ</Card>
+<Card title="คำสั่งซื้อ" href="/insurance/orders">จองกรมธรรม์และติดตามคำสั่งซื้อประกันภัยของคุณ</Card>
+<Card title="กรมธรรม์" href="/insurance/policies">ออกกรมธรรม์ที่จองไว้ให้กับนักเดินทางและตรวจสอบสถานะ</Card>
+</Cards>
+
+## ประกันภัยแตกต่างจาก eSIM อย่างไร [#how-insurance-differs-from-esims]
+หากคุณเชื่อมต่อ eSIM API ไว้แล้ว มีสามสิ่งที่ทำงานต่างออกไป:
+
+1. **การสั่งซื้อและการออกกรมธรรม์เป็นขั้นตอนแยกกัน** `POST /api/insurance/order` จะจองกรมธรรม์หนึ่งฉบับต่อ `quantity` หนึ่งหน่วย และส่งกลับ `policyId` ของแต่ละฉบับ กรมธรรม์จะออกเมื่อคุณเรียก `POST /api/insurance/apply` พร้อมรายละเอียดของนักเดินทางเท่านั้น
+2. **คุณต้องเก็บรายละเอียดนักเดินทางก่อนออกกรมธรรม์** แต่ละแพ็กเกจมีออบเจ็กต์ `requirements` ที่ระบุฟิลด์ข้อมูลนักเดินทางที่คุณต้องเก็บ ดู [กรมธรรม์](/insurance/policies)
+3. **แคตตาล็อกทั้งสองไม่ปะปนกัน** `packageId` ของประกันภัยทุกรายการขึ้นต้นด้วย `insurance-` คุณสั่งซื้อแพ็กเกจประกันภัยผ่าน `POST /api/esim/order` ไม่ได้ และสั่งซื้อแพ็กเกจ eSIM ผ่าน `POST /api/insurance/order` ก็ไม่ได้
+
+## ภาพรวมของขั้นตอน [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as Your app
+    participant R as Roamify
+    participant T as Traveller
+    App->>R: GET /api/insurance/packages
+    R-->>App: Packages, each with its requirements
+    App->>T: Collect the required traveller details
+    App->>R: POST /api/insurance/order
+    R-->>App: Order with one policyId per policy
+    App->>R: POST /api/insurance/apply
+    R-->>App: Issued policy with policyLink
+    App->>T: Send the policyLink
+```
+
+## ขั้นตอนการเชื่อมต่อ [#recommended-steps-to-use-insurance-api]
+แต่ละขั้นตอนมีลิงก์ไปยังหน้าเอกสารอ้างอิง ซึ่งมี schema ของคำขอและการตอบกลับฉบับเต็ม
+
+### 1. รับ access token [#step-1-authentication]
+ทุกคำขอยกเว้นรายการประเทศต้องใช้ access token ของคุณ รับ token ได้จาก [Partner Portal](https://partner.getroamify.com/sign-in) ซึ่งเรียกว่า API Key หากคุณยังไม่มีบัญชี ให้ [สมัครใช้งาน](https://partner.getroamify.com/sign-up) หรือติดต่อ [support@getroamify.com](mailto:support@getroamify.com)
+
+ส่ง token เป็น Bearer token ในเฮดเดอร์ `Authorization` ดู [การยืนยันตัวตน](/authentication)
+
+### 2. แสดงรายการประเทศที่รองรับ [#step-2-get-supported-countries]
+เรียก `GET /api/insurance/countries` เพื่อดูว่าแคตตาล็อกประกันภัยครอบคลุมประเทศใดบ้าง endpoint นี้ไม่ต้องใช้ access token
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+ดูเอกสารอ้างอิงฉบับเต็มได้ที่ [ประเทศ](/insurance/countries)
+
+### 3. ค้นหาแพ็กเกจ [#step-3-get-insurance-packages]
+เรียก `GET /api/insurance/packages` เพื่อแสดงรายการแพ็กเกจประกันภัย หากต้องการกรองตามประเทศ ให้ใช้ค่าจากขั้นตอนที่ 2: `name` ของประเทศเป็น `country` หรือ `code` ของประเทศเป็น `countryCode` คุณยังกรองด้วย `geography`, `day` และ `packageId` ได้ด้วย
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+อ่านออบเจ็กต์ `requirements` ของแพ็กเกจที่คุณวางแผนจะขาย ออบเจ็กต์นี้บอกว่าต้องเก็บรายละเอียดนักเดินทางใดบ้างก่อนที่คุณจะออกกรมธรรม์ได้ในขั้นตอนที่ 5
+</Callout>
+
+ดูเอกสารอ้างอิงฉบับเต็มได้ที่ [แพ็กเกจ](/insurance/packages)
+
+### 4. จองกรมธรรม์ด้วยคำสั่งซื้อ [#step-4-submit-an-insurance-order]
+เรียก `POST /api/insurance/order` เพื่อจองกรมธรรม์ คำสั่งซื้อจะเรียกเก็บจากยอดเงินคงเหลือของพาร์ทเนอร์
+
+| ฟิลด์ใน body | ประเภท | จำเป็น | คำอธิบาย |
+| --- | --- | --- | --- |
+| `items` | `array` | ใช่ | แพ็กเกจที่จะสั่งซื้อ อย่างน้อยหนึ่งรายการ |
+| `items[].packageId` | `string` | ใช่ | ID ของแพ็กเกจประกันภัย ต้องขึ้นต้นด้วย `insurance-` |
+| `items[].quantity` | `integer` | ใช่ | จำนวนกรมธรรม์ที่จะจองสำหรับแพ็กเกจนี้ อย่างน้อย `1` คำสั่งซื้อหนึ่งรายการมีกรมธรรม์ได้สูงสุด 5 ฉบับ |
+| `referenceId` | `string` | ไม่ | ค่าอ้างอิงของคุณเองสำหรับคำสั่งซื้อ ต้องไม่ซ้ำกับคำสั่งซื้อก่อนหน้าของคุณ |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+การตอบกลับมีหนึ่งรายการต่อกรมธรรม์ที่จองไว้หนึ่งฉบับ แต่ละรายการมี `policyId` ของตัวเอง `quantity` เป็น `2` จะส่งกลับสองรายการที่มี `policyId` ต่างกัน ดูเอกสารอ้างอิงฉบับเต็มได้ที่ [คำสั่งซื้อ](/insurance/orders)
+
+### 5. ออกกรมธรรม์แต่ละฉบับ [#step-5-apply-insurance]
+กรมธรรม์ที่จองไว้ยังไม่มีนักเดินทาง หากต้องการออกกรมธรรม์ ให้เรียก `POST /api/insurance/apply` พร้อม `policyId` จากขั้นตอนที่ 4 และรายละเอียดของนักเดินทาง
+
+| ฟิลด์ใน body | ประเภท | จำเป็น | คำอธิบาย |
+| --- | --- | --- | --- |
+| `policyId` | `string` | ใช่ | ID ของกรมธรรม์ที่จองไว้ |
+| `startDate` | `string` | ใช่ | วันเริ่มคุ้มครอง `DD/MM/YYYY` |
+| `endDate` | `string` | ใช่ | วันสิ้นสุดความคุ้มครอง `DD/MM/YYYY` |
+| `mobile` | `string` | ใช่ | หมายเลขโทรศัพท์มือถือของนักเดินทาง: ตัวเลข 8 ถึง 15 หลักในรูปแบบสากล โดยไม่มี `+` นำหน้า |
+| `email` | `string` | ใช่ | อีเมลของนักเดินทาง |
+| `insurer` | `object` | ใช่ | นักเดินทางผู้เอาประกันหลัก ต้องระบุ `firstName`, `lastName` และ `nationality` เสมอ ส่วน `dateOfBirth`, `idNumber` และ `passportNumber` จำเป็นเมื่อ `requirements` ของแพ็กเกจกำหนด |
+
+<Callout type="warn">
+ความคุ้มครองเริ่มในวันนี้ไม่ได้ `startDate` ต้องเป็นวันในอนาคตอย่างน้อย 1 วัน `endDate` ต้องอยู่หลัง `startDate` และช่วงเวลาต้องไม่เกินจำนวนวันที่แพ็กเกจครอบคลุม
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+เมื่อสำเร็จ การตอบกลับคือกรมธรรม์ที่ออกแล้ว ออบเจ็กต์ `policy` มีหมายเลขกรมธรรม์ของบริษัทประกันภัย `policyNo` และ `policyLink` ที่คุณส่งให้ลูกค้าได้ ดูเอกสารอ้างอิงฉบับเต็มได้ที่ [กรมธรรม์](/insurance/policies) รวมถึง [ฟิลด์ข้อมูลนักเดินทางที่จำเป็น](/insurance/policies#which-traveller-fields-are-required)
+
+### 6. ตรวจสอบกรมธรรม์ [#step-6-get-policy]
+เรียก `GET /api/insurance/policy` พร้อม `policyId` เพื่ออ่านสถานะปัจจุบันของกรมธรรม์
+
+<Callout type="info">
+หาก `POST /api/insurance/apply` ส่งกลับ `409` ที่ระบุว่ากำลังออกกรมธรรม์อยู่ อย่าเรียก apply ซ้ำ ให้เรียก `GET /api/insurance/policy?policyId=...` เป็นระยะจนกว่า `status` จะเป็น `ISSUED`
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+ดูเอกสารอ้างอิงฉบับเต็มและรายการ [สถานะกรมธรรม์](/insurance/policies#policy-statuses) ได้ที่ [กรมธรรม์](/insurance/policies)
+
+## ขอความช่วยเหลือ [#the-end]
+การเชื่อมต่อเสร็จสมบูรณ์แล้ว หากคุณมีคำถาม โปรดติดต่อ [support@getroamify.com](mailto:support@getroamify.com)

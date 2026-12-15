@@ -1,0 +1,52 @@
+---
+title: "Gaýtadan synanyşmalar we idempotentlik"
+description: "Roamify API talaplaryny howpsuz gaýtadan iberiň: haýsy ýalňyşlyklar wagtlaýyn, referenceId sargytlaryň we wauçerleriň gaýtalanmagynyň öňüni nädip alýar we näme üçin ätiýaçlandyryşy kör-körane gaýtadan ibermeli däl."
+---
+
+Tor çagyryşlary şowsuz bolýar, wagty geçen talap bolsa barybir şowly bolan bolmagy mümkin. Bu gollanma Roamify API talaplaryny gaýtalanýan sargyt, wauçer topary ýa-da ätiýaçlandyryş polisi döretmezden nädip gaýtadan ibermelidigini görkezýär.
+
+## Diňe wagtlaýyn ýalňyşlyklarda gaýtadan synanyşyň [#retry-only-temporary-errors]
+
+`429`, `500` we `503` jogaplarynda synanyşyklaryň arasyndaky wagty eksponensial artdyryp gaýtadan synanyşyň, olar dowam etse, goldaw bilen habarlaşyň. `400`, `404` we `422` talapdaky meseläni beýan edýär, şonuň üçin ony gaýtalamagyň ýerine talaby düzediň. Gaýtadan synanyşmazdan öň `409` jogabyny okaň: ol çeşmäniň eýýäm talabyňyz bilen gapma-garşy gelýän ýagdaýdadygyny aňladýar, köplenç öňki synanyşygyň şowly bolandygy sebäpli. Doly sanaw [API ýalňyşlyklary](/errors#which-errors-to-retry) sahypasynda.
+
+## referenceId ulanyň [#use-a-referenceid]
+
+Sargytlar we wauçer toparlary öz goşmaça `referenceId` bahaňyzy kabul edýär. Ony hemişe iberiň. API şol bir `referenceId` bilen ikinji talaby `409` bilen ret edýär, şonuň üçin gaýtadan synanyşma dublikat döredip bilmeýär we birinji synanyşygyň näme döredendigini gözläp bilersiňiz.
+
+Döretmek talabynyň wagty geçende ýa-da ol `5xx` bilen şowsuz bolanda, ony täzeden ibermezden öň `referenceId` boýunça gözläň:
+
+```mermaid
+flowchart TD
+    A["Döretmek talabynyň wagty geçýär ýa-da 5xx bilen şowsuz bolýar"] --> B["Ony referenceId boýunça gözläň"]
+    B -->|"Tapyldy"| C["Birinji synanyşygyň döredenini ulanyň"]
+    B -->|"Tapylmady"| D["Ony şol bir referenceId bilen täzeden iberiň"]
+```
+
+- **eSIM sargytlary** (`POST /api/esim/order`, `POST /api/esim/order/instant` we `POST /api/esim/order/topup`): `referenceId` siziň ähli sargytlaryňyzda, şol sanda ätiýaçlandyryş sargytlarynda özboluşly bolmaly. Gaýtalama `409` "Order with the same referenceId already exists" gaýtarýar. Sargydy `GET /api/esim/order?referenceId=...` arkaly gözläň. [Sargytlar](/esims/orders) sahypasyna serediň.
+- **Ätiýaçlandyryş sargytlary** (`POST /api/insurance/order`): şol bir düzgün ulanylýar we gaýtalama `409` gaýtarýar. [Ätiýaçlandyryş sargytlary](/insurance/orders) sahypasyna serediň.
+- **Wauçerler** (`POST /api/esim/vouchers`): `referenceId` bolmadyk talap idempotent däl we gaýtadan synanyşma tutuş ikinji topary döredýär. `referenceId` bilen, eýýäm döredilen toparyň gaýtalanmagy `409` gaýtarýar we şol topary `GET /api/esim/vouchers?referenceId=...` arkaly alyp bilersiňiz. [Wauçerler](/esims/vouchers) sahypasyna serediň.
+
+### Derrew sargytlar [#instant-orders]
+
+`POST /api/esim/order/instant` sargydy döredýär we soňra şol bir çagyryşda onuň eSIM-lerini döredýär, bu bolsa birneme wagt alyp biler. Müşderi tarapynda azyndan 60 sekuntlyk garaşma wagtyny belläň.
+
+Eger çagyryşyň wagty geçse, gaýtadan synanyşmazdan öň sargydy `referenceId` boýunça gözläň. Eger sargyt bar bolsa, ýene sargyt etmäň: her bir elementiň `esimId` bahasyny okaň, eSIM-i `GET /api/esim?esimId=...` arkaly alyň we heniz taýýar bolmadyk islendik eSIM-i [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) arkaly dörediň.
+
+Derrew sargyt `recovery` obýekti bilen `400` jogabyny berende hem şol bir zat ulanylýar, bu paket syýahat senesini talap edende bolýar. Sargyt döredildi, şonuň üçin ýene sargyt etmäň. Ony `recovery` içindäki `referenceId` bahasyny geçirip, `POST /api/esim/apply` we `startDate` bilen tamamlaň. Eger `referenceId` ibermedik bolsaňyz, `esimId` bahalaryny `GET /api/esim/order?orderId=...` arkaly alyň we olaryň her birini işjeňleşdiriň.
+
+## Ätiýaçlandyryş resmileşdirmesi idempotent däl [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` polisi resmileşdirýär. Eýýäm `ISSUED`, `ACTIVE` ýa-da `EXPIRED` ýagdaýdaky polise ýüz tutmak `409` gaýtarýar, şonuň üçin ony kör-körane gaýtadan ibermäň. Onuň ýerine habary okaň:
+
+- **"currently being issued"**: polis resminamasy taýýar bolýança `GET /api/insurance/policy?policyId=...` arkaly yzygiderli barlaň.
+- **"already been issued"**: polis bar we oňa gaýtadan ýüz tutup bolmaýar.
+
+`502` resmileşdirmäniň şowsuz bolandygyny aňladýar. Gaýtadan ýüz tutmazdan öň polisi `GET /api/insurance/policy` arkaly barlaň we habara eýeriň: soňrak ýene synanyşyň ýa-da syýahatçynyň maglumatlaryny düzediň. [Ätiýaçlandyryş polisleri](/insurance/policies) sahypasyna serediň.
+
+## Pul gaýtarma talaplary [#refund-requests]
+
+eSIM-iň bir wagtda diňe bir açyk pul gaýtarma talaby bolup biler. Biri `PENDING` ýa-da `PROCESSING` ýagdaýynda wagtynda ikinji talap açyk talabyň `refundId` bahasy bilen `409` gaýtarýar, şonuň üçin gaýtadan synanyşma dublikat döredip bilmeýär. Köpçülikleýin talapda gaýtalanýan `iccid` ýa-da `esimId` `DUPLICATE` hökmünde gaýdyp gelýär we diňe birinji ýazgy saklanýar. [Pul gaýtarmalary](/esims/refunds) sahypasyna serediň.
+
+## Webhooklar gaýtalanyp biler [#webhooks-can-repeat]
+
+Roamify şol bir webhook-y birnäçe gezek gowşuryp biler, şonuň üçin işleýjiňizi iki gezek işledilende-de howpsuz ediň. Eger endpointiňiz 3 sekundyň içinde `200 OK` jogabyny bermese, Roamify webhook-y artýan aralyklar bilen 3 gezege çenli gaýtadan iberýär ([Webhook barlagy](/webhooks/verification) sahypasyna serediň). Pul gaýtarma wakasynyň şol bir wakanyň her gowşurylyşynda birmeňzeş bolan durnukly `event_id` bahasy bar, şonuň üçin eýýäm işlän wakalaryňyzy taşlap bilersiňiz. [Pul gaýtarma wakasy](/webhooks/types/refund#handling-duplicates) sahypasyna serediň.

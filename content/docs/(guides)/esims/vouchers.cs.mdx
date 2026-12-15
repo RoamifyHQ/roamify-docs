@@ -1,0 +1,520 @@
+---
+title: "eSIM API: vouchery"
+sidebarTitle: "Vouchery"
+description: "Vytvářejte dávky uplatnitelných kódů voucherů, z nichž každý předá jednu eSIM tomu, kdo ho uplatní. Dostupné pro vybrané partnery, povoluje se pro jednotlivé přístupové tokeny."
+---
+
+Vouchery použijte, když chcete rozdávat eSIM, aniž byste věděli, kdo je bude používat. Vytvoříte dávku kódů, rozdáte je libovolným způsobem a každý kód se stane jednou eSIM pro toho, kdo ho uplatní.
+
+<Callout type="idea">
+Vyzkoušejte si tyto požadavky naživo v referenci API s vlastním přístupovým tokenem:
+
+- [Vytvoření voucherů](/api-reference/vouchers/create-vouchers/)
+- [Získání voucherů](/api-reference/vouchers/list-vouchers/)
+- [Získání voucheru](/api-reference/vouchers/get-voucher/)
+- [Získání voucheru podle kódu](/api-reference/vouchers/get-voucher-by-code/)
+- [Zrušení voucheru](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Pouze pro vybrané partnery.** Endpointy voucherů nejsou součástí standardního partnerského API. Roamify je povoluje pro jednotlivé přístupové tokeny (Partner Portal jim říká API Key) spolu se seznamem povolených balíčků, pro které smí daný token vouchery vytvářet. Pokud funkce na vašem tokenu povolena není, vrací každý endpoint na této stránce `403`. Pro povolení kontaktujte [support@getroamify.com](mailto:support@getroamify.com).
+</Callout>
+
+## Jak vouchery fungují [#how-vouchers-work]
+Voucher je uplatnitelný kód v hodnotě jedné eSIM. Na rozdíl od [objednávky](/esims/orders) není voucher při vytvoření svázán s žádným cestovatelem. Vytvoříte dávku, rozdáte kódy (dárkové karty, kampaně, check-in v hotelu, gesta dobré vůle podpory) a ten, kdo kód uplatní, získá eSIM.
+
+Roamify vytvoří eSIM za každým voucherem už při jeho vytvoření, proto je dávka omezena na 10 voucherů. Každý voucher má `code` a `redeemUrl` ve tvaru `https://www.getroamify.com/voucher/{code}`. Pokud bude zákazník kód psát ručně, předejte mu kód; pokud posíláte odkaz, předejte mu URL.
+
+```mermaid
+sequenceDiagram
+    participant App as Vaše aplikace
+    participant R as Roamify
+    participant C as Zákazník
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Vouchery s code a redeemUrl
+    App->>C: Odeslání code nebo redeemUrl
+    C->>R: Uplatnění na webu Roamify
+    Note over R: Stav voucheru se změní na REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Voucher s aktuálním stavem
+```
+
+## Požadavky na přístup [#access-requirements]
+U požadavků na vouchery probíhají dvě kontroly, obě vázané na váš přístupový token:
+
+| Kontrola | Týká se | Chyba při selhání |
+| --- | --- | --- |
+| Funkce voucherů je na vašem tokenu povolena | Každého endpointu voucherů | `403` Voucher creation is not enabled for this API key |
+| `packageId` je na seznamu povolených balíčků vašeho tokenu | Pouze [Vytvoření voucherů](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+Seznam povolených balíčků přístup uděluje, nefiltruje. Token bez balíčků na seznamu nemůže vytvořit nic. Povolené balíčky si s Roamify dohodnete při zapnutí funkce. API seznam nevrací, proto si jeho kopii uchovávejte u sebe.
+
+## Vytvoření voucherů [#create-vouchers]
+Vytvoří dávku voucherů pro jeden balíček.
+
+`POST /api/esim/vouchers`. Vyžaduje váš přístupový token.
+
+| Pole těla | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Ano | Balíček eSIM, pro který se vouchery vytvoří. Musí být na seznamu povolených balíčků vašeho tokenu. |
+| `quantity` | `integer` | Ne | Počet voucherů k vytvoření, od `1` do `10`. Výchozí hodnota je `1`. |
+| `referenceId` | `string` | Ne | Vlastní identifikátor dávky. Nesmí být prázdný a nesmí se shodovat s předchozí dávkou. |
+| `notes` | `string` | Ne | Volná textová poznámka uložená u každého voucheru v dávce. Může to být prázdný řetězec. |
+
+<Callout type="warn">
+**Vždy posílejte `referenceId`.** Vytváření voucherů samo o sobě není idempotentní: opakovaný požadavek bez `referenceId` vytvoří druhou dávku. S `referenceId` vrátí opakování dávky, která již prošla, `409` a vouchery, které vytvořila, si můžete načíst pomocí [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Ukázkový požadavek [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Ukázková odpověď [#sample-response]
+Úspěšný požadavek vrací `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Pole odpovědi [#response-fields]
+
+| Pole | Typ | Popis |
+| --- | --- | --- |
+| `referenceId` | `string` | `referenceId`, které jste poslali, nebo prázdný řetězec, pokud jste žádné neposlali. |
+| `requestedQuantity` | `integer` | Kolik voucherů jste požadovali. |
+| `quantity` | `integer` | Kolik voucherů bylo skutečně vytvořeno. |
+| `vouchers` | `array` | Vytvořené vouchery. Viz [objekt voucheru](#the-voucher-object). |
+
+<Callout type="warn">
+Dávka zahrnuje několik objednávek eSIM, takže `quantity` může být nižší než `requestedQuantity`, pokud se dávka zastavila v polovině. Obě hodnoty porovnávejte u každé odpovědi. Neopakujte stejný požadavek, abyste rozdíl dorovnali: vytvořené vouchery už jsou vaše a můžete si je načíst podle `referenceId`. Chybějící počet vytvořte jako novou dávku s novým `referenceId`.
+</Callout>
+
+### Chyby [#errors]
+
+| Stavový kód HTTP | Zpráva |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Získání voucherů [#get-vouchers]
+Vypíše vaše vouchery od nejnovějšího, s volitelnými filtry.
+
+`GET /api/esim/vouchers`. Vyžaduje váš přístupový token.
+
+| Parametr dotazu | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Ne | Vrátí pouze vouchery vytvořené pod tímto `referenceId`. |
+| `status` | `string` | Ne | Vrátí pouze vouchery v tomto stavu: `ACTIVE`, `REDEEMED` nebo `CANCELLED`, velkými písmeny. Viz [stavy voucherů](#voucher-statuses). |
+| `packageId` | `string` | Ne | Vrátí pouze vouchery pro tento balíček. |
+| `limit` | `integer` | Ne | Maximální počet vrácených voucherů, alespoň `1`. |
+
+Výsledky jsou seřazeny podle `createdAt` od nejnovějšího. `limit` se uplatní až po seřazení, takže vrací nejnovější vouchery. Bez `limit` dostanete všechny odpovídající vouchery.
+
+<Callout type="info">
+Tento endpoint nepodporuje stránkování. Pokud vytváříte velké objemy, filtrujte podle `referenceId` a načítejte vždy jednu dávku.
+</Callout>
+
+### Ukázkový požadavek [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Ukázková odpověď [#sample-response-1]
+`data.referenceId` vrací `referenceId`, podle kterého jste filtrovali, nebo prázdný řetězec, pokud jste podle něj nefiltrovali.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Chyby [#errors-1]
+
+| Stavový kód HTTP | Zpráva |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Získání voucheru [#get-voucher]
+Vrací jeden voucher podle jeho ID.
+
+`GET /api/esim/voucher/{voucherId}`. Vyžaduje váš přístupový token.
+
+| Parametr cesty | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Ano | `id` voucheru. |
+
+### Ukázkový požadavek [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Ukázková odpověď [#sample-response-2]
+Tento voucher byl uplatněn, proto je `redeemedAt` nastaveno.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Chyby [#errors-2]
+Voucher, který patří jinému partnerovi, vrací `404`, nikoli `403`.
+
+| Stavový kód HTTP | Zpráva |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Získání voucheru podle kódu [#get-voucher-by-code]
+Vrací jeden voucher podle kódu, který jste rozdali. Použijte ho, když se na vás zákazník obrátí jen s kódem.
+
+`GET /api/esim/voucher/code/{code}`. Vyžaduje váš přístupový token.
+
+| Parametr cesty | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `code` | `string` | Ano | Kód voucheru. |
+
+Roamify kód před porovnáním normalizuje: ořízne bílé znaky, převede ho na velká písmena a odstraní všechny znaky, které nejsou písmeno ani číslice. `r7k2-m9qx-4b1d` a `R7K2M9QX4B1D` tedy najdou stejný voucher. Po normalizaci musí mít kód přesně **12 písmen a číslic**; cokoli jiného vrátí `404`.
+
+### Ukázkový požadavek [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Ukázková odpověď [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Chyby [#errors-3]
+
+| Stavový kód HTTP | Zpráva |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Zrušení voucheru [#revoke-voucher]
+Zruší voucher i eSIM za ním. Použijte ho pro kód, který byl odeslán omylem, unikl nebo už není potřeba.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Vyžaduje váš přístupový token. Bez těla požadavku.
+
+| Parametr cesty | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Ano | `id` voucheru, který chcete zrušit. |
+
+<Callout type="warn">
+Zrušení je trvalé: zruší kód i eSIM za ním. Zrušit lze pouze vouchery ve stavu `ACTIVE`. Voucher, který zákazník již uplatnil, nelze vzít zpět a vrací `409`.
+</Callout>
+
+### Ukázkový požadavek [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Ukázková odpověď [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Chyby [#errors-4]
+
+| Stavový kód HTTP | Zpráva |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Objekt voucheru [#the-voucher-object]
+Vytvoření voucherů, získání voucherů, získání voucheru i získání voucheru podle kódu vracejí vouchery v tomto tvaru.
+
+| Pole | Typ | Popis |
+| --- | --- | --- |
+| `id` | `string` | ID voucheru. Použijte ho se [získáním voucheru](#get-voucher) a [zrušením voucheru](#revoke-voucher). |
+| `code` | `string` | Dvanáctimístný kód, který předáte zákazníkovi. |
+| `redeemUrl` | `string` | Odkaz pro uplatnění, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Stav voucheru. Viz [stavy voucherů](#voucher-statuses). |
+| `referenceId` | `string` | `referenceId` dávky, nebo prázdný řetězec. |
+| `packageId` | `string` | Balíček eSIM, jehož hodnotu voucher představuje. |
+| `package` | `string` | Zobrazovaný název balíčku, například `1 GB - 365 Days`. |
+| `destination` | `string` | Země nebo region, které balíček pokrývá. |
+| `price` | `number` | Cena balíčku. |
+| `currency` | `string` | Měna hodnoty `price`. Vždy `USD`. |
+| `esimId` | `string` | ID eSIM za voucherem. |
+| `orderId` | `string` | ID objednávky, v rámci které byla eSIM vytvořena. |
+| `notes` | `string` | Poznámka, kterou jste u dávky uložili, nebo prázdný řetězec. |
+| `redeemedAt` | `number \| null` | Unixové časové razítko uplatnění, nebo `null`, pokud ještě nebyl uplatněn. |
+| `createdAt` | `number` | Unixové časové razítko vytvoření voucheru. |
+| `updatedAt` | `number` | Unixové časové razítko poslední změny voucheru. |
+
+## Stavy voucherů [#voucher-statuses]
+
+| Stav | Význam |
+| --- | --- |
+| `ACTIVE` | Vytvořen a dosud neuplatněn. Kód lze uplatnit a voucher můžete zrušit. |
+| `REDEEMED` | Zákazník voucher uplatnil. `redeemedAt` je nastaveno a voucher už nelze zrušit. |
+| `CANCELLED` | Voucher jste zrušili. Kód ani eSIM za ním už nefungují. |

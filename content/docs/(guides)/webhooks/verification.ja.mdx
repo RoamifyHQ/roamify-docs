@@ -1,0 +1,102 @@
+---
+title: "Webhook の検証"
+sidebarTitle: "検証"
+description: "すべての Roamify Webhook で X-Roamify-Signature ヘッダーを確認し、HTTPS と 3 秒以内の応答という要件を満たします。"
+---
+
+Webhook URL を知っていれば、誰でもそこにリクエストを送信できます。すべてのリクエストで `X-Roamify-Signature` ヘッダーを検証し、実際に Roamify から送信され、途中で改ざんされていないイベントだけを処理してください。このページでは、エンドポイントが満たすべき要件と、署名の確認方法を説明します。
+
+## エンドポイントの要件 [#pre-requisites]
+
+1. **HTTPS。** データが転送中に暗号化されるよう、Webhook エンドポイントには HTTPS でアクセスできる必要があります。
+2. **有効な SSL 証明書。** 証明書は有効で、信頼されたものである必要があります。
+3. **迅速な応答。** Webhook を受信したことを示すため、3 秒以内に `200 OK` で応答してください。その時間内にエンドポイントが応答しない場合、Roamify は間隔を徐々に広げながら最大 3 回 Webhook を再送します。
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as あなたのエンドポイント
+    R->>E: イベントを POST
+    alt 3 秒以内に 200 OK
+        E-->>R: 200 OK
+        Note over R: 配信完了、再送なし
+    else 時間内に応答なし
+        loop 最大 3 回、間隔を広げながら再送
+            R->>E: 同じイベントを再度 POST
+        end
+    end
+```
+
+再送があるため、同じイベントが複数回届くことがあります。処理は冪等にしてください。
+
+## 検証の手順 [#verification-process]
+
+`X-Roamify-Signature` は、Webhook シークレットキーを使って生のリクエスト本文から計算した HMAC-SHA256 を 16 進数でエンコードしたものです。リクエストがエンドポイントに届いたら、すぐに次の手順を行います。
+
+1. JSON を解析する前に、生のリクエスト本文をバイト列として読み取ります。
+2. `X-Roamify-Signature` ヘッダーを読み取ります。
+3. Webhook シークレットキーを使って生の本文の HMAC-SHA256 を計算し、16 進数文字列にします。
+4. 定数時間比較を使って、ヘッダーの値と比較します。
+5. 一致しない場合は、`401` などでリクエストを拒否します。一致する場合は `200 OK` を返し、イベントを処理します。
+
+<Callout type="warn">
+署名は、受信したバイト列そのものに対して計算してください。JSON を解析して再度シリアライズすると、空白やキーの順序が変わり、署名が一致しなくなることがあります。
+</Callout>
+
+### 検証コードのサンプル [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+検証、受信確認、イベントのキュー登録までを行う完全なハンドラーについては、[ハンドラーの例](/webhooks/overview#sample-webhook-flow)を参照してください。

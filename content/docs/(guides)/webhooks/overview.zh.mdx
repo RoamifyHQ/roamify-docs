@@ -1,0 +1,153 @@
+---
+title: "Webhook 概述"
+sidebarTitle: "概述"
+description: "接收 Roamify 的事件通知，涵盖 eSIM 用量、eSIM 状态变化、合作伙伴余额、联盟推广订单和退款。"
+---
+
+借助 Webhook，Roamify 可以在事件发生时主动通知您的系统，您无需轮询 API。Roamify 会向您在 Roamify 控制台中配置的 Webhook URL 发送一个 HTTPS `POST` 请求，其中包含已签名的 JSON 负载。阅读本页可了解投递的工作方式以及您的端点必须满足的要求。每个事件在“类型”下都有单独的页面。
+
+## 事件 [#events]
+
+每个负载都包含 `event_category` 和 `event_type`。请同时根据这两个字段进行路由。
+
+| 事件 | `event_category` | `event_type` | 发送时机 |
+| --- | --- | --- | --- |
+| [eSIM 状态](/webhooks/types/esim-status) | `esim` | `status` | eSIM 的状态发生变化，例如被安装或激活时。 |
+| [eSIM 用量](/webhooks/types/esim-usage) | `esim` | `usage` | 每个已激活的 eSIM 每 4 小时发送一次，并在流量用量达到 25%、50%、75%、90% 和 100% 时发送。 |
+| [合作伙伴余额](/webhooks/types/partner-balance) | `partner` | `low_balance`、`insufficient_balance`、`top_up` | 您的余额不足、某笔交易超出您的余额，或您充值时。 |
+| [联盟推广订单](/webhooks/types/affiliate-orders) | `affiliate` | `order` | 通过您的联盟推广链接产生订单时。 |
+| [退款](/webhooks/types/refund) | `refund` | `refunded`、`rejected` | Roamify 支持团队对您的某个退款申请作出处理决定时。 |
+
+我们会陆续增加新的事件。对于处理程序无法识别的 `event_category` 或 `event_type`，请确认接收并忽略，而不要拒绝。
+
+## 投递的工作方式 [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as 您的 Webhook 端点
+    participant W as 您的后台工作进程
+    Note over R: 发生事件
+    R->>E: POST 带有 X-Roamify-Signature 请求头的 JSON 负载
+    E->>E: 重新计算原始请求体的 HMAC-SHA256 并比较
+    alt 签名匹配
+        E->>W: 将事件加入队列
+        E-->>R: 在 3 秒内返回 200 OK
+        W->>W: 根据 event_category 和 event_type 处理
+    else 签名不匹配
+        E-->>R: 返回 401 并丢弃请求
+    end
+```
+
+如果您的端点未在 3 秒内响应，Roamify 会以递增的间隔最多重试 3 次。[验证](/webhooks/verification)一文详细介绍了签名校验和重试机制。
+
+## 强制要求 [#mandatory-requirements]
+
+您的 Webhook 端点必须：
+
+- **使用 HTTPS**，并具有有效的 SSL 证书。
+- **验证签名。** 每个请求都携带一个 `X-Roamify-Signature` 请求头：它是使用您的 Webhook 密钥对原始请求体计算出的 HMAC-SHA256，并以十六进制编码。请重新计算该值，如果不匹配则拒绝请求。
+- **快速响应。** 在进行任何耗时处理之前，先在 3 秒内返回 `200 OK`。
+
+## 处理程序示例 [#sample-webhook-flow]
+
+以下最简处理程序会验证签名、确认接收请求，并将实际工作交给后台任务处理。请以原始字节读取请求体。如果您先解析 JSON 再重新序列化，字节可能会发生变化，导致签名不匹配。
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## 推荐做法 [#recommended-practices]
+
+- **先确认，后处理。** 将事件放入队列并立即返回 `200 OK`。数据库写入和对其他服务的调用请放在后台工作进程中执行。
+- **做好重复投递的准备。** 重试投递的负载与原负载相同，因此请确保您的处理逻辑具备幂等性。退款事件携带一个 [`event_id`](/webhooks/types/refund#handling-duplicates)，可用于丢弃重复事件。
+- **记录每个请求**及您对其的响应，以便排查投递失败或被拒绝的问题。
+- **在工作进程中处理错误。** 在那里捕获处理失败、记录日志并发出告警，而不是让 Webhook 请求失败。
+- **测试边界情况：** 签名错误、未知的 `event_type`、下游服务响应缓慢，以及同一事件被投递两次。
+- **妥善保管密钥。** 将 Webhook 密钥存放在代码之外，例如环境变量中，并且切勿将其写入日志。

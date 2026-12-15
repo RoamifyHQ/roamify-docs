@@ -1,0 +1,153 @@
+---
+title: "API xətaları"
+description: "HTTP statusu və modul üzrə Roamify API xətaları: cavab formatları, autentifikasiya, eSIM sifarişi, geri ödəniş, vauçer və sığorta xətaları, həmçinin hansılarında təkrar cəhd etmək lazımdır."
+---
+
+Bu səhifədə Roamify API xətaları modullara görə qruplaşdırılaraq bir yerdə toplanıb. Ondan aldığınız xətanı tapmaq və növbəti addımı müəyyənləşdirmək üçün istifadə edin. Hər modul səhifəsi də öz xətalarını endpoint-lərinin yanında sadalayır.
+
+## Xətanı necə oxumalı [#reading-an-error]
+
+Hər xətanın `4xx` və ya `5xx` aralığında HTTP status kodu var. Əvvəlcə statusa görə qərar verin, mesajı isə insan üçün oxunaqlı mətn kimi qəbul edin. Gövdə üç formadan birində olur:
+
+| Forma | Nə vaxt | Nümunə |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Əksər xətalar. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | [Geri ödəniş endpoint-lərindəki](/esims/refunds#errors) bütün xətalar. `code` dəyərinə görə qərar verin. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Sorğu parametri və ya gövdə sahəsi endpoint icra olunmazdan əvvəl yoxlamadan keçmir (`400`), yaxud gözlənilməz server xətası baş verir (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Aşağıdakı cədvəllərdəki mesajlar API-nin göndərdiyi kimi, o cümlədən hərf səhvləri ilə birlikdə, dəqiq sitat gətirilib.
+
+## Hansı xətalarda təkrar cəhd etməli [#which-errors-to-retry]
+
+| HTTP | Nə deməkdir | Nə etməli |
+| --- | --- | --- |
+| `400`, `404`, `422` | Sorğunun özündə nəsə səhvdir. | Sorğunu düzəldin. Onu dəyişmədən yenidən göndərmək eyni xətanı qaytarır. |
+| `401`, `403` | Token yoxdur, etibarsızdır və ya bu əməliyyata icazəsi yoxdur. | Tokeni düzəldin və ya funksiyanı aktivləşdirmək üçün dəstəyə müraciət edin. [Autentifikasiya xətaları](#authentication-errors) bölməsinə baxın. |
+| `409` | Resurs sorğu ilə ziddiyyət təşkil edən vəziyyətdədir, məsələn, artıq istifadə olunmuş `referenceId`. | Təkrar cəhd etməzdən əvvəl mesajı oxuyun. Bu, çox vaxt əvvəlki cəhdin artıq uğurlu olduğunu bildirir. |
+| `429` | İstifadə və ya sorğu tezliyi limitinə çatmısınız. | Gözləyin, sonra gecikmə ilə (backoff) təkrar cəhd edin. |
+| `500`, `503` | Roamify tərəfində müvəqqəti nasazlıq. | Gecikmə ilə təkrar cəhd edin və problem davam edərsə dəstəklə əlaqə saxlayın. |
+| `502` | Yalnız `POST /api/insurance/apply` üçün: polisin rəsmiləşdirilməsi uğursuz oldu. | Mesaj sonra yenidən cəhd etməyin, yoxsa səyahətçi məlumatlarını yoxlamağın lazım olduğunu bildirir. Təkrar cəhd etməzdən əvvəl polisi yoxlayın. |
+
+Nəyisə yaradan sorğunu təkrarlamaq onu iki dəfə yarada bilər. Sifarişi, vauçer partiyasını və ya sığorta polisini təkrar göndərməzdən əvvəl [Təkrar cəhdlər və idempotentlik](/guides/retries-and-idempotency) səhifəsini oxuyun.
+
+## Autentifikasiya xətaları [#authentication-errors]
+
+Bunlar autentifikasiya tələb edən istənilən endpoint-dən gələ bilər. [Autentifikasiya](/authentication#response-and-error-handling) səhifəsinə baxın.
+
+| HTTP | Mesaj | Nə etməli |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | `Authorization: Bearer <token>` göndərin. Başlıq yoxdur və ya düzgün formatda deyil, yaxud token deaktiv edilib. |
+| `404` | API key not found, please make sure you have provided a valid API key | Token tanınmır. Hərf səhvlərini yoxlayın və cari tokendən istifadə edin: yenilənmiş token dərhal işləməyi dayandırır. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Token etibarlıdır, lakin bu endpoint-dən istifadəyə icazəsi yoxdur. İcazəsi olmalıdırsa, dəstəklə əlaqə saxlayın. |
+| `429` | API key usage exceeded or rate limited, please try again later | Gözləyin, sonra gecikmə ilə təkrar cəhd edin. |
+
+## eSIM sifarişi xətaları [#esim-order-errors]
+
+[Sifarişlər](/esims/orders) bölməsindən: `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` və `GET /api/esim/order`.
+
+| HTTP | Mesaj |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Səyahətin başlama tarixi xətası `startDate` qəbul edə bilməyən ani sifarişdən gəlir. Bu anda sifariş artıq yaradılıb, ona görə də cavab həmçinin `orderId`, `referenceId` və ipucu olan `recovery` obyekti daşıyır. Yenidən sifariş vermək əvəzinə eSIM-i [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) və `startDate` ilə yaradın.
+
+## Geri ödəniş xətaları [#refund-errors]
+
+[Geri ödənişlər](/esims/refunds#errors) bölməsindən. `code` dəyərinə görə qərar verin.
+
+| HTTP | `code` | Mənası |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parametr yoxdur və ya etibarsızdır. Məsələn, `iccid` və `esimId`-nin hər ikisi verilib və ya heç biri verilməyib, 20-dən çox toplu qeyd var, yaxud `limit` etibarsızdır. |
+| `400` | `REFUND_INVALID_REASON` | `reason` dəstəklənən səbəblərdən biri deyil. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` dəyəri `OTHER`-dir, lakin ən azı 10 simvoldan ibarət `notes` yoxdur. |
+| `404` | `ESIM_NOT_FOUND` | Hesabınızda həmin `iccid` və ya `esimId` ilə eSIM yoxdur. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | `refundId`, `esimId` və ya `iccid` ilə uyğun gələn sorğu yoxdur. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM-in artıq açıq sorğusu var. Gövdə onun `refundId` dəyərini daşıyır. |
+| `409` | `REFUND_INVALID_STATUS` | Yalnız `PENDING` statuslu sorğu ləğv edilə bilər. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM üçün geri ödəniş mümkün deyil. `reasons` səbəbləri sadalayır, məsələn, `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Yalnız `esim` dəstəklənir. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Müvəqqəti nasazlıq. Sonra yenidən cəhd edin. |
+
+Geri ödəniş endpoint-lərindəki autentifikasiya xətaları da `code` daşıyır: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` və ya `API_KEY_USAGE_EXCEEDED`.
+
+## Vauçer xətaları [#voucher-errors]
+
+[Vauçerlər](/esims/vouchers) bölməsindən. Vauçer endpoint-ləri seçilmiş partnyorlar üçün hər giriş tokeni üzrə aktivləşdirilir.
+
+| HTTP | Mesaj | Endpoint-lər |
+| --- | --- | --- |
+| `400` | "packageId" is required | Vauçer yaratmaq |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Vauçer yaratmaq |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Vauçer yaratmaq |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Vauçerlərin siyahısı |
+| `400` | "limit" must be greater than or equal to 1 | Vauçerlərin siyahısı |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Bütün vauçer endpoint-ləri |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Bütün vauçer endpoint-ləri |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Vauçer yaratmaq |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Əldə etmək, kod üzrə əldə etmək, ləğv etmək |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Vauçer yaratmaq |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Ləğv etmək |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Ləğv etmək |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Bütün vauçer endpoint-ləri |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Vauçer yaratmaq |
+
+Dırnaq işarələri içindəki `400` mesajları yoxlama xətalarıdır, ona görə də onlar `error` sahəsində gəlir. Başqa partnyora məxsus vauçer `403` deyil, `404` qaytarır.
+
+## Sığorta xətaları [#insurance-errors]
+
+[Sığorta sifarişləri](/insurance/orders#errors), [polislər](/insurance/policies#errors) və [paketlər](/insurance/packages#errors) bölmələrindən. Sığorta Səudiyyə Ərəbistanının vətəndaşı və ya rezidenti olan səyahətçilər üçün mövcuddur.
+
+### Sifarişlər [#orders]
+
+| HTTP | Mesaj |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+eSIM sifarişinin ID-si sığorta sifarişi endpoint-ində, sifariş mövcud olsa belə, `404` qaytarır.
+
+### Polislərin rəsmiləşdirilməsi və oxunması [#applying-and-reading-policies]
+
+| HTTP | Mesaj |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Başqa partnyora məxsus polis `403` deyil, `404` qaytarır.
+
+### Paketlər [#packages]
+
+| HTTP | Mesaj |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

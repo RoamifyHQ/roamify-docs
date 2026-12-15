@@ -1,0 +1,276 @@
+---
+title: "Yfirlit yfir Insurance API"
+sidebarTitle: "Yfirlit"
+description: "Hvernig Insurance API frá Roamify virkar: skoðaðu tryggingavörur, taktu frá tryggingar með pöntun og gefðu svo hverja tryggingu út á nafngreindan ferðalang."
+---
+
+Insurance API gerir þér kleift að selja ferðatryggingar samhliða eSIM. Lestu þessa síðu fyrst: hún útskýrir hvernig tryggingar eru frábrugðnar eSIM og fer í gegnum heildstæða samþættingu, frá því að finna pakka til þess að senda viðskiptavininum trygginguna.
+
+<Callout type="warn">
+**Skilyrði: aðeins ríkisborgarar og íbúar Sádi-Arabíu.** Þú mátt aðeins selja tryggingapakka ferðalöngum sem eru ríkisborgarar eða íbúar Sádi-Arabíu. Athuganir Roamify á beiðnum eru rýmri en athuganir tryggingafélagsins, svo ferðalangur sem uppfyllir ekki skilyrðin getur staðist staðfestingu á `POST /api/insurance/apply` en samt verið hafnað þegar tryggingin er gefin út.
+</Callout>
+
+## Hvað Insurance API nær yfir [#roamify-insurance-overview]
+
+<Cards>
+<Card title="Lönd" href="/insurance/countries">Listi yfir löndin sem tryggingavörulistinn nær yfir.</Card>
+<Card title="Pakkar" href="/insurance/packages">Skoðaðu tryggingavörur og upplýsingarnar um ferðalang sem hver þeirra krefst.</Card>
+<Card title="Pantanir" href="/insurance/orders">Taktu frá tryggingar og fylgstu með tryggingapöntunum þínum.</Card>
+<Card title="Tryggingar" href="/insurance/policies">Gefðu út frátekna tryggingu fyrir ferðalang og athugaðu stöðu hennar.</Card>
+</Cards>
+
+## Hvernig tryggingar eru frábrugðnar eSIM [#how-insurance-differs-from-esims]
+Ef þú hefur þegar samþætt eSIM API virka þrjú atriði öðruvísi:
+
+1. **Pöntun og útgáfa eru aðskilin skref.** `POST /api/insurance/order` tekur frá eina tryggingu fyrir hverja einingu af `quantity` og skilar `policyId` fyrir hverja. Tryggingin er aðeins gefin út þegar þú kallar á `POST /api/insurance/apply` með upplýsingum ferðalangsins.
+2. **Þú safnar upplýsingum um ferðalanginn fyrir útgáfu.** Hver pakki hefur `requirements`-hlut sem telur upp reitina um ferðalanginn sem þú verður að safna. Sjá [Tryggingar](/insurance/policies).
+3. **Vörulistarnir tveir blandast ekki.** Hvert `packageId` fyrir tryggingar byrjar á `insurance-`. Þú getur ekki pantað tryggingapakka í gegnum `POST /api/esim/order`, né eSIM-pakka í gegnum `POST /api/insurance/order`.
+
+## Ferlið í hnotskurn [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as Appið þitt
+    participant R as Roamify
+    participant T as Ferðalangur
+    App->>R: GET /api/insurance/packages
+    R-->>App: Pakkar, hver með sínum kröfum
+    App->>T: Safna nauðsynlegum upplýsingum um ferðalanginn
+    App->>R: POST /api/insurance/order
+    R-->>App: Pöntun með einu policyId fyrir hverja tryggingu
+    App->>R: POST /api/insurance/apply
+    R-->>App: Útgefin trygging með policyLink
+    App->>T: Senda policyLink
+```
+
+## Skref samþættingar [#recommended-steps-to-use-insurance-api]
+Hvert skref vísar á tilvísunarsíðu sína, sem hefur öll skemu beiðna og svara.
+
+### 1. Fáðu aðgangslykil [#step-1-authentication]
+Allar beiðnir nema landalistinn krefjast aðgangslykilsins þíns. Fáðu hann úr [Partner Portal](https://partner.getroamify.com/sign-in), þar sem hann kallast API Key. Ef þú ert ekki með reikning skaltu [skrá þig](https://partner.getroamify.com/sign-up) eða hafa samband við [support@getroamify.com](mailto:support@getroamify.com).
+
+Sendu lykilinn sem Bearer-tóka í hausnum `Authorization`. Sjá [Auðkenning](/authentication).
+
+### 2. Fáðu lista yfir studd lönd [#step-2-get-supported-countries]
+Kallaðu á `GET /api/insurance/countries` til að sjá hvaða lönd tryggingavörulistinn nær yfir. Þessi endapunktur krefst ekki aðgangslykils.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Sjá [Lönd](/insurance/countries) fyrir alla tilvísunina.
+
+### 3. Finndu pakka [#step-3-get-insurance-packages]
+Kallaðu á `GET /api/insurance/packages` til að fá lista yfir tryggingapakka. Til að sía eftir landi skaltu nota gildi úr skrefi 2: `name` landsins sem `country`, eða `code` þess sem `countryCode`. Þú getur einnig síað eftir `geography`, `day` og `packageId`.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+Lestu `requirements`-hlutinn á pakkanum sem þú ætlar að selja. Hann segir þér hvaða upplýsingum um ferðalanginn þú þarft að safna áður en þú getur gefið trygginguna út í skrefi 5.
+</Callout>
+
+Sjá [Pakkar](/insurance/packages) fyrir alla tilvísunina.
+
+### 4. Taktu frá tryggingar með pöntun [#step-4-submit-an-insurance-order]
+Kallaðu á `POST /api/insurance/order` til að taka frá tryggingar. Pöntunin er gjaldfærð á inneign samstarfsaðila.
+
+| Reitur í meginmáli | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `items` | `array` | Já | Pakkarnir sem á að panta, að minnsta kosti eitt atriði. |
+| `items[].packageId` | `string` | Já | Auðkenni tryggingapakkans. Verður að byrja á `insurance-`. |
+| `items[].quantity` | `integer` | Já | Hversu margar tryggingar á að taka frá fyrir þennan pakka, að minnsta kosti `1`. Pöntun getur innihaldið allt að 5 tryggingar samtals. |
+| `referenceId` | `string` | Nei | Þitt eigið tilvísunarauðkenni fyrir pöntunina. Má ekki vera það sama og í einni af fyrri pöntunum þínum. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Svarið hefur eitt atriði fyrir hverja frátekna tryggingu, hvert með sitt eigið `policyId`. `quantity` upp á `2` skilar tveimur atriðum með tveimur mismunandi `policyId`-gildum. Sjá [Pantanir](/insurance/orders) fyrir alla tilvísunina.
+
+### 5. Gefðu út hverja tryggingu [#step-5-apply-insurance]
+Frátekin trygging hefur engan ferðalang enn. Til að gefa hana út skaltu kalla á `POST /api/insurance/apply` með `policyId` úr skrefi 4 og upplýsingum ferðalangsins.
+
+| Reitur í meginmáli | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `policyId` | `string` | Já | Auðkenni fráteknu tryggingarinnar. |
+| `startDate` | `string` | Já | Upphafsdagur tryggingaverndar, `DD/MM/YYYY`. |
+| `endDate` | `string` | Já | Lokadagur tryggingaverndar, `DD/MM/YYYY`. |
+| `mobile` | `string` | Já | Farsímanúmer ferðalangsins: 8 til 15 tölustafir á alþjóðlegu sniði, án `+` í byrjun. |
+| `email` | `string` | Já | Netfang ferðalangsins. |
+| `insurer` | `object` | Já | Aðaltryggði ferðalangurinn. `firstName`, `lastName` og `nationality` eru alltaf skyldureitir. `dateOfBirth`, `idNumber` og `passportNumber` eru skyldureitir þegar `requirements` pakkans krefjast þeirra. |
+
+<Callout type="warn">
+Tryggingavernd getur ekki hafist í dag. `startDate` verður að vera að minnsta kosti 1 degi fram í tímann, `endDate` verður að vera á eftir `startDate` og tímabilið verður að rúmast innan þeirra daga sem pakkinn nær yfir.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Ef útgáfan tekst er svarið útgefna tryggingin. `policy`-hlutur hennar inniheldur tryggingarnúmer tryggingafélagsins, `policyNo`, og `policyLink` sem þú getur sent viðskiptavininum. Sjá [Tryggingar](/insurance/policies) fyrir alla tilvísunina, þar á meðal [hvaða reitir um ferðalang eru skyldureitir](/insurance/policies#which-traveller-fields-are-required).
+
+### 6. Athugaðu trygginguna [#step-6-get-policy]
+Kallaðu á `GET /api/insurance/policy` með `policyId` til að lesa núverandi stöðu tryggingar.
+
+<Callout type="info">
+Ef `POST /api/insurance/apply` skilar `409` sem segir að verið sé að gefa trygginguna út skaltu ekki kalla aftur á apply. Kallaðu reglulega á `GET /api/insurance/policy?policyId=...` þar til `status` er `ISSUED`.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Sjá [Tryggingar](/insurance/policies) fyrir alla tilvísunina og lista yfir [stöður trygginga](/insurance/policies#policy-statuses).
+
+## Fáðu aðstoð [#the-end]
+Þar með er samþættingunni lokið. Ef þú hefur spurningar, hafðu samband við [support@getroamify.com](mailto:support@getroamify.com).

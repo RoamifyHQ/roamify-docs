@@ -1,3 +1,4 @@
+import { uiOf } from '@/lib/i18n/ui';
 import { footerMarkdownPages, site } from '../site.config.mjs';
 
 // Plain links to the machine-readable files: useful to people, and a discovery path for crawlers that
@@ -13,12 +14,13 @@ const aiFiles = [
   })),
 ];
 
-export function Footer() {
+export function Footer({ lang = 'en' }: { lang?: string }) {
+  const heading = uiOf(lang)['site.aiFiles'];
   return (
     <footer className="border-t bg-fd-card text-fd-card-foreground">
       <div className="mx-auto flex w-full max-w-(--fd-layout-width) flex-col items-start gap-6 px-6 py-10">
-        <nav aria-label="Files for AI agents">
-          <h2 className="mb-3 text-sm font-semibold">Files for AI agents</h2>
+        <nav aria-label={heading}>
+          <h2 className="mb-3 text-sm font-semibold">{heading}</h2>
           <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
             {aiFiles.map((file) => (
               <li key={file.href}>

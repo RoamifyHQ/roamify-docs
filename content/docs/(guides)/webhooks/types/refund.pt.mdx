@@ -1,0 +1,131 @@
+---
+title: "Evento de reembolso"
+sidebarTitle: "Reembolso"
+description: "O evento de webhook de reembolso: enviado quando o suporte da Roamify reembolsa ou rejeita uma das suas solicitações de reembolso de eSIM."
+---
+
+<Callout type="info">
+Veja o schema completo do payload deste evento na referência da API: [Evento de reembolso](/api-reference/webhooks/refund/).
+</Callout>
+
+O evento de reembolso avisa quando o suporte da Roamify tomou uma decisão sobre uma das suas [solicitações de reembolso](/esims/refunds), para que você não precise consultar [`GET /api/refund`](/esims/refunds#get-a-refund-request) repetidamente.
+
+<Callout type="warn">
+Configure a URL do seu webhook no painel da Roamify antes de depender deste evento e [verifique a assinatura](/webhooks/verification) de cada requisição.
+</Callout>
+
+## Visão geral [#overview]
+
+`event_category` é `refund`. `event_type` informa a decisão:
+
+| `event_type` | Significado |
+| --- | --- |
+| `refunded` | A solicitação foi aprovada e o reembolso foi concluído. |
+| `rejected` | A solicitação foi rejeitada. `rejection_reason` informa o motivo. |
+
+Nenhum evento é enviado quando uma solicitação é criada, aprovada para processamento ou cancelada.
+
+## Payload do evento [#event-payload]
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `event_id` | string | Um ID estável para este evento, no formato `rfd_{refund_id}_{event_type}`. É o mesmo toda vez que o mesmo evento é entregue. |
+| `event_category` | string | Sempre `refund`. |
+| `event_type` | string | `refunded` ou `rejected`. |
+| `data.timestamp` | number | Quando o evento foi enviado, como timestamp Unix em segundos. |
+| `data.refund_id` | string | O ID da solicitação de reembolso. |
+| `data.status` | string | O status da solicitação: `REFUNDED` ou `REJECTED`. |
+| `data.product_type` | string | O produto reembolsado. Por enquanto, sempre `esim`. |
+| `data.esim_id` | string | O ID único do eSIM. |
+| `data.iccid` | string | O ICCID do eSIM, ou uma string vazia se o eSIM nunca foi resgatado. |
+| `data.reference_id` | string | O `referenceId` do pedido, ou uma string vazia. |
+| `data.order_id` | string | O ID do pedido ao qual o eSIM pertence. |
+| `data.reason` | string | O [motivo do reembolso](/esims/refunds#refund-reasons) que você informou. |
+| `data.amount` | number ou null | O valor reembolsado, em `currency`. `null` para `rejected`. |
+| `data.currency` | string ou null | A moeda de `amount`. `null` para `rejected`. |
+| `data.balance_credit_usd` | number ou null | O valor creditado ao seu saldo em USD, quando o pedido foi pago com o seu saldo. Caso contrário, `null`. |
+| `data.transaction_id` | string ou null | O ID do estorno do pagamento. `null` para `rejected`. |
+| `data.payment_method` | string ou null | Como o pedido foi pago, em minúsculas. `null` para `rejected`. |
+| `data.rejection_reason` | string ou null | Por que o suporte rejeitou a solicitação, apenas para `rejected`. Caso contrário, `null`. |
+| `data.rejection_note` | string ou null | A explicação do suporte, apenas para `rejected`, quando informada. Caso contrário, `null`. |
+| `data.requested_at` | number | Quando a solicitação foi criada, como timestamp Unix em segundos. |
+| `data.processed_at` | number ou null | Quando a solicitação foi decidida, como timestamp Unix em segundos, ou `null`. |
+
+## Exemplos de payload [#example-payloads]
+
+Uma solicitação reembolsada:
+
+```json
+{
+  "event_id": "rfd_9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11_refunded",
+  "event_type": "refunded",
+  "event_category": "refund",
+  "data": {
+    "timestamp": 1762571000,
+    "refund_id": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "REFUNDED",
+    "product_type": "esim",
+    "esim_id": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+    "iccid": "8935303411619613",
+    "reference_id": "ref_1234567890",
+    "order_id": "ee9357c2-0000-0000-0000-000000000000",
+    "reason": "UNABLE_TO_INSTALL",
+    "amount": 1.39,
+    "currency": "USD",
+    "balance_credit_usd": 1.39,
+    "transaction_id": "rf_0000000000",
+    "payment_method": "balance",
+    "rejection_reason": null,
+    "rejection_note": null,
+    "requested_at": 1762570000,
+    "processed_at": 1762570990
+  }
+}
+```
+
+Uma solicitação rejeitada:
+
+```json
+{
+  "event_id": "rfd_2b1d7e40-0000-0000-0000-000000000000_rejected",
+  "event_type": "rejected",
+  "event_category": "refund",
+  "data": {
+    "timestamp": 1762571000,
+    "refund_id": "2b1d7e40-0000-0000-0000-000000000000",
+    "status": "REJECTED",
+    "product_type": "esim",
+    "esim_id": "c2a9cdae-430e-4251-bf65-a84df4562ed9",
+    "iccid": "8991234567890123456",
+    "reference_id": "",
+    "order_id": "ee9357c2-0000-0000-0000-000000000000",
+    "reason": "CUSTOMER_REQUEST",
+    "amount": null,
+    "currency": null,
+    "balance_credit_usd": null,
+    "transaction_id": null,
+    "payment_method": null,
+    "rejection_reason": "DATA_USED",
+    "rejection_note": null,
+    "requested_at": 1762570000,
+    "processed_at": 1762570990
+  }
+}
+```
+
+## Tratamento de duplicatas [#handling-duplicates]
+
+O mesmo evento pode ser entregue mais de uma vez, por exemplo, quando a Roamify repete uma entrega, quando o suporte o reenvia ou após a recuperação de uma falha. Armazene o `event_id` de cada evento que você processar e ignore qualquer evento cujo `event_id` você já tenha visto.
+
+## Resposta obrigatória [#mandatory-response]
+
+Responda com `200 OK` em até 3 segundos e depois processe o evento em segundo plano. Se o seu endpoint não responder a tempo, a Roamify reenvia o webhook até 3 vezes, em intervalos crescentes. Consulte os [requisitos de webhook](/webhooks/overview#mandatory-requirements).
+
+### Exemplo de resposta [#response-example]
+
+```json
+{
+  "code": 200,
+  "status": "success"
+}
+```

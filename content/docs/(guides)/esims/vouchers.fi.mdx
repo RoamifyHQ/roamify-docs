@@ -1,0 +1,520 @@
+---
+title: "eSIM API: voucherit"
+sidebarTitle: "Voucherit"
+description: "Luo eriä lunastettavia voucher-koodeja, joista kukin antaa yhden eSIMin sen lunastajalle. Saatavilla valituille kumppaneille, otetaan käyttöön käyttöoikeustunnuskohtaisesti."
+---
+
+Käytä vouchereita, kun haluat antaa eSIMejä tietämättä, kuka niitä käyttää. Luot erän koodeja, jaat ne haluamallasi tavalla, ja jokaisesta koodista tulee yksi eSIM sen lunastajalle.
+
+<Callout type="idea">
+Kokeile näitä pyyntöjä suoraan API-viitteessä omalla käyttöoikeustunnuksellasi:
+
+- [Luo voucherit](/api-reference/vouchers/create-vouchers/)
+- [Hae voucherit](/api-reference/vouchers/list-vouchers/)
+- [Hae voucher](/api-reference/vouchers/get-voucher/)
+- [Hae voucher koodin perusteella](/api-reference/vouchers/get-voucher-by-code/)
+- [Mitätöi voucher](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Vain valituille kumppaneille.** Voucher-päätepisteet eivät kuulu tavalliseen kumppani-API:in. Roamify ottaa ne käyttöön käyttöoikeustunnuskohtaisesti (Partner Portalissa tunnuksen nimi on API Key), ja samalla määritetään sallittujen luettelo niistä paketeista, joille kyseinen tunnus saa luoda vouchereita. Jos ominaisuutta ei ole otettu käyttöön tunnuksellesi, jokainen tämän sivun päätepiste palauttaa `403`. Ota yhteyttä osoitteeseen [support@getroamify.com](mailto:support@getroamify.com), niin ominaisuus otetaan käyttöön.
+</Callout>
+
+## Miten voucherit toimivat [#how-vouchers-work]
+Voucher on lunastettava koodi, jonka arvo on yksi eSIM. Toisin kuin [tilausta](/esims/orders), voucheria ei sidota matkustajaan sitä luotaessa. Luot erän, jaat koodit (lahjakortit, kampanjat, hotellin sisäänkirjautuminen, asiakastuen hyvityseleet), ja koodin lunastaja saa eSIMin.
+
+Roamify luo jokaisen voucherin taustalla olevan eSIMin voucheria luotaessa, joten erän enimmäiskoko on 10 voucheria. Jokaisella voucherilla on `code` ja muotoa `https://www.getroamify.com/voucher/{code}` oleva `redeemUrl`. Anna asiakkaallesi koodi, jos hän kirjoittaa sen, tai URL, jos lähetät linkin.
+
+```mermaid
+sequenceDiagram
+    participant App as Sovelluksesi
+    participant R as Roamify
+    participant C as Asiakas
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Voucherit, joissa code ja redeemUrl
+    App->>C: Lähetä code tai redeemUrl
+    C->>R: Lunastaa Roamifyn verkkosivustolla
+    Note over R: Voucherin tilaksi tulee REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Voucher ja sen nykyinen tila
+```
+
+## Käyttöoikeusvaatimukset [#access-requirements]
+Voucher-pyynnöille tehdään kaksi tarkistusta, jotka molemmat on sidottu käyttöoikeustunnukseesi:
+
+| Tarkistus | Koskee | Virhe, kun tarkistus epäonnistuu |
+| --- | --- | --- |
+| Voucher-ominaisuus on otettu käyttöön tunnuksellesi | Jokaista voucher-päätepistettä | `403` Voucher creation is not enabled for this API key |
+| `packageId` on tunnuksesi sallittujen luettelossa | Vain kohtaa [Luo voucherit](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+Sallittujen luettelo myöntää käyttöoikeuden; se ei suodata. Tunnus, jonka luettelossa ei ole paketteja, ei voi luoda mitään. Sovit sallituista paketeista Roamifyn kanssa, kun ominaisuus otetaan käyttöön. API ei palauta luetteloa, joten säilytä kopio omalla puolellasi.
+
+## Luo voucherit [#create-vouchers]
+Luo voucher-erän yhdelle paketille.
+
+`POST /api/esim/vouchers`. Vaatii käyttöoikeustunnuksesi.
+
+| Rungon kenttä | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Kyllä | eSIM-paketti, jolle vouchereita luodaan. Sen on oltava tunnuksesi sallittujen luettelossa. |
+| `quantity` | `integer` | Ei | Kuinka monta voucheria luodaan, `1`–`10`. Oletus on `1`. |
+| `referenceId` | `string` | Ei | Erän oma tunnisteesi. Se ei saa olla tyhjä, eikä se saa olla sama kuin aiemman erän. |
+| `notes` | `string` | Ei | Vapaamuotoinen huomautus, joka tallennetaan erän jokaiseen voucheriin. Voi olla tyhjä merkkijono. |
+
+<Callout type="warn">
+**Lähetä aina `referenceId`.** Voucherien luonti ei itsessään ole idempotenttia: uudelleen yritetty pyyntö ilman `referenceId`-arvoa luo toisen erän. Kun `referenceId` on mukana, jo läpi menneen erän toisto palauttaa `409`, ja voit hakea sen luomat voucherit kutsulla [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Esimerkkipyyntö [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Esimerkkivastaus [#sample-response]
+Onnistunut pyyntö palauttaa `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Vastauksen kentät [#response-fields]
+
+| Kenttä | Tyyppi | Kuvaus |
+| --- | --- | --- |
+| `referenceId` | `string` | Lähettämäsi `referenceId` tai tyhjä merkkijono, jos et lähettänyt sitä. |
+| `requestedQuantity` | `integer` | Kuinka monta voucheria pyysit. |
+| `quantity` | `integer` | Kuinka monta voucheria todella luotiin. |
+| `vouchers` | `array` | Luodut voucherit. Katso [voucher-objekti](#the-voucher-object). |
+
+<Callout type="warn">
+Erä koostuu useista eSIM-tilauksista, joten `quantity` voi olla pienempi kuin `requestedQuantity`, jos erä pysähtyi kesken. Vertaa näitä kahta jokaisessa vastauksessa. Älä yritä samaa pyyntöä uudelleen erotuksen kattamiseksi: luodut voucherit ovat jo sinun, ja voit hakea ne `referenceId`-arvolla. Luo puuttuvat uutena eränä uudella `referenceId`-arvolla.
+</Callout>
+
+### Virheet [#errors]
+
+| HTTP-tila | Viesti |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Hae voucherit [#get-vouchers]
+Listaa voucherisi uusimmasta alkaen valinnaisin suodattimin.
+
+`GET /api/esim/vouchers`. Vaatii käyttöoikeustunnuksesi.
+
+| Kyselyparametri | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Ei | Palauttaa vain tällä `referenceId`-arvolla luodut voucherit. |
+| `status` | `string` | Ei | Palauttaa vain voucherit, joilla on tämä tila: `ACTIVE`, `REDEEMED` tai `CANCELLED`, isoin kirjaimin. Katso [voucherien tilat](#voucher-statuses). |
+| `packageId` | `string` | Ei | Palauttaa vain tämän paketin voucherit. |
+| `limit` | `integer` | Ei | Palautettavien voucherien enimmäismäärä, vähintään `1`. |
+
+Tulokset lajitellaan `createdAt`-arvon mukaan uusimmasta alkaen. `limit` sovelletaan lajittelun jälkeen, joten se palauttaa uusimmat voucherit. Ilman `limit`-arvoa saat kaikki hakua vastaavat voucherit.
+
+<Callout type="info">
+Tätä päätepistettä ei sivuteta. Jos luot suuria määriä, suodata `referenceId`-arvolla lukeaksesi yhden erän kerrallaan.
+</Callout>
+
+### Esimerkkipyyntö [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Esimerkkivastaus [#sample-response-1]
+`data.referenceId` toistaa `referenceId`-arvon, jolla suodatit, tai on tyhjä merkkijono, jos et suodattanut sillä.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Virheet [#errors-1]
+
+| HTTP-tila | Viesti |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Hae voucher [#get-voucher]
+Palauttaa yhden voucherin sen tunnisteen perusteella.
+
+`GET /api/esim/voucher/{voucherId}`. Vaatii käyttöoikeustunnuksesi.
+
+| Polkuparametri | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Kyllä | Voucherin `id`. |
+
+### Esimerkkipyyntö [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Esimerkkivastaus [#sample-response-2]
+Tämä voucher on lunastettu, joten `redeemedAt` on asetettu.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Virheet [#errors-2]
+Toiselle kumppanille kuuluva voucher palauttaa `404`, ei `403`.
+
+| HTTP-tila | Viesti |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Hae voucher koodin perusteella [#get-voucher-by-code]
+Palauttaa yhden voucherin jakamasi koodin perusteella. Käytä tätä, kun asiakas ottaa sinuun yhteyttä pelkän koodin kanssa.
+
+`GET /api/esim/voucher/code/{code}`. Vaatii käyttöoikeustunnuksesi.
+
+| Polkuparametri | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `code` | `string` | Kyllä | Voucher-koodi. |
+
+Roamify normalisoi koodin ennen vertailua: se poistaa tyhjät merkit alusta ja lopusta, muuntaa koodin isoiksi kirjaimiksi ja poistaa kaikki merkit, jotka eivät ole kirjaimia tai numeroita. Siksi `r7k2-m9qx-4b1d` ja `R7K2M9QX4B1D` löytävät saman voucherin. Normalisoinnin jälkeen koodin on oltava täsmälleen **12 kirjainta ja numeroa**; mikä tahansa muu palauttaa `404`.
+
+### Esimerkkipyyntö [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Esimerkkivastaus [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Virheet [#errors-3]
+
+| HTTP-tila | Viesti |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Mitätöi voucher [#revoke-voucher]
+Peruuttaa voucherin ja sen taustalla olevan eSIMin. Käytä tätä koodiin, joka on lähetetty vahingossa, on vuotanut tai jota ei enää tarvita.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Vaatii käyttöoikeustunnuksesi. Ei pyynnön runkoa.
+
+| Polkuparametri | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Kyllä | Mitätöitävän voucherin `id`. |
+
+<Callout type="warn">
+Mitätöinti on pysyvä: se peruuttaa sekä koodin että sen taustalla olevan eSIMin. Voit mitätöidä vain `ACTIVE`-tilassa olevia vouchereita. Voucheria, jonka asiakas on jo lunastanut, ei voi ottaa takaisin, ja yritys palauttaa `409`.
+</Callout>
+
+### Esimerkkipyyntö [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Esimerkkivastaus [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Virheet [#errors-4]
+
+| HTTP-tila | Viesti |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Voucher-objekti [#the-voucher-object]
+Voucherien luonti, voucherien haku, voucherin haku ja voucherin haku koodin perusteella palauttavat kaikki voucherit tässä muodossa.
+
+| Kenttä | Tyyppi | Kuvaus |
+| --- | --- | --- |
+| `id` | `string` | Voucherin tunniste. Käytä sitä kohdissa [Hae voucher](#get-voucher) ja [Mitätöi voucher](#revoke-voucher). |
+| `code` | `string` | 12-merkkinen koodi, jonka annat asiakkaallesi. |
+| `redeemUrl` | `string` | Lunastuslinkki, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Voucherin tila. Katso [voucherien tilat](#voucher-statuses). |
+| `referenceId` | `string` | Erän `referenceId` tai tyhjä merkkijono. |
+| `packageId` | `string` | eSIM-paketti, jonka arvoinen voucher on. |
+| `package` | `string` | Paketin näyttönimi, esimerkiksi `1 GB - 365 Days`. |
+| `destination` | `string` | Maa tai alue, jonka paketti kattaa. |
+| `price` | `number` | Paketin hinta. |
+| `currency` | `string` | `price`-arvon valuutta. Aina `USD`. |
+| `esimId` | `string` | Voucherin taustalla olevan eSIMin tunniste. |
+| `orderId` | `string` | Sen tilauksen tunniste, jonka alla eSIM luotiin. |
+| `notes` | `string` | Erään tallentamasi huomautus tai tyhjä merkkijono. |
+| `redeemedAt` | `number \| null` | Lunastuksen Unix-aikaleima tai `null`, jos voucheria ei ole vielä lunastettu. |
+| `createdAt` | `number` | Voucherin luontihetken Unix-aikaleima. |
+| `updatedAt` | `number` | Voucherin viimeisimmän muutoksen Unix-aikaleima. |
+
+## Voucherien tilat [#voucher-statuses]
+
+| Tila | Merkitys |
+| --- | --- |
+| `ACTIVE` | Luotu eikä vielä lunastettu. Koodin voi lunastaa, ja voit mitätöidä voucherin. |
+| `REDEEMED` | Asiakas on lunastanut voucherin. `redeemedAt` on asetettu, etkä voi enää mitätöidä sitä. |
+| `CANCELLED` | Mitätöit voucherin. Koodi ja sen taustalla oleva eSIM eivät enää toimi. |

@@ -1,0 +1,153 @@
+---
+title: "ข้อผิดพลาดของ API"
+description: "ข้อผิดพลาดของ Roamify API แยกตาม HTTP status และโมดูล: รูปแบบการตอบกลับ ข้อผิดพลาดด้านการยืนยันตัวตน คำสั่งซื้อ eSIM การคืนเงิน วอเชอร์ และประกันภัย และข้อผิดพลาดที่ควรลองใหม่"
+---
+
+หน้านี้รวบรวมข้อผิดพลาดของ Roamify API ไว้ในที่เดียว โดยจัดกลุ่มตามโมดูล ใช้หน้านี้เพื่อค้นหาข้อผิดพลาดที่คุณได้รับและตัดสินใจว่าจะทำอะไรต่อ หน้าของแต่ละโมดูลยังแสดงข้อผิดพลาดไว้ข้าง endpoint ของโมดูลนั้นด้วย
+
+## การอ่านข้อผิดพลาด [#reading-an-error]
+
+ข้อผิดพลาดทุกรายการมี HTTP status code ในช่วง `4xx` หรือ `5xx` ให้แยกการทำงานตาม status ก่อน และถือว่าข้อความเป็นข้อความสำหรับให้คนอ่าน body มีรูปแบบใดรูปแบบหนึ่งในสามแบบ:
+
+| รูปแบบ | เมื่อ | ตัวอย่าง |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | ข้อผิดพลาดส่วนใหญ่ | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | ทุกข้อผิดพลาดของ [endpoint การคืนเงิน](/esims/refunds#errors) ให้แยกการทำงานตาม `code` | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | query parameter หรือฟิลด์ใน body ไม่ผ่านการตรวจสอบก่อนที่ endpoint จะทำงาน (`400`) หรือเกิดข้อผิดพลาดของเซิร์ฟเวอร์ที่ไม่คาดคิด (`500`) | `{ "error": "\"packageId\" is required" }` |
+
+ข้อความในตารางด้านล่างยกมาตรงตามที่ API ส่งทุกประการ รวมถึงคำที่สะกดผิดด้วย
+
+## ข้อผิดพลาดที่ควรลองใหม่ [#which-errors-to-retry]
+
+| HTTP | ความหมาย | สิ่งที่ต้องทำ |
+| --- | --- | --- |
+| `400`, `404`, `422` | คำขอมีปัญหา | แก้ไขคำขอ การส่งซ้ำโดยไม่เปลี่ยนแปลงจะได้ข้อผิดพลาดเดิม |
+| `401`, `403` | ไม่มี token, token ไม่ถูกต้อง หรือไม่ได้รับอนุญาตให้ทำสิ่งนี้ | แก้ไข token หรือขอให้ฝ่ายสนับสนุนเปิดใช้ฟีเจอร์ ดู [ข้อผิดพลาดด้านการยืนยันตัวตน](#authentication-errors) |
+| `409` | ทรัพยากรอยู่ในสถานะที่ขัดแย้งกับคำขอ เช่น `referenceId` ที่ถูกใช้ไปแล้ว | อ่านข้อความก่อนลองใหม่ มักหมายความว่าความพยายามครั้งก่อนสำเร็จไปแล้ว |
+| `429` | คุณใช้งานถึงขีดจำกัดการใช้งานหรือขีดจำกัดอัตราคำขอ | รอ แล้วลองใหม่โดยใช้ backoff |
+| `500`, `503` | ความล้มเหลวชั่วคราวฝั่ง Roamify | ลองใหม่โดยใช้ backoff และติดต่อฝ่ายสนับสนุนหากยังเกิดขึ้นต่อเนื่อง |
+| `502` | เฉพาะ `POST /api/insurance/apply`: การออกกรมธรรม์ล้มเหลว | ข้อความจะบอกว่าให้ลองใหม่ภายหลังหรือให้ตรวจสอบรายละเอียดของนักเดินทาง ตรวจสอบกรมธรรม์ก่อนลองใหม่ |
+
+การลองส่งคำขอที่สร้างข้อมูลใหม่อีกครั้งอาจสร้างข้อมูลนั้นซ้ำสองครั้ง อ่าน [การลองใหม่และ idempotency](/guides/retries-and-idempotency) ก่อนลองสั่งซื้อ สร้างชุดวอเชอร์ หรือออกกรมธรรม์ประกันภัยใหม่
+
+## ข้อผิดพลาดด้านการยืนยันตัวตน [#authentication-errors]
+
+ข้อผิดพลาดเหล่านี้อาจมาจาก endpoint ใดก็ได้ที่ต้องยืนยันตัวตน ดู [การยืนยันตัวตน](/authentication#response-and-error-handling)
+
+| HTTP | ข้อความ | สิ่งที่ต้องทำ |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | ส่ง `Authorization: Bearer <token>` ไม่มีเฮดเดอร์หรือรูปแบบไม่ถูกต้อง หรือ token ถูกปิดใช้งาน |
+| `404` | API key not found, please make sure you have provided a valid API key | ระบบไม่รู้จัก token ตรวจสอบการพิมพ์ผิด และใช้ token ปัจจุบัน: token ที่ถูกหมุนเวียนจะใช้งานไม่ได้ทันที |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | token ถูกต้องแต่ไม่ได้รับอนุญาตให้ใช้ endpoint นี้ ติดต่อฝ่ายสนับสนุนหากควรได้รับอนุญาต |
+| `429` | API key usage exceeded or rate limited, please try again later | รอ แล้วลองใหม่โดยใช้ backoff |
+
+## ข้อผิดพลาดของคำสั่งซื้อ eSIM [#esim-order-errors]
+
+จาก [คำสั่งซื้อ](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` และ `GET /api/esim/order`
+
+| HTTP | ข้อความ |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+ข้อผิดพลาดเรื่องวันเริ่มเดินทางมาจากคำสั่งซื้อทันที ซึ่งรับ `startDate` ไม่ได้ ณ จุดนั้นคำสั่งซื้อถูกสร้างไปแล้ว การตอบกลับจึงมีออบเจ็กต์ `recovery` ที่มี `orderId`, `referenceId` และคำแนะนำ ให้สร้าง eSIM ด้วย [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) และ `startDate` แทนการสั่งซื้อซ้ำ
+
+## ข้อผิดพลาดของการคืนเงิน [#refund-errors]
+
+จาก [การคืนเงิน](/esims/refunds#errors) ให้แยกการทำงานตาม `code`
+
+| HTTP | `code` | ความหมาย |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | พารามิเตอร์ขาดหายไปหรือไม่ถูกต้อง เช่น ส่งทั้ง `iccid` และ `esimId` หรือไม่ส่งทั้งสองค่า มีรายการแบบกลุ่มมากกว่า 20 รายการ หรือ `limit` ไม่ถูกต้อง |
+| `400` | `REFUND_INVALID_REASON` | `reason` ไม่ใช่เหตุผลที่รองรับ |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` เป็น `OTHER` แต่ไม่มี `notes` ที่ยาวอย่างน้อย 10 อักขระ |
+| `404` | `ESIM_NOT_FOUND` | ไม่มี eSIM ในบัญชีของคุณที่มี `iccid` หรือ `esimId` นั้น |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | ไม่มีคำขอที่ตรงกับ `refundId`, `esimId` หรือ `iccid` |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM มีคำขอที่เปิดอยู่แล้ว body จะมี `refundId` ของคำขอนั้น |
+| `409` | `REFUND_INVALID_STATUS` | ยกเลิกได้เฉพาะคำขอที่อยู่ในสถานะ `PENDING` เท่านั้น |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM ไม่สามารถคืนเงินได้ `reasons` จะแสดงเหตุผล เช่น `ESIM_ALREADY_REFUNDED` |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | รองรับเฉพาะ `esim` เท่านั้น |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | ความล้มเหลวชั่วคราว ลองใหม่ภายหลัง |
+
+ข้อผิดพลาดด้านการยืนยันตัวตนใน endpoint การคืนเงินจะมี `code` ด้วย: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` หรือ `API_KEY_USAGE_EXCEEDED`
+
+## ข้อผิดพลาดของวอเชอร์ [#voucher-errors]
+
+จาก [วอเชอร์](/esims/vouchers) endpoint วอเชอร์จะเปิดใช้งานแยกตาม access token สำหรับพาร์ทเนอร์ที่ได้รับเลือก
+
+| HTTP | ข้อความ | Endpoint |
+| --- | --- | --- |
+| `400` | "packageId" is required | สร้างวอเชอร์ |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | สร้างวอเชอร์ |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | สร้างวอเชอร์ |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | แสดงรายการวอเชอร์ |
+| `400` | "limit" must be greater than or equal to 1 | แสดงรายการวอเชอร์ |
+| `401` | Unauthorized, please make sure your have provided the correct api key | endpoint วอเชอร์ทั้งหมด |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | endpoint วอเชอร์ทั้งหมด |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | สร้างวอเชอร์ |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | ดึง ดึงด้วยโค้ด เพิกถอน |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | สร้างวอเชอร์ |
+| `409` | Voucher has already been redeemed and can no longer be revoked | เพิกถอน |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | เพิกถอน |
+| `500` | Failed to create, get or revoke vouchers, please try again later | endpoint วอเชอร์ทั้งหมด |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | สร้างวอเชอร์ |
+
+ข้อความ `400` ที่อยู่ในเครื่องหมายคำพูดเป็นข้อผิดพลาดการตรวจสอบความถูกต้อง จึงส่งมาในฟิลด์ `error` วอเชอร์ที่เป็นของพาร์ทเนอร์รายอื่นจะส่งกลับ `404` ไม่ใช่ `403`
+
+## ข้อผิดพลาดของประกันภัย [#insurance-errors]
+
+จาก [คำสั่งซื้อประกันภัย](/insurance/orders#errors) [กรมธรรม์](/insurance/policies#errors) และ [แพ็กเกจ](/insurance/packages#errors) ประกันภัยมีให้สำหรับนักเดินทางที่เป็นพลเมืองหรือผู้พำนักในซาอุดีอาระเบีย
+
+### คำสั่งซื้อ [#orders]
+
+| HTTP | ข้อความ |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+ID ของคำสั่งซื้อ eSIM จะส่งกลับ `404` ใน endpoint คำสั่งซื้อประกันภัย แม้ว่าคำสั่งซื้อนั้นจะมีอยู่จริง
+
+### การ apply และการอ่านกรมธรรม์ [#applying-and-reading-policies]
+
+| HTTP | ข้อความ |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+กรมธรรม์ที่เป็นของพาร์ทเนอร์รายอื่นจะส่งกลับ `404` ไม่ใช่ `403`
+
+### แพ็กเกจ [#packages]
+
+| HTTP | ข้อความ |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

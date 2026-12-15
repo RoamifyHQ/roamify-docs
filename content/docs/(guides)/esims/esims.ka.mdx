@@ -1,0 +1,698 @@
+---
+title: "eSIM-ების მართვა"
+sidebarTitle: "eSIM-ები"
+description: "დააგენერირეთ eSIM პროფილები შეკვეთის შემდეგ, მოძებნეთ eSIM-ები, შეამოწმეთ მონაცემების მოხმარება, იპოვეთ თავსებადი შევსებები, ნახეთ პაკეტების ისტორია და გაგზავნეთ SMS."
+---
+
+გამოიყენეთ ეს ენდფოინთები [eSIM შეკვეთის](/esims/orders#create-esim-order) განთავსების შემდეგ. ისინი თითოეულ შეკვეთილ eSIM-ს თქვენი მომხმარებლისთვის დასაყენებელ პროფილად აქცევს, შემდეგ კი eSIM-ის მოძებნის, მისი მოხმარების თვალყურის დევნებისა და მისთვის შევსებების პოვნის საშუალებას გაძლევთ.
+
+<Callout type="idea">
+სცადეთ ეს მოთხოვნები ცოცხლად API ცნობარში, თქვენივე წვდომის ტოკენით:
+
+- [eSIM-ების სიის მიღება](/api-reference/esims/list-esims/)
+- [eSIM-ის მიღება ICCID-ით ან eSIM ID-ით](/api-reference/esims/get-esim/)
+- [eSIM პროფილის გენერირება](/api-reference/esims/apply-esim-profile/)
+- [eSIM-ის მოხმარების მიღება](/api-reference/esims/get-esim-usage/)
+- [eSIM-ის მოხმარების დეტალების მიღება](/api-reference/esims/get-esim-usage-details/)
+- [eSIM-ის პაკეტების ისტორიის მიღება](/api-reference/esims/get-esim-packages-history/)
+- [SMS-ის გაგზავნა](/api-reference/esims/send-esim-sms/)
+</Callout>
+
+## როგორ განისაზღვრება eSIM-ები [#how-esims-are-identified]
+
+eSIM-ზე სამი ID მიუთითებს. ქვემოთ თითოეული ენდფოინთი გეუბნებათ, რომელს იღებს.
+
+| ID | საიდან მოდის | გამოიყენეთ |
+| --- | --- | --- |
+| `esimId` | Roamify შეკვეთის განთავსებისას თითოეულ eSIM-ზე ერთს აბრუნებს. | პროფილის დასაგენერირებლად და eSIM-ის მისაღებად, თუ გენერირების დრო ამოიწურა. |
+| `iccid` | ენიჭება პროფილის გენერირებისას. | eSIM-ის მოსაძებნად, მოხმარების შესამოწმებლად, შევსებების საპოვნელად, ისტორიის სანახავად და SMS-ის გასაგზავნად. |
+| `referenceId` | თქვენი საკუთარი ID, რომელიც შეკვეთის შექმნისას გაგზავნეთ. | ამ შეკვეთის ყველა eSIM-ის პროფილების დასაგენერირებლად ან ჩამოსათვლელად. |
+
+ამ გვერდის ყოველ ენდფოინთს სჭირდება თქვენი წვდომის ტოკენი `Authorization: Bearer <token>` ჰედერში. იხ. [ავთენტიფიკაცია](/authentication). მაგალითები development გარემოს, `https://api-dev.getroamify.com`-ს მიმართავს. production-ში გამოიყენეთ `https://api.getroamify.com`.
+
+## eSIM პროფილის გენერირება [#generate-esim-profile]
+დააგენერირეთ დასაყენებელი პროფილი (QR კოდი, LPA კოდი და სწრაფი დაყენების ბმულები) თქვენ მიერ შეკვეთილი eSIM-ისთვის.
+
+`POST /api/esim/apply`
+
+გაგზავნეთ `esimId`-დან და `referenceId`-დან **ზუსტად ერთი**:
+
+| სახელი | ტიპი | სავალდებულო | აღწერა |
+| --- | --- | --- | --- |
+| `esimId` | string | ორიდან ერთი | აგენერირებს ერთი eSIM-ის პროფილს. |
+| `referenceId` | string | ორიდან ერთი | აგენერირებს იმ შეკვეთის ყველა eSIM-ის პროფილს, რომელიც ამ `referenceId`-ით შექმენით. ამ შემთხვევაში პასუხი მასივია. |
+| `startDate` | string | როცა პაკეტის `requirements.travelDate` არის `true` | მომხმარებლის მოგზაურობის დაწყების თარიღი, ფორმატით `YYYY-MM-DD` (მაგალითად `2026-07-01`). ის დღევანდელი დღიდან მინიმუმ ორი დღის შემდეგ უნდა იყოს. |
+
+პროფილის გენერირებას შეიძლება დრო დასჭირდეს. თუ ის დროულად არ მომზადდა, მოთხოვნა ვერ სრულდება და eSIM-ს ხელახლა იღებთ მისი `esimId`-ით:
+
+```mermaid
+sequenceDiagram
+    participant App as თქვენი აპი
+    participant R as Roamify
+    App->>R: POST /api/esim/apply esimId-ით
+    alt პროფილი მზადაა
+        R-->>App: 200 eSIM-ითა და მისი პროფილით
+    else ჯერ კიდევ მუშავდება ან დრო ამოიწურა
+        R-->>App: "eSIM is still pending processing"
+        App->>R: GET /api/esim?esimId=...
+        R-->>App: 200 eSIM-ითა და მისი პროფილით
+    end
+```
+
+<Callout type="warn">
+პროფილის გენერირებას შეიძლება 90 წამამდე დასჭირდეს. დააყენეთ მოთხოვნის დროის ლიმიტი მინიმუმ 90 წამზე.
+</Callout>
+
+<Callout type="error">
+თუ მოთხოვნის დრო ამოიწურა, ან ის შეტყობინებით „eSIM is still pending processing“ ვერ შესრულდა, ხელახლა ნუ შეუკვეთავთ. მიიღეთ eSIM [eSIM-ის მიღებით eSIM ID-ით](#get-esim-by-esimid).
+</Callout>
+
+### მოთხოვნის მაგალითი [#usage---generate-esim-profile]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/esim/apply', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' }),
+  signal: AbortSignal.timeout(90_000),
+});
+const { data: esim } = await response.json();
+```
+
+### პასუხის მაგალითი esimId-ით [#sample-response-with-esimid]
+`data` არის [eSIM ობიექტი](#the-esim-object). დასაყენებლად მიეცით თქვენს მომხმარებელს `esim.qrCodeUrl`, ან `esim.iosQuickInstall` და `esim.androidQuickInstall` ბმულები. ჰოსტირებული გვერდის სახით გასაზიარებლად სანაცვლოდ გამოიყენეთ [eSIMs Link](/esims/esims-link).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "iccid": "894000000000029365",
+    "status": "READY",
+    "activation": "first-use",
+    "withTopUp": true,
+    "withHotspot": true,
+    "withDataRoaming": true,
+    "withDestinationInstall": false,
+    "withUsageCheck": true,
+    "esim": {
+      "status": "READY",
+      "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+      "smdpAddress": "lpa.roamify.com",
+      "activationCode": "TEST",
+      "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+      "pin": "",
+      "puk": "",
+      "number": "",
+      "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+      "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+    },
+    "apn": {
+      "apnAutomatic": true,
+      "apnName": "",
+      "apnUsername": "",
+      "apnPassword": ""
+    },
+    "data": {
+      "isUnlimited": false
+    },
+    "call": {
+      "withCall": false,
+      "callType": "all"
+    },
+    "sms": {
+      "withSMS": false,
+      "smsType": "all"
+    },
+    "requirements": {
+      "travelDate": false
+    },
+    "notes": [],
+    "createdAt": 1731837539,
+    "updatedAt": 1731837987,
+    "expiredAt": 1763373985
+  }
+}
+```
+
+### პასუხის მაგალითი referenceId-ით [#sample-response-with-referenceid-array-of-esims]
+`referenceId`-ით `data` არის მასივი, თითო [eSIM ობიექტით](#the-esim-object) შეკვეთის თითოეულ eSIM-ზე. ქვემოთ მოცემული ობიექტი შემოკლებულია; თითოეულს აქვს ზემოთ ნაჩვენები ყველა ველი.
+
+```json
+{
+  "status": "success",
+  "data": [
+    { "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec", "iccid": "894000000000029365", "status": "READY" }
+  ]
+}
+```
+
+### შეცდომები [#errors-generate-esim-profile]
+- `400` `{ "error": "..." }`-ით: გაგზავნეთ `esimId`-იც და `referenceId`-იც, ან არცერთი.
+- `404`: თქვენი ანგარიშის არცერთი eSIM ან შეკვეთა არ შეესაბამება ID-ს.
+- "eSIM is still pending processing": პროფილი ჯერ მზად არ არის. მიიღეთ ის [eSIM-ის მიღებით eSIM ID-ით](#get-esim-by-esimid).
+- "This eSIM requires a travel start date": პაკეტს `startDate` სჭირდება და ის აკლია ან `YYYY-MM-DD` ფორმატში არ არის. `startDate`, რომელიც დღევანდელი დღიდან ორ დღეზე ნაკლებ დროშია, ასევე უარყოფილია.
+
+## eSIM ობიექტი [#the-esim-object]
+
+eSIM პროფილის გენერირება, eSIM-ის მიღება ICCID-ით, eSIM-ის მიღება eSIM ID-ით და eSIM-ების სიის მიღება eSIM-ებს ამ ფორმით აბრუნებს.
+
+| ველი | ტიპი | აღწერა |
+| --- | --- | --- |
+| `id` | string | `esimId`. |
+| `iccid` | string | eSIM-ის ICCID. |
+| `status` | string | `NEW`, `READY`, `INSTALLED`, `REVOKED`, `EXPIRED` ან `UNKNOWN`. |
+| `activation` | string | როდის იწყება მოქმედების პერიოდი, მაგალითად `first-use`. |
+| `withTopUp` | boolean | შეიძლება თუ არა eSIM-ის შევსება. |
+| `withHotspot`, `withDataRoaming`, `withDestinationInstall` | boolean | პაკეტის ფუნქციები. |
+| `withUsageCheck` | boolean | შეიძლება თუ არა [მოხმარების](#get-esim-usage) შემოწმება. თუ `false`-ია, `notes` ხსნის, სანაცვლოდ რა უნდა გააკეთოთ. |
+| `esim` | object | დასაყენებელი პროფილი: `status` (`PENDING`, სანამ ჯერ კიდევ გენერირდება), `lpaCode`, `smdpAddress`, `activationCode`, `qrCodeUrl`, `pin`, `puk`, `number`, `iosQuickInstall` და `androidQuickInstall`. |
+| `apn` | object | APN-ის პარამეტრები: `apnAutomatic`, `apnName`, `apnUsername` და `apnPassword`. |
+| `data` | object | `isUnlimited`. |
+| `call`, `sms` | object | `withCall` და `callType`; `withSMS` და `smsType`. |
+| `requirements` | object | რა სჭირდება პაკეტს პროფილის გენერირებისას, მაგალითად `travelDate`. |
+| `notes` | array | ამ eSIM-ის დამატებითი ინსტრუქციები. აჩვენეთ ისინი თქვენს მომხმარებელს. |
+| `createdAt`, `updatedAt`, `expiredAt` | number | Unix timestamp-ები წამებში. |
+
+## eSIM-ის მიღება ICCID-ით [#get-esim-by-iccid]
+მიიღეთ ერთი eSIM მისი ICCID-ით.
+
+`GET /api/esim`
+
+| სახელი | ტიპი | სავალდებულო | აღწერა |
+| --- | --- | --- | --- |
+| `iccid` | string | დიახ, თუ `esimId`-ს არ აგზავნით | eSIM-ის ICCID. |
+
+<Callout type="warn">
+`GET /api/esim` იღებს ან `iccid`-ს, ან `esimId`-ს, არასოდეს ორივეს.
+</Callout>
+
+### მოთხოვნის მაგალითი [#usage---fetch-an-esim]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: esim } = await response.json();
+```
+
+### პასუხის მაგალითი [#sample-response-4]
+`data` არის [eSIM ობიექტი](#the-esim-object). `404` ნიშნავს, რომ თქვენი ანგარიშის არცერთ eSIM-ს არ აქვს ეს ICCID.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "iccid": "894000000000029365",
+    "status": "READY",
+    "activation": "first-use",
+    "withTopUp": true,
+    "withHotspot": true,
+    "withDataRoaming": true,
+    "withDestinationInstall": false,
+    "withUsageCheck": true,
+    "esim": {
+      "status": "READY",
+      "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+      "smdpAddress": "lpa.roamify.com",
+      "activationCode": "TEST",
+      "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+      "pin": "",
+      "puk": "",
+      "number": "",
+      "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+      "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+    },
+    "apn": {
+      "apnAutomatic": true,
+      "apnName": "",
+      "apnUsername": "",
+      "apnPassword": ""
+    },
+    "data": {
+      "isUnlimited": false
+    },
+    "call": {
+      "withCall": false,
+      "callType": "all"
+    },
+    "sms": {
+      "withSMS": false,
+      "smsType": "all"
+    },
+    "requirements": {
+      "travelDate": false
+    },
+    "notes": [],
+    "createdAt": 1731837539,
+    "updatedAt": 1731838043,
+    "expiredAt": 1732442794
+  }
+}
+```
+
+## eSIM-ის მიღება eSIM ID-ით [#get-esim-by-esimid]
+მიიღეთ ერთი eSIM მისი `esimId`-ით. გამოიყენეთ ის აღსადგენად, როცა [eSIM პროფილის გენერირების](#generate-esim-profile) დრო ამოიწურება ან ის პასუხობს „eSIM is still pending processing“.
+
+`GET /api/esim`
+
+| სახელი | ტიპი | სავალდებულო | აღწერა |
+| --- | --- | --- | --- |
+| `esimId` | string | დიახ, თუ `iccid`-ს არ აგზავნით | eSIM-ის ID. |
+
+თუ პროფილი ჯერ კიდევ გენერირდება, მოთხოვნა მას მცირე ხნით ელოდება. თუ ის მაინც არ არის მზად, მოთხოვნა ვერ სრულდება შეტყობინებით „eSIM is still pending processing“: დაელოდეთ რამდენიმე წამს და სცადეთ ხელახლა. თუ პროფილი არასოდეს დაგიგენერირებიათ, მოთხოვნა ვერ სრულდება და გთხოვთ, ჯერ გამოიძახოთ [eSIM პროფილის გენერირება](#generate-esim-profile).
+
+### მოთხოვნის მაგალითი [#usage---fetch-an-esim-by-esim-id]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim?esimId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const esimId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+const response = await fetch(
+  `https://api-dev.getroamify.com/api/esim?esimId=${encodeURIComponent(esimId)}`,
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: esim } = await response.json();
+```
+
+### პასუხის მაგალითი [#sample-response-5]
+პასუხი იგივეა, რაც [eSIM-ის მიღებისას ICCID-ით](#sample-response-4).
+
+## eSIM-ების სიის მიღება [#get-esims-list]
+ჩამოთვალეთ თქვენი ანგარიშის eSIM-ები ან ერთი შეკვეთის ყველა eSIM.
+
+`GET /api/esims`
+
+ყველა პარამეტრი არასავალდებულოა.
+
+| სახელი | ტიპი | სავალდებულო | აღწერა |
+| --- | --- | --- | --- |
+| `status` | string | არა | მხოლოდ ამ სტატუსის მქონე eSIM-ები: `NEW` (ჯერ არ დამუშავებულა), `READY` (მზადაა ჩამოსატვირთად), `INSTALLED`, `REVOKED`, `EXPIRED` ან `UNKNOWN`. |
+| `limit` | number | არა | დასაბრუნებელი eSIM-ების მაქსიმალური რაოდენობა. ნაგულისხმევი: `50`. |
+| `referenceId` | string | არა | მხოლოდ იმ შეკვეთის eSIM-ები, რომელიც ამ `referenceId`-ით შექმენით. |
+
+<Callout type="warn">
+პასუხის ფორმა `referenceId`-ზეა დამოკიდებული:
+
+- მის გარეშე `data` არის [eSIM ობიექტების](#the-esim-object) მასივი. eSIM-ები, რომელთა პროფილიც ჯერ არ დაგენერირებულა (ICCID-ის გარეშე), გამოტოვებულია, ამიტომ შეიძლება `limit`-ზე ნაკლები eSIM მიიღოთ.
+- მისით `status` და `limit` იგნორირდება და `data` არის ობიექტი, `{ "esims": [ ... ] }`, შეკვეთის ყველა eSIM-ით. უცნობი `referenceId` პასუხობს `404` „Order not found“-ით.
+</Callout>
+
+### მოთხოვნის მაგალითი [#usage---fetch-a-list-of-esims]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esims?status=READY&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const params = new URLSearchParams({ status: 'READY', limit: '20' });
+const response = await fetch(`https://api-dev.getroamify.com/api/esims?${params}`, {
+  headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` },
+});
+const { data: esims } = await response.json();
+```
+
+### პასუხის მაგალითი [#sample-response-6]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+      "iccid": "894000000000029365",
+      "status": "READY",
+      "activation": "first-use",
+      "withTopUp": true,
+      "withHotspot": true,
+      "withDataRoaming": true,
+      "withDestinationInstall": false,
+      "withUsageCheck": true,
+      "esim": {
+        "status": "READY",
+        "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+        "smdpAddress": "lpa.roamify.com",
+        "activationCode": "TEST",
+        "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+        "pin": "",
+        "puk": "",
+        "number": "",
+        "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+        "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+      },
+      "apn": {
+        "apnAutomatic": true,
+        "apnName": "",
+        "apnUsername": "",
+        "apnPassword": ""
+      },
+      "data": {
+        "isUnlimited": false
+      },
+      "call": {
+        "withCall": false,
+        "callType": "all"
+      },
+      "sms": {
+        "withSMS": false,
+        "smsType": "all"
+      },
+      "requirements": {
+        "travelDate": false
+      },
+      "notes": [],
+      "createdAt": 1731837539,
+      "updatedAt": 1731838043,
+      "expiredAt": 1732442794
+    }
+  ]
+}
+```
+
+## eSIM-ის მოხმარების მიღება [#get-esim-usage]
+შეამოწმეთ, რამდენი მონაცემი, SMS და ხმოვანი წუთი დარჩა eSIM-ს.
+
+`GET /api/esim/usage`
+
+| სახელი | ტიპი | სავალდებულო | აღწერა |
+| --- | --- | --- | --- |
+| `iccid` | string | დიახ | eSIM-ის ICCID. |
+
+<Callout type="warn">
+ჯერ შეამოწმეთ eSIM-ის `withUsageCheck`. თუ ის `false`-ია, მოხმარების შემოწმება API-ით შეუძლებელია, ხოლო eSIM-ის `notes` ხსნის, როგორ შეუძლია თქვენს მომხმარებელს მისი შემოწმება.
+</Callout>
+
+პერიოდული გამოკითხვის ნაცვლად მოხმარების შესახებ შეტყობინებების მისაღებად იხ. [eSIM-ის მოხმარების მოვლენა](/webhooks/types/esim-usage).
+
+### მოთხოვნის მაგალითი [#usage---fetch-esim-usage]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: usage } = await response.json();
+```
+
+### პასუხის მაგალითი [#sample-response]
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
+    "iccid": "894000000000029365",
+    "status": "INSTALLED",
+    "startedAt": 1732442794,
+    "expiredAt": 1732442794,
+    "allowedData": 1024,
+    "remainingData": 924,
+    "allowedSms": 0,
+    "remainingSms": 0,
+    "allowedVoice": 0,
+    "remainingVoice": 0
+  }
+}
+```
+
+| ველი | აღწერა |
+| --- | --- |
+| `startedAt`, `expiredAt` | მოქმედების პერიოდის დასაწყისი და დასასრული, Unix timestamp-ების სახით წამებში. |
+| `allowedData`, `remainingData` | პაკეტში შემავალი მონაცემები და დარჩენილი მონაცემები. |
+| `allowedSms`, `remainingSms` | შემავალი SMS-ები და დარჩენილი SMS-ები. |
+| `allowedVoice`, `remainingVoice` | შემავალი ხმოვანი წუთები და დარჩენილი ხმოვანი წუთები. |
+
+თუ მოხმარების წაკითხვა შეუძლებელია, მოთხოვნა ვერ სრულდება შეტყობინებით „Usage not available or found“: ან eSIM-მა ყველა მონაცემი გამოიყენა, ან ის ვერ მოიძებნა.
+
+## eSIM-ის მოხმარების დეტალების მიღება [#get-esim-usage-details]
+მიიღეთ იგივე მოხმარება, რაც [eSIM-ის მოხმარების მიღებაში](#get-esim-usage), დამატებით დღეებისა და მდებარეობების მიხედვით გამოყენებული მონაცემებით.
+
+`GET /api/esim/usage/details`
+
+| სახელი | ტიპი | სავალდებულო | აღწერა |
+| --- | --- | --- | --- |
+| `iccid` | string | დიახ | eSIM-ის ICCID. |
+
+ზემოთ აღწერილი `withUsageCheck`-ის წესი აქაც მოქმედებს.
+
+### მოთხოვნის მაგალითი [#usage---fetch-esim-usage-1]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage/details?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/usage/details?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: usage } = await response.json();
+```
+
+### პასუხის მაგალითი [#sample-response-1]
+`dataUsages` ჩამოთვლის გამოყენებულ მონაცემებს `date`-ის (`YYYYMMDD`) და `location`-ის მიხედვით.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "xxxxxxx-xxxxxx-xxxxxx-xxxxxx",
+    "iccid": "894000000000029365",
+    "status": "INSTALLED",
+    "startedAt": 1732442794,
+    "expiredAt": 1732442794,
+    "allowedData": 1024,
+    "remainingData": 924,
+    "allowedSms": 0,
+    "remainingSms": 0,
+    "allowedVoice": 0,
+    "remainingVoice": 0,
+    "dataUsages": [
+      {
+        "date": "20250102",
+        "usage": 10000,
+        "location": "United Kingdom"
+      },
+      {
+        "date": "20250103",
+        "usage": 20000,
+        "location": "United Kingdom"
+      }
+    ]
+  }
+}
+```
+
+## eSIM-თან თავსებადი შევსებების მიღება [#get-esim-compatible-top-ups]
+ჩამოთვალეთ შევსების პაკეტები, რომელთა დამატებაც eSIM-ზე შეგიძლიათ. დაბრუნებული `packageId` გადაეცით [შევსების შეკვეთის შექმნას](/esims/orders#create-top-up-order). მთელი პროცესისთვის იხ. [შევსების პროცესი](/esims/topup-flow).
+
+`GET /api/esim/topup/packages`
+
+| სახელი | ტიპი | სავალდებულო | აღწერა |
+| --- | --- | --- | --- |
+| `iccid` | string | დიახ | eSIM-ის ICCID. |
+| `days` | number | არა | მხოლოდ ზუსტად ამდენი დღით მოქმედი პაკეტები. |
+| `gbs` | number | არა | მხოლოდ ზუსტად ამდენი მონაცემის მქონე პაკეტები, GB-ში. |
+| `isUnlimited` | boolean | არა | გაგზავნეთ `true` მხოლოდ ულიმიტო პაკეტების დასაბრუნებლად. |
+| `packageId` | string | არა | მხოლოდ ამ ID-ის მქონე პაკეტი. გამოიყენეთ ის იმის შესამოწმებლად, ერგება თუ არა ერთი პაკეტი eSIM-ს. |
+
+ცარიელი `data` მასივი ნიშნავს, რომ ამ eSIM-ს არცერთი შევსება არ ერგება.
+
+### მოთხოვნის მაგალითი [#usage---fetch-compatible-top-ups]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: topups } = await response.json();
+```
+
+### პასუხის მაგალითი [#sample-response-2]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "plan": "data-only",
+      "activation": "first-use",
+      "day": 7,
+      "price": 5,
+      "withHotspot": true,
+      "withTopUp": true,
+      "withDataRoaming": true,
+      "withDestinationInstall": false,
+      "withUsageCheck": true,
+      "apn": {
+        "apnAutomatic": true,
+        "apnName": "globaldata",
+        "apnUsername": "",
+        "apnPassword": ""
+      },
+      "data": {
+        "isUnlimited": false,
+        "dataAmount": 1024,
+        "dataUnit": "MB"
+      },
+      "call": {
+        "withCall": false,
+        "callType": "all",
+        "callAmount": -1,
+        "callUnit": ""
+      },
+      "sms": {
+        "withSMS": false,
+        "smsType": "all",
+        "smsAmount": -1,
+        "smsUnit": ""
+      },
+      "requirements": {
+        "travelDate": false
+      },
+      "notes": []
+    }
+  ]
+}
+```
+
+## eSIM-ის პაკეტების ისტორიის მიღება [#get-esim-packages-history]
+ჩამოთვალეთ პაკეტები, რომლებიც eSIM-ზე იქნა გამოყენებული.
+
+`GET /api/esim/history`
+
+| სახელი | ტიპი | სავალდებულო | აღწერა |
+| --- | --- | --- | --- |
+| `iccid` | string | დიახ | eSIM-ის ICCID. |
+
+### მოთხოვნის მაგალითი [#usage---fetch-esim-packages-history]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/history?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const response = await fetch(
+  'https://api-dev.getroamify.com/api/esim/history?iccid=894000000000029365',
+  { headers: { 'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+);
+const { data: history } = await response.json();
+```
+
+### პასუხის მაგალითი [#sample-response-3]
+
+```json
+{
+  "status": "success",
+  "data": [
+    {
+      "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+      "packageId": "esim-cambodia-7days-1gb-all",
+      "package": "1 GB - 7 Days",
+      "type": "esim",
+      "price": 5,
+      "currency": "USD",
+      "createdAt": 1731837535,
+      "updatedAt": 1731837539
+    }
+  ]
+}
+```
+
+## SMS-ის გაგზავნა [#send-sms]
+გაუგზავნეთ ტექსტური შეტყობინება eSIM-ს.
+
+`POST /api/esim/sms`
+
+| სახელი | ტიპი | სავალდებულო | აღწერა |
+| --- | --- | --- | --- |
+| `iccid` | string | დიახ | eSIM-ის ICCID. |
+| `message` | string | დიახ | გასაგზავნი ტექსტი. |
+
+ყველა eSIM-ს SMS-ის მიღება არ შეუძლია. eSIM-ისთვის ან მიმართულებისთვის, რომელიც ამას მხარს არ უჭერს, მოთხოვნა ვერ სრულდება შეტყობინებით, რომელიც ამას აღნიშნავს.
+
+### მოთხოვნის მაგალითი [#usage---send-sms]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/sms' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "message": "Hello Customer!"
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/esim/sms', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({ iccid: '894000000000029365', message: 'Hello Customer!' }),
+});
+const result = await response.json();
+```
+
+### პასუხის მაგალითი [#example-response]
+
+```json
+{
+  "status": "success",
+  "message": "SMS sent to eSIM with ICCID 894000000000029365 successfully"
+}
+```
+
+## შეცდომები [#errors]
+ამ ენდფოინთების შეცდომებს აქვს ფორმა `{ "message": "...", "status": "failed" }`. წაიკითხეთ `message`, რათა ნახოთ, რა მოხდა.
+
+- მოთხოვნა, რომელიც პარამეტრის წესს არღვევს (აკლია სავალდებულო პარამეტრი, ან `GET /api/esim`-ზე გაგზავნილია `iccid`-იც და `esimId`-იც), სანაცვლოდ პასუხობს `400`-ით და `{ "error": "..." }`-ით.
+- `404` ნიშნავს, რომ თქვენი ანგარიშის არცერთი eSIM არ შეესაბამება გაგზავნილ ID-ს.
+- `401`, `403` და `429` ავთენტიფიკაციის შეცდომებია. იხ. [ავთენტიფიკაცია](/authentication).

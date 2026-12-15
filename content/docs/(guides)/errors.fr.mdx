@@ -1,0 +1,153 @@
+---
+title: "Erreurs de l'API"
+description: "Erreurs de l'API Roamify par statut HTTP et par module : formats de réponse, erreurs d'authentification, de commande d'eSIM, de remboursement, de bons et d'assurance, et erreurs à relancer."
+---
+
+Cette page rassemble les erreurs de l'API Roamify en un seul endroit, regroupées par module. Utilisez-la pour retrouver une erreur que vous avez reçue et décider de la suite à donner. Chaque page de module liste également ses erreurs à côté de ses endpoints.
+
+## Lire une erreur [#reading-an-error]
+
+Chaque erreur possède un code de statut HTTP dans la plage `4xx` ou `5xx`. Basez votre logique d'abord sur le statut et considérez le message comme un texte destiné à être lu par un humain. Le corps prend l'une des trois formes suivantes :
+
+| Forme | Quand | Exemple |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | La plupart des erreurs. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Toutes les erreurs des [endpoints de remboursement](/esims/refunds#errors). Basez votre logique sur `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Un paramètre de requête ou un champ du corps échoue à la validation avant l'exécution de l'endpoint (`400`), ou une erreur serveur inattendue se produit (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Les messages des tableaux ci-dessous sont cités exactement tels que l'API les envoie, fautes de frappe comprises.
+
+## Quelles erreurs relancer [#which-errors-to-retry]
+
+| HTTP | Signification | Que faire |
+| --- | --- | --- |
+| `400`, `404`, `422` | La requête elle-même comporte un problème. | Corrigez la requête. La renvoyer sans modification renvoie la même erreur. |
+| `401`, `403` | Le jeton est manquant, invalide ou n'est pas autorisé à effectuer cette action. | Corrigez le jeton ou demandez au support d'activer la fonctionnalité. Consultez [Erreurs d'authentification](#authentication-errors). |
+| `409` | La ressource se trouve dans un état incompatible avec la requête, par exemple un `referenceId` déjà utilisé. | Lisez le message avant de relancer. Il signifie souvent qu'une tentative précédente a déjà abouti. |
+| `429` | Vous avez atteint une limite d'utilisation ou de débit. | Patientez, puis réessayez avec un délai croissant (backoff). |
+| `500`, `503` | Une défaillance temporaire du côté de Roamify. | Réessayez avec un délai croissant (backoff), et contactez le support si le problème persiste. |
+| `502` | Uniquement sur `POST /api/insurance/apply` : l'émission de la police a échoué. | Le message indique s'il faut réessayer plus tard ou vérifier les informations du voyageur. Vérifiez la police avant de relancer. |
+
+Relancer une requête qui crée une ressource peut la créer deux fois. Lisez [Nouvelles tentatives et idempotence](/guides/retries-and-idempotency) avant de relancer une commande, un lot de bons ou une police d'assurance.
+
+## Erreurs d'authentification [#authentication-errors]
+
+Elles peuvent provenir de n'importe quel endpoint authentifié. Consultez [Authentification](/authentication#response-and-error-handling).
+
+| HTTP | Message | Que faire |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Envoyez `Authorization: Bearer <token>`. L'en-tête est absent ou mal formé, ou le jeton est désactivé. |
+| `404` | API key not found, please make sure you have provided a valid API key | Le jeton n'est pas reconnu. Vérifiez qu'il ne comporte pas de faute de frappe et utilisez le jeton actuel : un jeton renouvelé cesse immédiatement de fonctionner. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Le jeton est valide mais n'est pas autorisé à utiliser cet endpoint. Contactez le support s'il devrait l'être. |
+| `429` | API key usage exceeded or rate limited, please try again later | Patientez, puis réessayez avec un délai croissant (backoff). |
+
+## Erreurs de commande d'eSIM [#esim-order-errors]
+
+Issues de [Commandes](/esims/orders) : `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` et `GET /api/esim/order`.
+
+| HTTP | Message |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+L'erreur de date de début de voyage provient de la commande instantanée, qui n'accepte pas de `startDate`. La commande a déjà été créée à ce stade : la réponse contient donc aussi un objet `recovery` avec l'`orderId`, le `referenceId` et une indication. Générez l'eSIM avec [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) et une `startDate` plutôt que de commander à nouveau.
+
+## Erreurs de remboursement [#refund-errors]
+
+Issues de [Remboursements](/esims/refunds#errors). Basez votre logique sur `code`.
+
+| HTTP | `code` | Signification |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Un paramètre est manquant ou invalide. Par exemple, `iccid` et `esimId` sont tous deux présents ou tous deux absents, la requête groupée contient plus de 20 entrées, ou `limit` est invalide. |
+| `400` | `REFUND_INVALID_REASON` | `reason` ne fait pas partie des motifs pris en charge. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` vaut `OTHER` sans `notes` d'au moins 10 caractères. |
+| `404` | `ESIM_NOT_FOUND` | Aucune eSIM de votre compte ne possède cet `iccid` ou cet `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Aucune demande ne correspond au `refundId`, à l'`esimId` ou à l'`iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | L'eSIM a déjà une demande ouverte. Le corps contient son `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Seule une demande `PENDING` peut être annulée. |
+| `422` | `REFUND_NOT_ELIGIBLE` | L'eSIM ne peut pas être remboursée. `reasons` en indique la raison, par exemple `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Seul `esim` est pris en charge. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Une défaillance temporaire. Réessayez plus tard. |
+
+Les erreurs d'authentification sur les endpoints de remboursement comportent elles aussi un `code` : `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` ou `API_KEY_USAGE_EXCEEDED`.
+
+## Erreurs de bons [#voucher-errors]
+
+Issues de [Bons](/esims/vouchers). Les endpoints de bons sont activés par jeton d'accès pour des partenaires sélectionnés.
+
+| HTTP | Message | Endpoints |
+| --- | --- | --- |
+| `400` | "packageId" is required | Créer des bons |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Créer des bons |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Créer des bons |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Lister les bons |
+| `400` | "limit" must be greater than or equal to 1 | Lister les bons |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Tous les endpoints de bons |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Tous les endpoints de bons |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Créer des bons |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Obtenir, obtenir par code, révoquer |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Créer des bons |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Révoquer |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Révoquer |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Tous les endpoints de bons |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Créer des bons |
+
+Les messages `400` entre guillemets sont des erreurs de validation : ils arrivent donc dans un champ `error`. Un bon appartenant à un autre partenaire renvoie `404`, et non `403`.
+
+## Erreurs d'assurance [#insurance-errors]
+
+Issues de [Commandes d'assurance](/insurance/orders#errors), [Polices](/insurance/policies#errors) et [Forfaits](/insurance/packages#errors). L'assurance est disponible pour les voyageurs citoyens ou résidents d'Arabie saoudite.
+
+### Commandes [#orders]
+
+| HTTP | Message |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Un identifiant de commande d'eSIM renvoie `404` sur l'endpoint de commande d'assurance, même si la commande existe.
+
+### Émission et consultation des polices [#applying-and-reading-policies]
+
+| HTTP | Message |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Une police appartenant à un autre partenaire renvoie `404`, et non `403`.
+
+### Forfaits [#packages]
+
+| HTTP | Message |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

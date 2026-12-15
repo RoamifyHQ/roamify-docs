@@ -1,0 +1,520 @@
+---
+title: "eSIM API: kuponlar"
+sidebarTitle: "Kuponlar"
+description: "Her biri, kullanan kişiye bir eSIM veren kullanılabilir kupon kodlarından oluşan gruplar oluşturun. Seçili partnerler için kullanılabilir, erişim token'ı bazında etkinleştirilir."
+---
+
+eSIM'leri kimin kullanacağını bilmeden dağıtmak istediğinizde kuponları kullanın. Bir grup kod oluşturur, kodları istediğiniz şekilde dağıtırsınız ve her kod, onu kullanan kişi için bir eSIM'e dönüşür.
+
+<Callout type="idea">
+Bu istekleri API referansında kendi erişim token'ınızla canlı olarak deneyin:
+
+- [Kupon oluşturun](/api-reference/vouchers/create-vouchers/)
+- [Kuponları alın](/api-reference/vouchers/list-vouchers/)
+- [Kuponu alın](/api-reference/vouchers/get-voucher/)
+- [Kuponu koda göre alın](/api-reference/vouchers/get-voucher-by-code/)
+- [Kuponu iptal edin](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Yalnızca seçili partnerler.** Kupon uç noktaları standart partner API'sinin bir parçası değildir. Roamify bunları, token'ın kupon oluşturabileceği paketlerin tam listesini içeren bir izin listesiyle birlikte erişim token'ı bazında etkinleştirir (Partner Portal bunu API Key olarak adlandırır). Özellik token'ınızda etkin değilse bu sayfadaki her uç nokta `403` döndürür. Etkinleştirilmesi için [support@getroamify.com](mailto:support@getroamify.com) ile iletişime geçin.
+</Callout>
+
+## Kuponlar nasıl çalışır [#how-vouchers-work]
+Kupon, bir eSIM değerinde kullanılabilir bir koddur. [Siparişin](/esims/orders) aksine kupon, oluşturduğunuzda bir gezgine bağlı değildir. Bir grup oluşturur, kodları dağıtırsınız (hediye kartları, kampanyalar, otel check-in'i, destek jestleri) ve bir kodu kullanan kişi eSIM'i talep eder.
+
+Roamify, her kuponun arkasındaki eSIM'i kuponu oluşturduğunuzda oluşturur; bu nedenle bir grup en fazla 10 kuponla sınırlıdır. Her kuponun bir `code` değeri ve `https://www.getroamify.com/voucher/{code}` biçiminde bir `redeemUrl` değeri vardır. Müşteriniz kodu yazacaksa ona kodu, bir bağlantı gönderiyorsanız URL'yi verin.
+
+```mermaid
+sequenceDiagram
+    participant App as Uygulamanız
+    participant R as Roamify
+    participant C as Müşteri
+    App->>R: POST /api/esim/vouchers
+    R-->>App: code ve redeemUrl içeren kuponlar
+    App->>C: code veya redeemUrl değerini gönderir
+    C->>R: Roamify web sitesinde kullanır
+    Note over R: Kupon durumu REDEEMED olur
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Güncel durumuyla birlikte kupon
+```
+
+## Erişim gereksinimleri [#access-requirements]
+Kupon isteklerinde, her ikisi de erişim token'ınıza bağlı iki kontrol çalışır:
+
+| Kontrol | Uygulandığı yer | Başarısız olduğunda hata |
+| --- | --- | --- |
+| Kupon özelliği token'ınızda etkin | Her kupon uç noktası | `403` Voucher creation is not enabled for this API key |
+| `packageId`, token'ınızın izin listesinde | Yalnızca [Kupon oluşturun](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+İzin listesi erişim verir; filtreleme yapmaz. Listesinde hiç paket olmayan bir token hiçbir şey oluşturamaz. İzin verilen paketleri, özellik açıldığında Roamify ile kararlaştırırsınız. API listeyi döndürmez; bu nedenle kendi tarafınızda bir kopyasını saklayın.
+
+## Kupon oluşturun [#create-vouchers]
+Bir paket için bir grup kupon oluşturur.
+
+`POST /api/esim/vouchers`. Erişim token'ınızı gerektirir.
+
+| Gövde alanı | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Evet | Kupon oluşturulacak eSIM paketi. Token'ınızın izin listesinde olmalıdır. |
+| `quantity` | `integer` | Hayır | `1` ile `10` arasında, oluşturulacak kupon sayısı. Varsayılan `1`. |
+| `referenceId` | `string` | Hayır | Grup için size ait tanımlayıcı. Boş olmamalı ve önceki bir grupla eşleşmemelidir. |
+| `notes` | `string` | Hayır | Gruptaki her kuponda saklanan serbest metin notu. Boş bir dize olabilir. |
+
+<Callout type="warn">
+**Her zaman bir `referenceId` gönderin.** Kupon oluşturma kendi başına idempotent değildir: `referenceId` içermeyen ve yeniden denenen bir istek ikinci bir grup oluşturur. Bir `referenceId` ile, zaten işlenmiş bir grubun tekrarı `409` döndürür ve oluşturduğu kuponları [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers) ile getirebilirsiniz.
+</Callout>
+
+### Örnek istek [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Örnek yanıt [#sample-response]
+Başarılı bir istek `201 Created` döndürür.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Yanıt alanları [#response-fields]
+
+| Alan | Tür | Açıklama |
+| --- | --- | --- |
+| `referenceId` | `string` | Gönderdiğiniz `referenceId` veya hiç göndermediyseniz boş bir dize. |
+| `requestedQuantity` | `integer` | İstediğiniz kupon sayısı. |
+| `quantity` | `integer` | Gerçekte oluşturulan kupon sayısı. |
+| `vouchers` | `array` | Oluşturulan kuponlar. Bkz. [kupon nesnesi](#the-voucher-object). |
+
+<Callout type="warn">
+Bir grup birden fazla eSIM siparişini kapsar; bu nedenle grup yarıda durduysa `quantity`, `requestedQuantity` değerinden düşük olabilir. Her yanıtta ikisini karşılaştırın. Farkı kapatmak için aynı isteği yeniden denemeyin: oluşturulan kuponlar zaten sizindir ve onları `referenceId` ile getirebilirsiniz. Eksik kalanı yeni bir `referenceId` ile yeni bir grup olarak oluşturun.
+</Callout>
+
+### Hatalar [#errors]
+
+| HTTP durumu | Mesaj |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Kuponları alın [#get-vouchers]
+İsteğe bağlı filtrelerle kuponlarınızı en yeniden başlayarak listeler.
+
+`GET /api/esim/vouchers`. Erişim token'ınızı gerektirir.
+
+| Sorgu parametresi | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Hayır | Yalnızca bu `referenceId` altında oluşturulan kuponları döndürür. |
+| `status` | `string` | Hayır | Yalnızca bu durumdaki kuponları döndürür: büyük harflerle `ACTIVE`, `REDEEMED` veya `CANCELLED`. Bkz. [kupon durumları](#voucher-statuses). |
+| `packageId` | `string` | Hayır | Yalnızca bu pakete ait kuponları döndürür. |
+| `limit` | `integer` | Hayır | Döndürülecek en fazla kupon sayısı, en az `1`. |
+
+Sonuçlar `createdAt` değerine göre, en yeniden başlayarak sıralanır. `limit` sıralamadan sonra uygulanır; böylece en son kuponları döndürür. `limit` olmadan eşleşen her kuponu alırsınız.
+
+<Callout type="info">
+Bu uç nokta sayfalanmaz. Büyük hacimlerde kupon oluşturuyorsanız, her seferinde bir grubu okumak için `referenceId` ile filtreleyin.
+</Callout>
+
+### Örnek istek [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Örnek yanıt [#sample-response-1]
+`data.referenceId`, filtrelediğiniz `referenceId` değerini yansıtır veya bir değerle filtrelemediyseniz boş bir dizedir.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Hatalar [#errors-1]
+
+| HTTP durumu | Mesaj |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Kuponu alın [#get-voucher]
+Bir kuponu kimliğine göre döndürür.
+
+`GET /api/esim/voucher/{voucherId}`. Erişim token'ınızı gerektirir.
+
+| Yol parametresi | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Evet | Kuponun `id` değeri. |
+
+### Örnek istek [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Örnek yanıt [#sample-response-2]
+Bu kupon kullanılmıştır; bu nedenle `redeemedAt` ayarlanmıştır.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Hatalar [#errors-2]
+Başka bir partnere ait bir kupon `403` değil `404` döndürür.
+
+| HTTP durumu | Mesaj |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Kuponu koda göre alın [#get-voucher-by-code]
+Dağıttığınız koda göre bir kupon döndürür. Bir müşteri size yalnızca bir kodla ulaştığında kullanın.
+
+`GET /api/esim/voucher/code/{code}`. Erişim token'ınızı gerektirir.
+
+| Yol parametresi | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `code` | `string` | Evet | Kupon kodu. |
+
+Roamify, eşleştirmeden önce kodu normalleştirir: boşlukları kırpar, büyük harfe dönüştürür ve harf veya rakam olmayan her karakteri kaldırır. Böylece `r7k2-m9qx-4b1d` ve `R7K2M9QX4B1D` aynı kuponu bulur. Normalleştirmeden sonra kod tam olarak **12 harf ve rakamdan** oluşmalıdır; aksi takdirde `404` döner.
+
+### Örnek istek [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Örnek yanıt [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Hatalar [#errors-3]
+
+| HTTP durumu | Mesaj |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Kuponu iptal edin [#revoke-voucher]
+Bir kuponu ve arkasındaki eSIM'i iptal eder. Yanlışlıkla gönderilmiş, sızdırılmış veya artık istenmeyen bir kod için kullanın.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Erişim token'ınızı gerektirir. İstek gövdesi yoktur.
+
+| Yol parametresi | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Evet | İptal edilecek kuponun `id` değeri. |
+
+<Callout type="warn">
+İptal işlemi kalıcıdır: hem kodu hem de arkasındaki eSIM'i iptal eder. Yalnızca `ACTIVE` kuponları iptal edebilirsiniz. Bir müşterinin zaten kullandığı bir kupon geri alınamaz ve `409` döndürür.
+</Callout>
+
+### Örnek istek [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Örnek yanıt [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Hatalar [#errors-4]
+
+| HTTP durumu | Mesaj |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Kupon nesnesi [#the-voucher-object]
+Kupon oluşturun, kuponları alın, kuponu alın ve kuponu koda göre alın uç noktalarının tümü kuponları bu yapıda döndürür.
+
+| Alan | Tür | Açıklama |
+| --- | --- | --- |
+| `id` | `string` | Kupon kimliği. [Kuponu alın](#get-voucher) ve [kuponu iptal edin](#revoke-voucher) ile kullanın. |
+| `code` | `string` | Müşterinize verdiğiniz 12 karakterlik kod. |
+| `redeemUrl` | `string` | Kullanım bağlantısı, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Kupon durumu. Bkz. [kupon durumları](#voucher-statuses). |
+| `referenceId` | `string` | Grubun `referenceId` değeri veya boş bir dize. |
+| `packageId` | `string` | Kuponun değerindeki eSIM paketi. |
+| `package` | `string` | Paketin görünen adı, örneğin `1 GB - 365 Days`. |
+| `destination` | `string` | Paketin kapsadığı ülke veya bölge. |
+| `price` | `number` | Paket fiyatı. |
+| `currency` | `string` | `price` değerinin para birimi. Her zaman `USD`. |
+| `esimId` | `string` | Kuponun arkasındaki eSIM'in kimliği. |
+| `orderId` | `string` | eSIM'in altında oluşturulduğu siparişin kimliği. |
+| `notes` | `string` | Grupta sakladığınız not veya boş bir dize. |
+| `redeemedAt` | `number \| null` | Kullanımın Unix zaman damgası veya henüz kullanılmadıysa `null`. |
+| `createdAt` | `number` | Kuponun oluşturulduğu zamanın Unix zaman damgası. |
+| `updatedAt` | `number` | Kupondaki son değişikliğin Unix zaman damgası. |
+
+## Kupon durumları [#voucher-statuses]
+
+| Durum | Anlamı |
+| --- | --- |
+| `ACTIVE` | Oluşturuldu ve henüz talep edilmedi. Kod kullanılabilir ve kuponu iptal edebilirsiniz. |
+| `REDEEMED` | Bir müşteri kuponu talep etti. `redeemedAt` ayarlanmıştır ve artık iptal edemezsiniz. |
+| `CANCELLED` | Kuponu iptal ettiniz. Kod ve arkasındaki eSIM artık çalışmaz. |

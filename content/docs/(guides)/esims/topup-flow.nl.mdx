@@ -1,0 +1,119 @@
+---
+title: "Top-upflow"
+sidebarTitle: "Top-upflow"
+description: "Voeg data toe aan een eSIM die uw klant al heeft: controleer of top-ups worden ondersteund, kies een compatibel pakket, plaats de top-upbestelling en bevestig deze."
+---
+
+<Callout type="idea">
+Probeer deze requests live in de API-referentie, met uw eigen toegangstoken:
+
+- [Compatibele top-ups voor een eSIM ophalen](/api-reference/esims/get-compatible-top-up-packages/)
+- [Top-upbestelling aanmaken](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Volg deze flow wanneer een klant al een Roamify-eSIM heeft en meer data of meer dagen nodig heeft. Een top-up voegt een pakket toe aan de bestaande eSIM, die haar ICCID behoudt.
+
+## Wanneer u deze flow gebruikt [#when-to-use-this-flow]
+Gebruik deze flow wanneer aan al deze voorwaarden is voldaan:
+
+- Het eSIM-profiel is gegenereerd. Zo niet, roep dan eerst [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) aan.
+- De eSIM ondersteunt top-ups: `withTopUp` is `true`. U ziet dit op het pakket voordat u het verkoopt, en daarna op de eSIM.
+- U kent de `iccid` van de eSIM. Deze staat in de response van `/apply` en van [`GET /api/esim`](/esims/esims).
+
+Ondersteunt de eSIM geen top-ups, verkoop uw klant dan een nieuwe eSIM.
+
+## De flow in één oogopslag [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp is true?"}
+    B -- Nee --> X["Bied een nieuwe eSIM aan"]
+    B -- Ja --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Pakketten beschikbaar?"}
+    D -- Nee --> X
+    D -- Ja --> E["POST /api/esim/order/topup"]
+    E --> F{"status is COMPLETED?"}
+    F -- Nog niet --> G["Wacht, daarna GET /api/esim/order"]
+    G --> F
+    F -- Ja --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Stap voor stap [#step-by-step-flow]
+
+### 1. Controleer of de eSIM top-ups ondersteunt [#step-1-verify-esim-eligibility]
+Roep `GET /api/esim?iccid=...` aan en controleer of `withTopUp` in de response op `true` staat. Is het `false`, stop dan hier: een top-upbestelling voor deze eSIM mislukt.
+
+### 2. Zoek compatibele top-uppakketten [#step-2-find-compatible-top-up-packages]
+Roep `GET /api/esim/topup/packages?iccid=...` aan. Dit retourneert alleen de pakketten die aan deze eSIM kunnen worden toegevoegd, als array in `data`. Een lege array betekent dat er voor deze eSIM geen top-up beschikbaar is.
+
+| Queryparameter | Type | Verplicht | Beschrijving |
+| --- | --- | --- | --- |
+| `iccid` | string | Ja | De ICCID van de eSIM. |
+| `days` | number | Nee | Alleen pakketten die precies zoveel dagen geldig zijn. |
+| `gbs` | number | Nee | Alleen pakketten met precies zoveel data, in GB. |
+| `isUnlimited` | boolean | Nee | Stuur `true` om alleen pakketten met onbeperkte data te retourneren. |
+| `packageId` | string | Nee | Alleen het pakket met dit ID. |
+
+Toon de opties aan uw klant en bewaar de `packageId` die diegene kiest. De responsevelden worden beschreven in [Compatibele top-ups voor een eSIM ophalen](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Plaats de top-upbestelling [#step-3-create-top-up-order]
+Roep `POST /api/esim/order/topup` aan met:
+
+| Bodyveld | Type | Verplicht | Beschrijving |
+| --- | --- | --- | --- |
+| `iccid` | string | Ja | De ICCID van de eSIM die u wilt opwaarderen. |
+| `packageId` | string | Ja | De `packageId` die u in stap 2 hebt gekozen. |
+| `referenceId` | string | Nee | Uw eigen unieke ID voor deze bestelling. Sterk aanbevolen. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+De bestelling wordt betaald uit uw [accountsaldo](/esims/balance). Zie [Top-upbestelling aanmaken](/esims/orders#create-top-up-order) voor de volledige response.
+
+### 4. Bevestig de status van de bestelling [#step-4-confirm-order-status]
+Controleer `status` in de response van de bestelling. Is deze `COMPLETED`, ga dan naar stap 5. Wacht anders en roep `GET /api/esim/order?orderId=...` (of `?referenceId=...`) aan totdat dat zo is, met een oplopende wachttijd tussen de aanroepen. De [bestelstatussen](/esims/orders#order-statuses) staan op de pagina Bestellingen.
+
+### 5. Bevestig de nieuwe bundel [#step-5-confirm-updated-usage]
+Roep `GET /api/esim/usage?iccid=...` aan om de data van de eSIM na de top-up te controleren, en laat uw klant weten dat de top-up klaar is. Sla deze stap over voor pakketten waarbij `withUsageCheck` `false` is, omdat het verbruik daarvoor niet beschikbaar is.
+
+## Foutafhandeling [#error-handling]
+| HTTP | Wanneer | Wat te doen |
+| --- | --- | --- |
+| `400` | Een verplicht veld zoals `iccid` of `packageId` ontbreekt. | Corrigeer de request. |
+| `401`, `403`, `404` | Het toegangstoken ontbreekt, is uitgeschakeld, mag deze aanroep niet doen of wordt niet herkend. | Zie [Authenticatie](/authentication#response-and-error-handling). |
+| `404` | Er bestaat geen eSIM met deze ICCID in uw account (melding: "eSIM not found..."). | Controleer de ICCID. |
+| `409` | De `referenceId` is al gebruikt, of uw saldo kan de bestelling niet dekken. | Is de `referenceId` al gebruikt, dan bestaat de bestelling al: zoek deze op in plaats van opnieuw te bestellen. Is het saldo laag, vul dan tegoed aan. |
+| `500` | De eSIM ondersteunt geen top-ups (melding: "eSIM topup is unavailable for this eSIM..."). | Probeer het niet opnieuw. Bied een nieuwe eSIM aan. |
+| `500` | Elke andere interne fout. | Zoek de bestelling op via `referenceId` voordat u het opnieuw probeert, zodat u de top-up niet twee keer koopt. Probeer het daarna opnieuw met backoff. |
+
+Zie [API-fouten](/errors) en [Nieuwe pogingen en idempotentie](/guides/retries-and-idempotency).
+
+## Gerelateerde endpoints [#related-endpoints]
+- [eSIM's beheren](/esims/esims): zoek een eSIM op, controleer het verbruik en vraag compatibele top-ups op.
+- [Bestellingen](/esims/orders): plaats top-upbestellingen en zoek ze op.
+- [Overzicht eSIM API](/esims/overview): de volledige integratieflow.

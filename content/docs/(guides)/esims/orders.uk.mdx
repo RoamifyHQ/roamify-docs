@@ -1,0 +1,477 @@
+---
+title: "Замовлення"
+sidebarTitle: "Замовлення"
+description: "Купуйте eSIM і поповнення за кошти балансу облікового запису Roamify та шукайте оформлені замовлення за ID замовлення або за власним референсним ID."
+---
+
+<Callout type="idea">
+Спробуйте ці запити в довіднику API з власним токеном доступу:
+
+- [Створення замовлення eSIM](/api-reference/orders/create-esim-order/)
+- [Створення миттєвого замовлення eSIM](/api-reference/orders/create-instant-esim-order/)
+- [Створення замовлення на поповнення](/api-reference/orders/create-top-up-order/)
+- [Отримання замовлення eSIM](/api-reference/orders/get-esim-order/)
+- [Отримання замовлень eSIM](/api-reference/orders/list-esim-orders/)
+</Callout>
+
+Використовуйте ендпоінти замовлень, щоб купувати нові eSIM і поповнення, а також шукати оформлені замовлення. Кожне замовлення оплачується з [балансу вашого облікового запису](/esims/balance) за ціною пакета `price`, яку ви бачите в [каталозі](/esims/packages).
+
+## Вибір способу замовлення [#choose-how-to-order]
+| Вам потрібно | Використовуйте | Що ви отримаєте |
+| --- | --- | --- |
+| Купити eSIM і згенерувати їх, коли будете готові | [`POST /api/esim/order`](#create-esim-order), потім [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) | `esimId` для кожної eSIM. Профіль повертає `/apply`. |
+| Купити eSIM і отримати профілі за один виклик | [`POST /api/esim/order/instant`](#create-instant-esim-order) | Замовлення з готовими профілями eSIM. |
+| Додати дані до eSIM, яка вже є у вашого клієнта | [`POST /api/esim/order/topup`](#create-top-up-order) | Замовлення на поповнення. |
+
+Ці правила діють для кожного замовлення:
+
+- **Референсні ID.** `referenceId` — ваш власний ID замовлення. Він необов'язковий, але має бути унікальним у вашому обліковому записі: повторне використання повертає `409`. Надсилайте його з кожним замовленням, щоб після тайм-ауту можна було знайти замовлення, а не купувати двічі. Див. [Повторні запити та ідемпотентність](/guides/retries-and-idempotency#use-a-referenceid).
+- **Кількість.** Кожен елемент має містити `quantity` щонайменше 1, а загальна кількість усіх елементів в одному замовленні не може перевищувати 5.
+- **Баланс.** Якщо вашого балансу недостатньо для оплати замовлення, воно завершується помилкою `409`.
+
+## Створення замовлення eSIM [#create-esim-order]
+Купує одну або кілька eSIM. Відповідь містить `esimId` для кожної eSIM; згенеруйте профіль за допомогою [`POST /api/esim/apply`](/esims/esims#generate-esim-profile), коли будете готові передати його клієнту.
+
+**Запит:** `POST /api/esim/order` з вашим токеном доступу в заголовку `Authorization`.
+
+| Поле тіла | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `items` | array | Так | eSIM, які потрібно купити. Щонайменше один елемент. |
+| `items[].packageId` | string | Так | `packageId` з [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | Так | Скільки eSIM цього пакета купити. |
+| `referenceId` | string | Ні | Ваш власний унікальний ID замовлення. |
+
+### Приклад запиту [#usage---create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Приклад відповіді [#sample-response]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+Поля описано в розділі [Об'єкт замовлення](#the-order-object).
+
+### Помилки [#create-esim-order-errors]
+| HTTP | Повідомлення |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Тіло, яке не пройшло валідацію, наприклад без `items`, повертає `400` з полем `error`, що описує проблему.
+
+## Створення миттєвого замовлення eSIM [#create-instant-esim-order]
+Купує eSIM і генерує їхні профілі в межах того самого виклику, тож викликати `/apply` не потрібно. Тіло запиту таке саме, як для [Створення замовлення eSIM](#create-esim-order).
+
+**Запит:** `POST /api/esim/order/instant` з вашим токеном доступу в заголовку `Authorization`.
+
+<Callout type="warn">
+Установіть тайм-аут запиту щонайменше 60 секунд. Час виконання залежить від замовлення. Якщо час очікування запиту сплив, знайдіть замовлення за `referenceId`, перш ніж повторювати спробу.
+</Callout>
+
+<Callout type="warn">
+Цей ендпоінт не приймає `startDate`. Для пакетів, у яких `requirements.travelDate` має значення `true`, використовуйте [Створення замовлення eSIM](#create-esim-order), а потім `/apply` зі `startDate`. Якщо замовити такий пакет тут, замовлення однаково буде створено, але його eSIM не буде згенеровано, і відповідь буде `400`. Завершіть їх за допомогою [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+</Callout>
+
+| Поле тіла | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `items` | array | Так | eSIM, які потрібно купити. Щонайменше один елемент. |
+| `items[].packageId` | string | Так | `packageId` з [`GET /api/esim/packages`](/esims/packages). |
+| `items[].quantity` | number | Так | Скільки eSIM цього пакета купити. |
+| `referenceId` | string | Ні | Ваш власний унікальний ID замовлення. |
+
+### Приклад запиту [#usage---create-an-instant-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/instant' \
+  --max-time 60 \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/instant',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    {
+      headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+      timeout: 60000,
+    },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Приклад відповіді [#sample-response-2]
+Поля замовлення такі самі, як для стандартного замовлення, але замість `items` відповідь містить `esims`: по одному готовому профілю для кожної eSIM у тому самому форматі, що й [`GET /api/esim`](/esims/esims).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "esims": [
+      {
+        "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "iccid": "894000000000029365",
+        "status": "READY",
+        "activation": "first-use",
+        "withTopUp": true,
+        "withHotspot": true,
+        "withDataRoaming": true,
+        "withDestinationInstall": false,
+        "withUsageCheck": true,
+        "esim": {
+          "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+          "smdpAddress": "lpa.roamify.com",
+          "activationCode": "TEST",
+          "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+          "pin": "",
+          "puk": "",
+          "number": "",
+          "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+          "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+        },
+        "apn": {
+          "apnAutomatic": true,
+          "apnName": "",
+          "apnUsername": "",
+          "apnPassword": ""
+        },
+        "data": {
+          "isUnlimited": false
+        },
+        "call": {
+          "withCall": false,
+          "callType": "all"
+        },
+        "sms": {
+          "withSMS": false,
+          "smsType": "all"
+        },
+        "notes": [],
+        "createdAt": 1731837539,
+        "updatedAt": 1731837987,
+        "expiredAt": 1763373985
+      }
+    ]
+  }
+}
+```
+
+### Помилки [#create-instant-esim-order-errors]
+Діють помилки [Створення замовлення eSIM](#create-esim-order-errors), а також:
+
+| HTTP | Повідомлення |
+| --- | --- |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+
+## Отримання замовлення eSIM [#get-esim-order]
+Повертає одне замовлення. Використовуйте його, щоб перевірити `status` замовлення або знайти замовлення після тайм-ауту за надісланим `referenceId`.
+
+**Запит:** `GET /api/esim/order` з вашим токеном доступу в заголовку `Authorization`.
+
+Надішліть рівно один із цих параметрів запиту:
+
+| Параметр запиту | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `orderId` | string | Один із двох | `id` замовлення. |
+| `referenceId` | string | Один із двох | `referenceId`, який ви надіслали під час оформлення замовлення. |
+
+### Приклад запиту [#usage---fetch-an-esim-order]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Приклад відповіді [#sample-response-3]
+Відповідь містить `referenceId`, лише якщо ви шукаєте замовлення за `referenceId`.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+### Помилки [#get-esim-order-errors]
+| HTTP | Повідомлення |
+| --- | --- |
+| `400` | Повідомлення валідації, якщо ви не надіслали жодного з `orderId` і `referenceId` або надіслали обидва |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+## Отримання замовлень eSIM [#get-esim-orders]
+Повертає замовлення, оформлені вами через API, від найновіших.
+
+**Запит:** `GET /api/esim/orders` з вашим токеном доступу в заголовку `Authorization`.
+
+| Параметр запиту | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `status` | string | Ні | Лише замовлення з цим [статусом](#order-statuses). |
+| `limit` | number | Ні | Максимальна кількість замовлень у відповіді. За замовчуванням: `50`. |
+
+Щоб знайти замовлення за власним референсним ID, використовуйте [Отримання замовлення eSIM](#get-esim-order) з `referenceId`. Цей ендпоінт не приймає `referenceId`.
+
+### Приклад запиту [#usage---fetch-a-list-of-esim-orders]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/orders?status=PENDING&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/orders', {
+    params: { status: 'PENDING', limit: 10 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Приклад відповіді [#sample-response-4]
+```json
+{
+  "status": "success",
+  "data": {
+    "orders": [
+      {
+        "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+        "orderType": "api",
+        "status": "COMPLETED",
+        "total": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539,
+        "items": [
+          {
+            "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+            "packageId": "esim-cambodia-7days-1gb-all",
+            "package": "1 GB - 7 Days",
+            "type": "esim",
+            "price": 5,
+            "currency": "USD",
+            "createdAt": 1731837535,
+            "updatedAt": 1731837539
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+## Створення замовлення на поповнення [#create-top-up-order]
+Додає пакет поповнення до eSIM, яка вже є у вашого клієнта. eSIM має підтримувати поповнення (`withTopUp` має значення `true`), а пакет має бути одним із її [сумісних пакетів поповнення](/esims/esims#get-esim-compatible-top-ups). [Процес поповнення](/esims/topup-flow) описує весь процес.
+
+**Запит:** `POST /api/esim/order/topup` з вашим токеном доступу в заголовку `Authorization`.
+
+| Поле тіла | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `iccid` | string | Так | ICCID eSIM, яку потрібно поповнити. |
+| `packageId` | string | Так | `packageId` сумісного пакета поповнення. |
+| `referenceId` | string | Ні | Ваш власний унікальний ID замовлення. |
+
+### Приклад запиту [#usage---create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### Приклад відповіді [#sample-response-1]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "0501aef3-7cf1-4b4c-a293-c03a6bd7a8ab",
+    "referenceId": "ref-topup-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731838277,
+    "updatedAt": 1731838280,
+    "items": [
+      {
+        "esimId": "22dcdb84-968b-415c-bb70-79e2f3ffc296",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731838277,
+        "updatedAt": 1731838280
+      }
+    ]
+  }
+}
+```
+
+### Помилки [#create-top-up-order-errors]
+| HTTP | Повідомлення |
+| --- | --- |
+| `404` | eSIM not found, please make sure your have provided the correct ICCID or eSIM ID |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+| `500` | eSIM topup is unavailable for this eSIM, we are sorry for the inconvenience |
+
+Остання помилка означає, що eSIM не підтримує поповнення. Не повторюйте запит; натомість запропонуйте клієнту нову eSIM.
+
+## Об'єкт замовлення [#the-order-object]
+| Поле | Тип | Опис |
+| --- | --- | --- |
+| `id` | string | ID замовлення. |
+| `referenceId` | string | Ваш референсний ID, якщо ви його надіслали. |
+| `orderType` | string | `api` для замовлень, оформлених через API. |
+| `status` | string | [Статус замовлення](#order-statuses). |
+| `total` | number | Загальна сума, списана з вашого балансу. |
+| `currency` | string | Валюта `total`, наприклад `USD`. |
+| `createdAt`, `updatedAt` | number | Позначки часу Unix у секундах. |
+| `items` | array | По одному запису для кожної eSIM або поповнення в замовленні. |
+| `items[].esimId` | string | ID eSIM. Використовуйте його з [`POST /api/esim/apply`](/esims/esims#generate-esim-profile). |
+| `items[].packageId` | string | Замовлений пакет. |
+| `items[].package` | string | Назва пакета. |
+| `items[].type` | string | Тип елемента, `esim`. |
+| `items[].price`, `items[].currency` | number, string | Ціна елемента. |
+
+## Статуси замовлень [#order-statuses]
+| Статус | Значення |
+| --- | --- |
+| `PENDING` | Замовлення обробляється. |
+| `COMPLETED` | Замовлення виконано. |
+| `REQUIRE_ACTION` | Для завершення замовлення потрібна дія. |
+| `CANCELLED` | Замовлення скасовано. |
+| `REFUNDED` | Кошти за замовлення повернуто. |
+| `ARCHIVED` | Замовлення архівовано. |

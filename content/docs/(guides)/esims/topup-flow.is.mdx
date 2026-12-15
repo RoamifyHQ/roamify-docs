@@ -1,0 +1,119 @@
+---
+title: "Áfyllingarferli"
+sidebarTitle: "Áfyllingarferli"
+description: "Bættu gagnamagni við eSIM sem viðskiptavinurinn á þegar: athugaðu hvort það styður áfyllingu, veldu samhæfan pakka, sendu áfyllingarpöntunina og staðfestu hana."
+---
+
+<Callout type="idea">
+Prófaðu þessar beiðnir í rauntíma í API-tilvísuninni með þínum eigin aðgangslykli:
+
+- [Sækja samhæfar áfyllingar fyrir eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Stofna áfyllingarpöntun](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Fylgdu þessu ferli þegar viðskiptavinur á þegar Roamify eSIM og þarf meira gagnamagn eða fleiri daga. Áfylling bætir pakka við núverandi eSIM, sem heldur ICCID sínu.
+
+## Hvenær á að nota þetta ferli [#when-to-use-this-flow]
+Notaðu það þegar allt eftirfarandi á við:
+
+- eSIM-prófíllinn hefur verið búinn til. Ef ekki, kallaðu fyrst á [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM styður áfyllingu: `withTopUp` er `true`. Þú sérð þetta á pakkanum áður en þú selur hann og á eSIM eftir söluna.
+- Þú veist `iccid` eSIM. Það er í svarinu frá `/apply` og frá [`GET /api/esim`](/esims/esims).
+
+Ef eSIM styður ekki áfyllingu skaltu selja viðskiptavininum nýtt eSIM í staðinn.
+
+## Ferlið í hnotskurn [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"Er withTopUp true?"}
+    B -- Nei --> X["Bjóða nýtt eSIM"]
+    B -- Já --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Einhverjir pakkar?"}
+    D -- Nei --> X
+    D -- Já --> E["POST /api/esim/order/topup"]
+    E --> F{"Er status COMPLETED?"}
+    F -- Ekki enn --> G["Bíða, svo GET /api/esim/order"]
+    G --> F
+    F -- Já --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Skref fyrir skref [#step-by-step-flow]
+
+### 1. Athugaðu hvort eSIM styður áfyllingu [#step-1-verify-esim-eligibility]
+Kallaðu á `GET /api/esim?iccid=...` og athugaðu hvort svarið hafi `withTopUp` stillt á `true`. Ef það er `false` skaltu stoppa hér: áfyllingarpöntun fyrir þetta eSIM mistekst.
+
+### 2. Finndu samhæfa áfyllingarpakka [#step-2-find-compatible-top-up-packages]
+Kallaðu á `GET /api/esim/topup/packages?iccid=...`. Það skilar aðeins pökkunum sem hægt er að bæta við þetta eSIM, sem fylki í `data`. Tómt fylki þýðir að engin áfylling er í boði fyrir það.
+
+| Fyrirspurnarfæribreyta | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `iccid` | string | Já | ICCID eSIM. |
+| `days` | number | Nei | Aðeins pakkar sem gilda í nákvæmlega þennan fjölda daga. |
+| `gbs` | number | Nei | Aðeins pakkar með nákvæmlega þetta gagnamagn, í GB. |
+| `isUnlimited` | boolean | Nei | Sendu `true` til að fá aðeins pakka með ótakmörkuðu gagnamagni. |
+| `packageId` | string | Nei | Aðeins pakkinn með þetta auðkenni. |
+
+Sýndu viðskiptavininum valkostina og geymdu `packageId` sem hann velur. Reitum svarsins er lýst í [Sækja samhæfar áfyllingar fyrir eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Sendu áfyllingarpöntunina [#step-3-create-top-up-order]
+Kallaðu á `POST /api/esim/order/topup` með:
+
+| Reitur í meginmáli | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `iccid` | string | Já | ICCID eSIM sem á að fylla á. |
+| `packageId` | string | Já | `packageId` sem þú valdir í skrefi 2. |
+| `referenceId` | string | Nei | Þitt eigið einkvæma auðkenni fyrir þessa pöntun. Eindregið mælt með. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Pöntunin er greidd af [inneign reikningsins](/esims/balance). Sjá [Stofna áfyllingarpöntun](/esims/orders#create-top-up-order) fyrir allt svarið.
+
+### 4. Staðfestu stöðu pöntunarinnar [#step-4-confirm-order-status]
+Athugaðu `status` í svari pöntunarinnar. Ef það er `COMPLETED` skaltu fara í skref 5. Annars skaltu bíða og kalla á `GET /api/esim/order?orderId=...` (eða `?referenceId=...`) þar til svo er, með vaxandi biðtíma milli kalla. [Stöður pantana](/esims/orders#order-statuses) eru taldar upp á síðunni Pantanir.
+
+### 5. Staðfestu nýju heimildina [#step-5-confirm-updated-usage]
+Kallaðu á `GET /api/esim/usage?iccid=...` til að athuga gagnamagn eSIM eftir áfyllinguna og láttu viðskiptavininn vita að það sé tilbúið. Slepptu þessu skrefi fyrir pakka þar sem `withUsageCheck` er `false`, því notkunarupplýsingar eru ekki tiltækar fyrir þá.
+
+## Villumeðhöndlun [#error-handling]
+| HTTP | Hvenær | Hvað skal gera |
+| --- | --- | --- |
+| `400` | Skyldureit eins og `iccid` eða `packageId` vantar. | Lagaðu beiðnina. |
+| `401`, `403`, `404` | Aðgangslykilinn vantar, hann er óvirkur, hefur ekki heimild til þessa kalls eða þekkist ekki. | Sjá [Auðkenning](/authentication#response-and-error-handling). |
+| `404` | Ekkert eSIM með þetta ICCID er til á reikningnum þínum (skilaboð: "eSIM not found..."). | Athugaðu ICCID. |
+| `409` | `referenceId` hefur þegar verið notað, eða inneignin dugar ekki fyrir pöntuninni. | Ef `referenceId` hefur verið notað er pöntunin þegar til: flettu henni upp í stað þess að panta aftur. Ef inneignin er lág skaltu bæta við fjármunum. |
+| `500` | eSIM styður ekki áfyllingu (skilaboð: "eSIM topup is unavailable for this eSIM..."). | Ekki reyna aftur. Bjóddu nýtt eSIM. |
+| `500` | Hvers kyns önnur innri villa. | Áður en þú reynir pöntunina aftur skaltu fletta henni upp eftir `referenceId` svo þú kaupir ekki áfyllinguna tvisvar. Reyndu svo aftur með vaxandi biðtíma. |
+
+Sjá [API-villur](/errors) og [Endurtilraunir og idempotency](/guides/retries-and-idempotency).
+
+## Tengdir endapunktar [#related-endpoints]
+- [Stjórna eSIM](/esims/esims): flettu upp eSIM, athugaðu notkun og fáðu lista yfir samhæfar áfyllingar.
+- [Pantanir](/esims/orders): sendu og flettu upp áfyllingarpöntunum.
+- [Yfirlit yfir eSIM API](/esims/overview): allt samþættingarferlið.

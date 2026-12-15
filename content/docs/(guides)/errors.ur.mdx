@@ -1,0 +1,153 @@
+---
+title: "API خرابیاں"
+description: "HTTP اسٹیٹس اور ماڈیول کے لحاظ سے Roamify API کی خرابیاں: رسپانس فارمیٹس، تصدیق، eSIM آرڈر، ریفنڈ، واؤچر اور انشورنس کی خرابیاں، اور کن پر دوبارہ کوشش کریں۔"
+---
+
+یہ صفحہ Roamify API کی خرابیاں ایک جگہ، ماڈیول کے لحاظ سے گروپ کر کے، جمع کرتا ہے۔ اس سے اپنی موصول شدہ خرابی تلاش کریں اور طے کریں کہ آگے کیا کرنا ہے۔ ہر ماڈیول کا صفحہ بھی اپنے اینڈپوائنٹس کے ساتھ اپنی خرابیاں درج کرتا ہے۔
+
+## خرابی کو سمجھنا [#reading-an-error]
+
+ہر خرابی کا HTTP اسٹیٹس کوڈ `4xx` یا `5xx` رینج میں ہوتا ہے۔ پہلے اسٹیٹس کی بنیاد پر فیصلہ کریں اور پیغام کو انسانوں کے پڑھنے کا متن سمجھیں۔ باڈی تین میں سے کسی ایک شکل میں ہوتی ہے:
+
+| شکل | کب | مثال |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | زیادہ تر خرابیاں۔ | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | [ریفنڈ اینڈپوائنٹس](/esims/refunds#errors) کی ہر خرابی۔ `code` کی بنیاد پر فیصلہ کریں۔ | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | کوئی کوئری پیرامیٹر یا باڈی فیلڈ اینڈپوائنٹ چلنے سے پہلے توثیق میں ناکام ہو (`400`)، یا سرور کی کوئی غیر متوقع خرابی (`500`)۔ | `{ "error": "\"packageId\" is required" }` |
+
+نیچے دیے گئے جدولوں میں پیغامات بالکل اسی طرح نقل کیے گئے ہیں جیسے API انہیں بھیجتا ہے، ان کی ٹائپنگ کی غلطیوں سمیت۔
+
+## کن خرابیوں پر دوبارہ کوشش کریں [#which-errors-to-retry]
+
+| HTTP | اس کا مطلب | کیا کریں |
+| --- | --- | --- |
+| `400`, `404`, `422` | درخواست میں ہی کچھ غلط ہے۔ | درخواست درست کریں۔ اسے بغیر تبدیلی کے دوبارہ بھیجنے پر وہی خرابی واپس آتی ہے۔ |
+| `401`, `403` | ٹوکن موجود نہیں، غلط ہے یا اسے یہ کام کرنے کی اجازت نہیں۔ | ٹوکن درست کریں یا سپورٹ سے فیچر فعال کرنے کو کہیں۔ دیکھیں [تصدیق کی خرابیاں](#authentication-errors)۔ |
+| `409` | ریسورس ایسی حالت میں ہے جو درخواست سے متصادم ہے، مثلاً پہلے سے استعمال شدہ `referenceId`۔ | دوبارہ کوشش سے پہلے پیغام پڑھیں۔ اس کا اکثر مطلب ہوتا ہے کہ پچھلی کوشش پہلے ہی کامیاب ہو چکی ہے۔ |
+| `429` | آپ استعمال یا ریٹ کی حد تک پہنچ گئے ہیں۔ | انتظار کریں، پھر backoff کے ساتھ دوبارہ کوشش کریں۔ |
+| `500`, `503` | Roamify کی طرف عارضی ناکامی۔ | backoff کے ساتھ دوبارہ کوشش کریں، اور اگر یہ برقرار رہے تو سپورٹ سے رابطہ کریں۔ |
+| `502` | صرف `POST /api/insurance/apply` پر: پالیسی جاری کرنا ناکام ہو گیا۔ | پیغام بتاتا ہے کہ بعد میں دوبارہ کوشش کریں یا مسافر کی تفصیلات کی تصدیق کریں۔ دوبارہ کوشش سے پہلے پالیسی چیک کریں۔ |
+
+کچھ بنانے والی درخواست کو دوبارہ بھیجنے سے وہ دو بار بن سکتا ہے۔ کسی آرڈر، واؤچر بیچ یا انشورنس پالیسی کی دوبارہ کوشش سے پہلے [دوبارہ کوششیں اور idempotency](/guides/retries-and-idempotency) پڑھیں۔
+
+## تصدیق کی خرابیاں [#authentication-errors]
+
+یہ تصدیق والے کسی بھی اینڈپوائنٹ سے آ سکتی ہیں۔ دیکھیں [تصدیق](/authentication#response-and-error-handling)۔
+
+| HTTP | پیغام | کیا کریں |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | `Authorization: Bearer <token>` بھیجیں۔ ہیڈر موجود نہیں یا غلط فارمیٹ میں ہے، یا ٹوکن غیر فعال ہے۔ |
+| `404` | API key not found, please make sure you have provided a valid API key | ٹوکن پہچانا نہیں گیا۔ ٹائپنگ کی غلطیاں چیک کریں، اور موجودہ ٹوکن استعمال کریں: روٹیٹ کیا گیا ٹوکن فوراً کام کرنا بند کر دیتا ہے۔ |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | ٹوکن درست ہے لیکن اسے یہ اینڈپوائنٹ استعمال کرنے کی اجازت نہیں۔ اگر اجازت ہونی چاہیے تو سپورٹ سے رابطہ کریں۔ |
+| `429` | API key usage exceeded or rate limited, please try again later | انتظار کریں، پھر backoff کے ساتھ دوبارہ کوشش کریں۔ |
+
+## eSIM آرڈر کی خرابیاں [#esim-order-errors]
+
+[آرڈرز](/esims/orders) سے: `POST /api/esim/order`، `POST /api/esim/order/instant`، `POST /api/esim/order/topup` اور `GET /api/esim/order`۔
+
+| HTTP | پیغام |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+سفر کے آغاز کی تاریخ والی خرابی فوری آرڈر سے آتی ہے، جو `startDate` نہیں لے سکتا۔ اس وقت تک آرڈر بن چکا ہوتا ہے، اس لیے رسپانس میں `orderId`، `referenceId` اور ایک اشارے کے ساتھ ایک `recovery` آبجیکٹ بھی ہوتا ہے۔ دوبارہ آرڈر دینے کے بجائے [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) اور `startDate` کے ساتھ eSIM بنائیں۔
+
+## ریفنڈ کی خرابیاں [#refund-errors]
+
+[ریفنڈز](/esims/refunds#errors) سے۔ `code` کی بنیاد پر فیصلہ کریں۔
+
+| HTTP | `code` | مطلب |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | کوئی پیرامیٹر موجود نہیں یا غلط ہے۔ مثلاً `iccid` اور `esimId` دونوں یا کوئی بھی نہیں، 20 سے زیادہ بَلک اندراجات، یا غلط `limit`۔ |
+| `400` | `REFUND_INVALID_REASON` | `reason` معاون وجوہات میں سے نہیں۔ |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` کی قدر `OTHER` ہے لیکن کم از کم 10 حروف کے `notes` نہیں۔ |
+| `404` | `ESIM_NOT_FOUND` | آپ کے اکاؤنٹ کے کسی eSIM کا یہ `iccid` یا `esimId` نہیں۔ |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | کوئی درخواست `refundId`، `esimId` یا `iccid` سے میل نہیں کھاتی۔ |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM کی پہلے سے ایک کھلی درخواست ہے۔ باڈی میں اس کی `refundId` ہوتی ہے۔ |
+| `409` | `REFUND_INVALID_STATUS` | صرف `PENDING` درخواست منسوخ کی جا سکتی ہے۔ |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM کا ریفنڈ نہیں ہو سکتا۔ `reasons` وجوہات درج کرتا ہے، مثلاً `ESIM_ALREADY_REFUNDED`۔ |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | صرف `esim` معاون ہے۔ |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | عارضی ناکامی۔ بعد میں دوبارہ کوشش کریں۔ |
+
+ریفنڈ اینڈپوائنٹس پر تصدیق کی خرابیوں میں بھی ایک `code` ہوتا ہے: `UNAUTHORIZED`، `API_KEY_NOT_FOUND`، `API_KEY_FORBIDDEN` یا `API_KEY_USAGE_EXCEEDED`۔
+
+## واؤچر کی خرابیاں [#voucher-errors]
+
+[واؤچرز](/esims/vouchers) سے۔ واؤچر اینڈپوائنٹس منتخب پارٹنرز کے لیے فی ایکسیس ٹوکن فعال کیے جاتے ہیں۔
+
+| HTTP | پیغام | اینڈپوائنٹس |
+| --- | --- | --- |
+| `400` | "packageId" is required | واؤچرز بنائیں |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | واؤچرز بنائیں |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | واؤچرز بنائیں |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | واؤچرز کی فہرست |
+| `400` | "limit" must be greater than or equal to 1 | واؤچرز کی فہرست |
+| `401` | Unauthorized, please make sure your have provided the correct api key | تمام واؤچر اینڈپوائنٹس |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | تمام واؤچر اینڈپوائنٹس |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | واؤچرز بنائیں |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | حاصل کریں، کوڈ سے حاصل کریں، منسوخ کریں |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | واؤچرز بنائیں |
+| `409` | Voucher has already been redeemed and can no longer be revoked | منسوخ کریں |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | منسوخ کریں |
+| `500` | Failed to create, get or revoke vouchers, please try again later | تمام واؤچر اینڈپوائنٹس |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | واؤچرز بنائیں |
+
+کوٹیشن مارکس والے `400` پیغامات توثیق کی خرابیاں ہیں، اس لیے یہ `error` فیلڈ میں آتے ہیں۔ کسی دوسرے پارٹنر کا واؤچر `403` کے بجائے `404` واپس کرتا ہے۔
+
+## انشورنس کی خرابیاں [#insurance-errors]
+
+[انشورنس آرڈرز](/insurance/orders#errors)، [پالیسیوں](/insurance/policies#errors) اور [پیکیجز](/insurance/packages#errors) سے۔ انشورنس ان مسافروں کے لیے دستیاب ہے جو سعودی عرب کے شہری یا رہائشی ہوں۔
+
+### آرڈرز [#orders]
+
+| HTTP | پیغام |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+eSIM آرڈر ID انشورنس آرڈر اینڈپوائنٹ پر `404` واپس کرتی ہے، اگرچہ آرڈر موجود ہو۔
+
+### پالیسیاں جاری کرنا اور پڑھنا [#applying-and-reading-policies]
+
+| HTTP | پیغام |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+کسی دوسرے پارٹنر کی پالیسی `403` کے بجائے `404` واپس کرتی ہے۔
+
+### پیکیجز [#packages]
+
+| HTTP | پیغام |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

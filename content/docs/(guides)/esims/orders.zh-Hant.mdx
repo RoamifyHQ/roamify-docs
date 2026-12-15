@@ -1,0 +1,477 @@
+---
+title: "訂單"
+sidebarTitle: "訂單"
+description: "使用 Roamify 帳戶餘額購買 eSIM 與加值方案，並依訂單 ID 或您自訂的參考 ID 查詢已建立的訂單。"
+---
+
+<Callout type="idea">
+您可以在 API 參考中使用自己的存取權杖即時試用以下請求：
+
+- [建立 eSIM 訂單](/api-reference/orders/create-esim-order/)
+- [建立即時 eSIM 訂單](/api-reference/orders/create-instant-esim-order/)
+- [建立加值訂單](/api-reference/orders/create-top-up-order/)
+- [取得 eSIM 訂單](/api-reference/orders/get-esim-order/)
+- [取得 eSIM 訂單清單](/api-reference/orders/list-esim-orders/)
+</Callout>
+
+您可以使用訂單端點購買新的 eSIM 與加值方案，以及查詢您已建立的訂單。每筆訂單都會依您在[目錄](/esims/packages)中看到的方案 `price`，從您的[帳戶餘額](/esims/balance)中扣款。
+
+## 選擇下單方式 [#choose-how-to-order]
+| 您想要 | 使用 | 傳回內容 |
+| --- | --- | --- |
+| 購買 eSIM，並在準備好時再產生 | [`POST /api/esim/order`](#create-esim-order)，接著 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) | 每張 eSIM 的 `esimId`。設定檔由 `/apply` 產生。 |
+| 購買 eSIM，並在單次呼叫中取得設定檔 | [`POST /api/esim/order/instant`](#create-instant-esim-order) | 訂單及已就緒的 eSIM 設定檔。 |
+| 為客戶既有的 eSIM 加購數據 | [`POST /api/esim/order/topup`](#create-top-up-order) | 加值訂單。 |
+
+以下規則適用於每筆訂單：
+
+- **參考 ID。** `referenceId` 是您為訂單自訂的 ID。此欄位為選用，但在您的帳戶中必須是唯一的：重複使用會傳回 `409`。請在每筆訂單中傳送此值，讓您在逾時後能查詢訂單，而不會重複購買。請參閱[重試與冪等性](/guides/retries-and-idempotency#use-a-referenceid)。
+- **數量。** 每個項目的 `quantity` 至少為 1，且一筆訂單中所有項目的總數不得超過 5。
+- **餘額。** 若您的餘額不足以支付訂單，訂單會以 `409` 失敗。
+
+## 建立 eSIM 訂單 [#create-esim-order]
+購買一張或多張 eSIM。回應會為每張 eSIM 提供一個 `esimId`；準備好交給客戶時，再使用 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) 產生設定檔。
+
+**請求：** `POST /api/esim/order`，並在 `Authorization` 標頭中附上您的存取權杖。
+
+| 主體欄位 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `items` | array | 是 | 要購買的 eSIM。至少一個項目。 |
+| `items[].packageId` | string | 是 | 來自 [`GET /api/esim/packages`](/esims/packages) 的 `packageId`。 |
+| `items[].quantity` | number | 是 | 此方案要購買的 eSIM 數量。 |
+| `referenceId` | string | 否 | 您為此訂單自訂的唯一 ID。 |
+
+### 請求範例 [#usage---create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### 回應範例 [#sample-response]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+各欄位說明請參閱[訂單物件](#the-order-object)。
+
+### 錯誤 [#create-esim-order-errors]
+| HTTP | 訊息 |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+未通過驗證的主體（例如缺少 `items`）會傳回 `400`，並附上指出問題的 `error` 欄位。
+
+## 建立即時 eSIM 訂單 [#create-instant-esim-order]
+在同一次呼叫中購買 eSIM 並產生其設定檔，因此您不必呼叫 `/apply`。請求主體與[建立 eSIM 訂單](#create-esim-order)相同。
+
+**請求：** `POST /api/esim/order/instant`，並在 `Authorization` 標頭中附上您的存取權杖。
+
+<Callout type="warn">
+請將請求逾時時間設為至少 60 秒。履行時間會依訂購內容而有所不同。若請求逾時，請先依 `referenceId` 查詢訂單，再決定是否重試。
+</Callout>
+
+<Callout type="warn">
+此端點不接受 `startDate`。對於 `requirements.travelDate` 為 `true` 的方案，請使用[建立 eSIM 訂單](#create-esim-order)，再搭配 `startDate` 呼叫 `/apply`。若您在此訂購這類方案，訂單仍會建立，但不會產生其 eSIM，且回應為 `400`。請使用 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) 完成產生。
+</Callout>
+
+| 主體欄位 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `items` | array | 是 | 要購買的 eSIM。至少一個項目。 |
+| `items[].packageId` | string | 是 | 來自 [`GET /api/esim/packages`](/esims/packages) 的 `packageId`。 |
+| `items[].quantity` | number | 是 | 此方案要購買的 eSIM 數量。 |
+| `referenceId` | string | 否 | 您為此訂單自訂的唯一 ID。 |
+
+### 請求範例 [#usage---create-an-instant-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/instant' \
+  --max-time 60 \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/instant',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    {
+      headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+      timeout: 60000,
+    },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### 回應範例 [#sample-response-2]
+訂單欄位與一般訂單相同，但回應中以 `esims` 取代 `items`：每張 eSIM 各有一個已就緒的設定檔，結構與 [`GET /api/esim`](/esims/esims) 相同。
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "esims": [
+      {
+        "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "iccid": "894000000000029365",
+        "status": "READY",
+        "activation": "first-use",
+        "withTopUp": true,
+        "withHotspot": true,
+        "withDataRoaming": true,
+        "withDestinationInstall": false,
+        "withUsageCheck": true,
+        "esim": {
+          "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+          "smdpAddress": "lpa.roamify.com",
+          "activationCode": "TEST",
+          "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+          "pin": "",
+          "puk": "",
+          "number": "",
+          "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+          "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+        },
+        "apn": {
+          "apnAutomatic": true,
+          "apnName": "",
+          "apnUsername": "",
+          "apnPassword": ""
+        },
+        "data": {
+          "isUnlimited": false
+        },
+        "call": {
+          "withCall": false,
+          "callType": "all"
+        },
+        "sms": {
+          "withSMS": false,
+          "smsType": "all"
+        },
+        "notes": [],
+        "createdAt": 1731837539,
+        "updatedAt": 1731837987,
+        "expiredAt": 1763373985
+      }
+    ]
+  }
+}
+```
+
+### 錯誤 [#create-instant-esim-order-errors]
+適用[建立 eSIM 訂單](#create-esim-order-errors)的錯誤，另外還有：
+
+| HTTP | 訊息 |
+| --- | --- |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+
+## 取得 eSIM 訂單 [#get-esim-order]
+傳回單筆訂單。您可以用它檢查訂單的 `status`，或在逾時後依您傳送的 `referenceId` 找到訂單。
+
+**請求：** `GET /api/esim/order`，並在 `Authorization` 標頭中附上您的存取權杖。
+
+下列查詢參數請擇一傳送：
+
+| 查詢參數 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `orderId` | string | 兩者擇一 | 訂單的 `id`。 |
+| `referenceId` | string | 兩者擇一 | 您下單時傳送的 `referenceId`。 |
+
+### 請求範例 [#usage---fetch-an-esim-order]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### 回應範例 [#sample-response-3]
+只有在依 `referenceId` 查詢訂單時，回應中才會包含 `referenceId`。
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+### 錯誤 [#get-esim-order-errors]
+| HTTP | 訊息 |
+| --- | --- |
+| `400` | 驗證訊息，發生於 `orderId` 與 `referenceId` 皆未傳送或同時傳送時 |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+## 取得 eSIM 訂單清單 [#get-esim-orders]
+傳回您透過 API 建立的訂單，最新的排在最前面。
+
+**請求：** `GET /api/esim/orders`，並在 `Authorization` 標頭中附上您的存取權杖。
+
+| 查詢參數 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `status` | string | 否 | 僅限具有此[狀態](#order-statuses)的訂單。 |
+| `limit` | number | 否 | 要傳回的訂單數量上限。預設值：`50`。 |
+
+若要依您自訂的參考值尋找訂單，請以 `referenceId` 使用[取得 eSIM 訂單](#get-esim-order)。此端點不接受 `referenceId`。
+
+### 請求範例 [#usage---fetch-a-list-of-esim-orders]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/orders?status=PENDING&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/orders', {
+    params: { status: 'PENDING', limit: 10 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### 回應範例 [#sample-response-4]
+```json
+{
+  "status": "success",
+  "data": {
+    "orders": [
+      {
+        "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+        "orderType": "api",
+        "status": "COMPLETED",
+        "total": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539,
+        "items": [
+          {
+            "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+            "packageId": "esim-cambodia-7days-1gb-all",
+            "package": "1 GB - 7 Days",
+            "type": "esim",
+            "price": 5,
+            "currency": "USD",
+            "createdAt": 1731837535,
+            "updatedAt": 1731837539
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+## 建立加值訂單 [#create-top-up-order]
+為客戶既有的 eSIM 加入加值方案。該 eSIM 必須支援加值（`withTopUp` 為 `true`），且方案必須是其[相容的加值方案](/esims/esims#get-esim-compatible-top-ups)之一。[加值流程](/esims/topup-flow)會逐步說明完整過程。
+
+**請求：** `POST /api/esim/order/topup`，並在 `Authorization` 標頭中附上您的存取權杖。
+
+| 主體欄位 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `iccid` | string | 是 | 要加值的 eSIM 的 ICCID。 |
+| `packageId` | string | 是 | 相容加值方案的 `packageId`。 |
+| `referenceId` | string | 否 | 您為此訂單自訂的唯一 ID。 |
+
+### 請求範例 [#usage---create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### 回應範例 [#sample-response-1]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "0501aef3-7cf1-4b4c-a293-c03a6bd7a8ab",
+    "referenceId": "ref-topup-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731838277,
+    "updatedAt": 1731838280,
+    "items": [
+      {
+        "esimId": "22dcdb84-968b-415c-bb70-79e2f3ffc296",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731838277,
+        "updatedAt": 1731838280
+      }
+    ]
+  }
+}
+```
+
+### 錯誤 [#create-top-up-order-errors]
+| HTTP | 訊息 |
+| --- | --- |
+| `404` | eSIM not found, please make sure your have provided the correct ICCID or eSIM ID |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+| `500` | eSIM topup is unavailable for this eSIM, we are sorry for the inconvenience |
+
+最後一個錯誤表示該 eSIM 不支援加值。請勿重試；請改為向客戶提供新的 eSIM。
+
+## 訂單物件 [#the-order-object]
+| 欄位 | 類型 | 說明 |
+| --- | --- | --- |
+| `id` | string | 訂單 ID。 |
+| `referenceId` | string | 您的參考 ID（若有傳送）。 |
+| `orderType` | string | 透過 API 建立的訂單為 `api`。 |
+| `status` | string | [訂單狀態](#order-statuses)。 |
+| `total` | number | 從您的餘額扣除的總額。 |
+| `currency` | string | `total` 的幣別，例如 `USD`。 |
+| `createdAt`, `updatedAt` | number | 以秒為單位的 Unix 時間戳記。 |
+| `items` | array | 訂單中的每張 eSIM 或每筆加值各有一筆項目。 |
+| `items[].esimId` | string | eSIM ID。請搭配 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) 使用。 |
+| `items[].packageId` | string | 所訂購的方案。 |
+| `items[].package` | string | 方案名稱。 |
+| `items[].type` | string | 項目類型，`esim`。 |
+| `items[].price`, `items[].currency` | number, string | 項目價格。 |
+
+## 訂單狀態 [#order-statuses]
+| 狀態 | 意義 |
+| --- | --- |
+| `PENDING` | 訂單處理中。 |
+| `COMPLETED` | 訂單已完成。 |
+| `REQUIRE_ACTION` | 訂單需要採取行動才能完成。 |
+| `CANCELLED` | 訂單已取消。 |
+| `REFUNDED` | 訂單已退款。 |
+| `ARCHIVED` | 訂單已封存。 |

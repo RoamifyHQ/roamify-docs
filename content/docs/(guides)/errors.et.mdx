@@ -1,0 +1,153 @@
+---
+title: "API vead"
+description: "Roamify API vead HTTP oleku ja mooduli järgi: vastuste vormingud, autentimise, eSIM-i tellimuste, tagasimaksete, vautšerite ja kindlustuse vead ning millised neist korrata."
+---
+
+Sellele lehele on koondatud Roamify API vead, rühmitatuna mooduli järgi. Kasutage seda saadud vea otsimiseks ja edasise tegevuse otsustamiseks. Iga mooduli leht loetleb oma vead ka lõpp-punktide juures.
+
+## Vea lugemine [#reading-an-error]
+
+Igal veal on HTTP olekukood vahemikus `4xx` või `5xx`. Lähtuge esmalt olekukoodist ja käsitlege teadet inimloetava tekstina. Sisu on ühel kolmest kujust:
+
+| Kuju | Millal | Näide |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Enamik vigu. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Kõik [tagasimaksete lõpp-punktide](/esims/refunds#errors) vead. Lähtuge väljast `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Päringuparameeter või sisu väli ei läbi valideerimist enne lõpp-punkti käivitamist (`400`) või ootamatu serveriviga (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Allolevates tabelites on teated toodud täpselt sellisena, nagu API need saadab, koos nende kirjavigadega.
+
+## Milliseid vigu korrata [#which-errors-to-retry]
+
+| HTTP | Mida see tähendab | Mida teha |
+| --- | --- | --- |
+| `400`, `404`, `422` | Päringus endas on midagi valesti. | Parandage päring. Selle muutmata kujul uuesti saatmine tagastab sama vea. |
+| `401`, `403` | Luba puudub, on kehtetu või sellel pole selleks õigust. | Parandage luba või paluge toel funktsioon lubada. Vt [Autentimisvead](#authentication-errors). |
+| `409` | Ressurss on olekus, mis on päringuga vastuolus, näiteks juba kasutatud `referenceId`. | Lugege teade enne kordamist läbi. Sageli tähendab see, et varasem katse juba õnnestus. |
+| `429` | Jõudsite kasutuslimiidi või päringute sageduse limiidini. | Oodake ja korrake seejärel kasvava ooteajaga. |
+| `500`, `503` | Ajutine tõrge Roamify poolel. | Korrake kasvava ooteajaga ja võtke ühendust toega, kui probleem püsib. |
+| `502` | Ainult lõpp-punktis `POST /api/insurance/apply`: poliisi väljastamine ebaõnnestus. | Teade ütleb, kas proovida hiljem uuesti või kontrollida reisija andmeid. Kontrollige poliisi enne kordamist. |
+
+Millegi loomise päringu kordamine võib selle kaks korda luua. Enne tellimuse, vautšerite partii või kindlustuspoliisi päringu kordamist lugege juhendit [Korduskatsed ja idempotentsus](/guides/retries-and-idempotency).
+
+## Autentimisvead [#authentication-errors]
+
+Need võivad tulla mis tahes autentimist nõudvast lõpp-punktist. Vt [Autentimine](/authentication#response-and-error-handling).
+
+| HTTP | Teade | Mida teha |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Saatke `Authorization: Bearer <token>`. Päis puudub või on vigane või luba on keelatud. |
+| `404` | API key not found, please make sure you have provided a valid API key | Luba ei tuvastata. Kontrollige kirjavigu ja kasutage praegust luba: väljavahetatud luba lakkab kohe töötamast. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Luba kehtib, kuid sellel pole õigust seda lõpp-punkti kasutada. Kui see peaks olema lubatud, võtke ühendust toega. |
+| `429` | API key usage exceeded or rate limited, please try again later | Oodake ja korrake seejärel kasvava ooteajaga. |
+
+## eSIM-i tellimuste vead [#esim-order-errors]
+
+Lehelt [Tellimused](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` ja `GET /api/esim/order`.
+
+| HTTP | Teade |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Reisi alguskuupäeva viga tuleb kiirtellimusest, mis ei saa võtta väärtust `startDate`. Sel hetkel on tellimus juba loodud, seega sisaldab vastus ka objekti `recovery` väärtustega `orderId`, `referenceId` ja vihjega. Uuesti tellimise asemel looge eSIM päringuga [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) ja väärtusega `startDate`.
+
+## Tagasimaksete vead [#refund-errors]
+
+Lehelt [Tagasimaksed](/esims/refunds#errors). Lähtuge väljast `code`.
+
+| HTTP | `code` | Tähendus |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parameeter puudub või on kehtetu. Näiteks on saadetud nii `iccid` kui ka `esimId` või mitte kumbagi, hulgitaotluses on üle 20 kirje või `limit` on kehtetu. |
+| `400` | `REFUND_INVALID_REASON` | `reason` ei ole üks toetatud põhjustest. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` on `OTHER`, kuid puudub vähemalt 10 märgi pikkune `notes`. |
+| `404` | `ESIM_NOT_FOUND` | Ühelgi teie konto eSIM-il pole sellist väärtust `iccid` või `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Ükski taotlus ei vasta väärtusele `refundId`, `esimId` või `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM-il on juba avatud taotlus. Sisu sisaldab selle väärtust `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Tühistada saab ainult olekus `PENDING` taotlust. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM-i eest ei saa raha tagastada. `reasons` loetleb põhjused, näiteks `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Toetatud on ainult `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Ajutine tõrge. Proovige hiljem uuesti. |
+
+Tagasimaksete lõpp-punktide autentimisvigadel on samuti väli `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` või `API_KEY_USAGE_EXCEEDED`.
+
+## Vautšerite vead [#voucher-errors]
+
+Lehelt [Vautšerid](/esims/vouchers). Vautšerite lõpp-punktid lubatakse valitud partneritele juurdepääsuloa kaupa.
+
+| HTTP | Teade | Lõpp-punktid |
+| --- | --- | --- |
+| `400` | "packageId" is required | Vautšerite loomine |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Vautšerite loomine |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Vautšerite loomine |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Vautšerite loetlemine |
+| `400` | "limit" must be greater than or equal to 1 | Vautšerite loetlemine |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Kõik vautšerite lõpp-punktid |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Kõik vautšerite lõpp-punktid |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Vautšerite loomine |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Hankimine, hankimine koodi järgi, tühistamine |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Vautšerite loomine |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Tühistamine |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Tühistamine |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Kõik vautšerite lõpp-punktid |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Vautšerite loomine |
+
+Jutumärkides `400` teated on valideerimisvead, seega saabuvad need väljal `error`. Teisele partnerile kuuluv vautšer tagastab `404`, mitte `403`.
+
+## Kindlustuse vead [#insurance-errors]
+
+Lehtedelt [Kindlustustellimused](/insurance/orders#errors), [poliisid](/insurance/policies#errors) ja [paketid](/insurance/packages#errors). Kindlustus on saadaval reisijatele, kes on Saudi Araabia kodanikud või elanikud.
+
+### Tellimused [#orders]
+
+| HTTP | Teade |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+eSIM-i tellimuse ID tagastab kindlustustellimuse lõpp-punktis `404`, kuigi tellimus on olemas.
+
+### Poliiside rakendamine ja lugemine [#applying-and-reading-policies]
+
+| HTTP | Teade |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Teisele partnerile kuuluv poliis tagastab `404`, mitte `403`.
+
+### Paketid [#packages]
+
+| HTTP | Teade |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

@@ -1,0 +1,119 @@
+---
+title: "Ροή επαναφόρτισης"
+sidebarTitle: "Ροή επαναφόρτισης"
+description: "Προσθέστε δεδομένα σε ένα eSIM που έχει ήδη ο πελάτης σας: ελέγξτε ότι υποστηρίζει επαναφορτίσεις, επιλέξτε ένα συμβατό πακέτο, υποβάλετε την παραγγελία επαναφόρτισης και επιβεβαιώστε την."
+---
+
+<Callout type="idea">
+Δοκιμάστε αυτά τα αιτήματα σε πραγματικό χρόνο στην αναφορά API, με το δικό σας token πρόσβασης:
+
+- [Λήψη συμβατών επαναφορτίσεων eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Δημιουργία παραγγελίας επαναφόρτισης](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Ακολουθήστε αυτή τη ροή όταν ένας πελάτης έχει ήδη ένα eSIM Roamify και χρειάζεται περισσότερα δεδομένα ή περισσότερες ημέρες. Μια επαναφόρτιση προσθέτει ένα πακέτο στο υπάρχον eSIM, το οποίο διατηρεί το ICCID του.
+
+## Πότε να χρησιμοποιείτε αυτή τη ροή [#when-to-use-this-flow]
+Χρησιμοποιήστε την όταν ισχύουν όλα τα παρακάτω:
+
+- Το προφίλ eSIM έχει δημιουργηθεί. Αν όχι, καλέστε πρώτα το [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- Το eSIM υποστηρίζει επαναφορτίσεις: το `withTopUp` είναι `true`. Μπορείτε να το δείτε στο πακέτο πριν το πουλήσετε, και στο eSIM μετά.
+- Γνωρίζετε το `iccid` του eSIM. Βρίσκεται στην απόκριση του `/apply` και του [`GET /api/esim`](/esims/esims).
+
+Αν το eSIM δεν υποστηρίζει επαναφορτίσεις, πουλήστε στον πελάτη σας ένα νέο eSIM.
+
+## Η ροή με μια ματιά [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"Το withTopUp είναι true;"}
+    B -- Όχι --> X["Προσφορά νέου eSIM"]
+    B -- Ναι --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Υπάρχουν πακέτα;"}
+    D -- Όχι --> X
+    D -- Ναι --> E["POST /api/esim/order/topup"]
+    E --> F{"Το status είναι COMPLETED;"}
+    F -- Όχι ακόμη --> G["Αναμονή και μετά GET /api/esim/order"]
+    G --> F
+    F -- Ναι --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Βήμα προς βήμα [#step-by-step-flow]
+
+### 1. Ελέγξτε ότι το eSIM υποστηρίζει επαναφορτίσεις [#step-1-verify-esim-eligibility]
+Καλέστε το `GET /api/esim?iccid=...` και ελέγξτε ότι η απόκριση έχει το `withTopUp` ορισμένο σε `true`. Αν είναι `false`, σταματήστε εδώ: μια παραγγελία επαναφόρτισης για αυτό το eSIM αποτυγχάνει.
+
+### 2. Βρείτε συμβατά πακέτα επαναφόρτισης [#step-2-find-compatible-top-up-packages]
+Καλέστε το `GET /api/esim/topup/packages?iccid=...`. Επιστρέφει μόνο τα πακέτα που μπορούν να προστεθούν σε αυτό το eSIM, ως πίνακα στο `data`. Ένας κενός πίνακας σημαίνει ότι δεν υπάρχει διαθέσιμη επαναφόρτιση για αυτό.
+
+| Παράμετρος ερωτήματος | Τύπος | Υποχρεωτική | Περιγραφή |
+| --- | --- | --- | --- |
+| `iccid` | string | Ναι | Το ICCID του eSIM. |
+| `days` | number | Όχι | Μόνο πακέτα που ισχύουν για ακριβώς τόσες ημέρες. |
+| `gbs` | number | Όχι | Μόνο πακέτα με ακριβώς τόσα δεδομένα, σε GB. |
+| `isUnlimited` | boolean | Όχι | Στείλτε `true` για να επιστραφούν μόνο πακέτα απεριόριστων δεδομένων. |
+| `packageId` | string | Όχι | Μόνο το πακέτο με αυτό το ID. |
+
+Εμφανίστε τις επιλογές στον πελάτη σας και κρατήστε το `packageId` που επιλέγει. Τα πεδία της απόκρισης περιγράφονται στη [Λήψη συμβατών επαναφορτίσεων eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Υποβάλετε την παραγγελία επαναφόρτισης [#step-3-create-top-up-order]
+Καλέστε το `POST /api/esim/order/topup` με:
+
+| Πεδίο σώματος | Τύπος | Υποχρεωτικό | Περιγραφή |
+| --- | --- | --- | --- |
+| `iccid` | string | Ναι | Το ICCID του eSIM που θα επαναφορτιστεί. |
+| `packageId` | string | Ναι | Το `packageId` που επιλέξατε στο βήμα 2. |
+| `referenceId` | string | Όχι | Το δικό σας μοναδικό ID για αυτή την παραγγελία. Συνιστάται έντονα. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Η παραγγελία πληρώνεται από το [υπόλοιπο λογαριασμού](/esims/balance) σας. Δείτε [Δημιουργία παραγγελίας επαναφόρτισης](/esims/orders#create-top-up-order) για την πλήρη απόκριση.
+
+### 4. Επιβεβαιώστε την κατάσταση της παραγγελίας [#step-4-confirm-order-status]
+Ελέγξτε το `status` στην απόκριση της παραγγελίας. Αν είναι `COMPLETED`, προχωρήστε στο βήμα 5. Διαφορετικά, περιμένετε και καλέστε το `GET /api/esim/order?orderId=...` (ή `?referenceId=...`) μέχρι να γίνει, αυξάνοντας σταδιακά την αναμονή μεταξύ των κλήσεων. Οι [καταστάσεις παραγγελίας](/esims/orders#order-statuses) παρατίθενται στη σελίδα Παραγγελίες.
+
+### 5. Επιβεβαιώστε το νέο διαθέσιμο όριο [#step-5-confirm-updated-usage]
+Καλέστε το `GET /api/esim/usage?iccid=...` για να ελέγξετε τα δεδομένα του eSIM μετά την επαναφόρτιση και ενημερώστε τον πελάτη σας ότι είναι έτοιμο. Παραλείψτε αυτό το βήμα για πακέτα όπου το `withUsageCheck` είναι `false`, γιατί η χρήση δεν είναι διαθέσιμη για αυτά.
+
+## Χειρισμός σφαλμάτων [#error-handling]
+| HTTP | Πότε | Τι να κάνετε |
+| --- | --- | --- |
+| `400` | Λείπει ένα υποχρεωτικό πεδίο, όπως το `iccid` ή το `packageId`. | Διορθώστε το αίτημα. |
+| `401`, `403`, `404` | Το token πρόσβασης λείπει, είναι απενεργοποιημένο, δεν επιτρέπεται να κάνει αυτή την κλήση ή δεν αναγνωρίζεται. | Δείτε [Αυθεντικοποίηση](/authentication#response-and-error-handling). |
+| `404` | Δεν υπάρχει eSIM με αυτό το ICCID στον λογαριασμό σας (μήνυμα: "eSIM not found..."). | Ελέγξτε το ICCID. |
+| `409` | Το `referenceId` έχει ήδη χρησιμοποιηθεί ή το υπόλοιπό σας δεν επαρκεί για την παραγγελία. | Αν το `referenceId` έχει χρησιμοποιηθεί, η παραγγελία υπάρχει ήδη: αναζητήστε την αντί να παραγγείλετε ξανά. Αν το υπόλοιπο είναι χαμηλό, προσθέστε κεφάλαια. |
+| `500` | Το eSIM δεν υποστηρίζει επαναφορτίσεις (μήνυμα: "eSIM topup is unavailable for this eSIM..."). | Μην επαναλάβετε. Προσφέρετε ένα νέο eSIM. |
+| `500` | Οποιοδήποτε άλλο εσωτερικό σφάλμα. | Πριν επαναλάβετε την παραγγελία, αναζητήστε την με βάση το `referenceId`, ώστε να μην αγοράσετε την επαναφόρτιση δύο φορές. Στη συνέχεια, επαναλάβετε με σταδιακή καθυστέρηση (backoff). |
+
+Δείτε [Σφάλματα API](/errors) και [Επαναλήψεις και idempotency](/guides/retries-and-idempotency).
+
+## Σχετικά endpoints [#related-endpoints]
+- [Διαχείριση eSIM](/esims/esims): αναζητήστε ένα eSIM, ελέγξτε τη χρήση και δείτε τις συμβατές επαναφορτίσεις.
+- [Παραγγελίες](/esims/orders): υποβάλετε και αναζητήστε παραγγελίες επαναφόρτισης.
+- [Επισκόπηση του eSIM API](/esims/overview): η πλήρης ροή ενσωμάτωσης.

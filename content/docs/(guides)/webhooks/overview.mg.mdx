@@ -1,0 +1,153 @@
+---
+title: "Topimaso momba ny webhook"
+sidebarTitle: "Topimaso"
+description: "Mandraisa fampahafantarana hetsika avy amin'ny Roamify momba ny fampiasana eSIM, ny fiovan'ny satan'ny eSIM, ny ambim-bolan'ny mpiara-miasa, ny kaomandy affiliate ary ny famerenam-bola."
+---
+
+Ny webhook dia ahafahan'ny Roamify milaza amin'ny rafitrao rehefa misy zavatra mitranga, ka tsy mila manontany ny API tsy tapaka ianao. Mandefa `POST` HTTPS misy payload JSON voasonia mankany amin'ny URL webhook nofaritanao tao amin'ny dashboard Roamify ny Roamify. Vakio ity pejy ity mba hahafantaranao ny fomba fiasan'ny fandefasana sy izay tsy maintsy ataon'ny endpoint-nao. Manana pejy manokana eo ambanin'ny Karazany ny hetsika tsirairay.
+
+## Hetsika [#events]
+
+Manana `event_category` sy `event_type` ny payload rehetra. Mizarà araka ireo roa ireo.
+
+| Hetsika | `event_category` | `event_type` | Alefa rehefa |
+| --- | --- | --- | --- |
+| [Satan'ny eSIM](/webhooks/types/esim-status) | `esim` | `status` | Miova ny satan'ny eSIM iray, ohatra rehefa apetraka na alefa izy. |
+| [Fampiasana eSIM](/webhooks/types/esim-usage) | `esim` | `usage` | Isaky ny 4 ora ho an'ny eSIM alefa tsirairay, ary rehefa mahatratra 25%, 50%, 75%, 90% ary 100% ny fampiasana data. |
+| [Ambim-bolan'ny mpiara-miasa](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | Mihena ny ambim-bolanao, misy fifanakalozana mihoatra ny ambim-bolanao, na manampy vola ianao. |
+| [Kaomandy affiliate](/webhooks/types/affiliate-orders) | `affiliate` | `order` | Misy kaomandy atao amin'ny alalan'ny rohy affiliate anao. |
+| [Famerenam-bola](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | Manapa-kevitra momba ny iray amin'ireo fangatahana famerenam-bolanao ny fanohanana Roamify. |
+
+Manampy hetsika tsikelikely izahay. Ekeo ary aza raharahiana ny `event_category` na `event_type` tsy fantatry ny mpikirakira anao, fa aza lavina.
+
+## Ny fomba fiasan'ny fandefasana [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as Ny endpoint webhook anao
+    participant W as Ny mpiasa ao ambadika anao
+    Note over R: Misy hetsika mitranga
+    R->>E: POST payload JSON miaraka amin'ny header X-Roamify-Signature
+    E->>E: Kajio indray ny HMAC-SHA256 an'ny body manta ary ampitahao
+    alt Mifanaraka ny sonia
+        E->>W: Apetraho ao amin'ny filaharana ny hetsika
+        E-->>R: 200 OK ao anatin'ny 3 segondra
+        W->>W: Tantano araka ny event_category sy event_type
+    else Tsy mifanaraka ny sonia
+        E-->>R: 401 ary ario ny fangatahana
+    end
+```
+
+Raha tsy mamaly ao anatin'ny 3 segondra ny endpoint-nao, manandrana mandefa indray ny webhook hatramin'ny 3 heny ny Roamify amin'ny elanelam-potoana mitombo. Ny [Fanamarinana](/webhooks/verification) dia manazava amin'ny antsipiriany ny fanamarinana ny sonia sy ny fanandramana indray.
+
+## Fepetra tsy maintsy arahina [#mandatory-requirements]
+
+Ny endpoint webhook anao dia tsy maintsy:
+
+- **Mampiasa HTTPS** miaraka amin'ny taratasy fanamarinana SSL manan-kery.
+- **Manamarina ny sonia.** Mitondra header `X-Roamify-Signature` ny fangatahana tsirairay: ny HMAC-SHA256 an'ny body manta amin'ny fangatahana, voakajy tamin'ny lakile miafin'ny webhook anao ary voasoratra amin'ny hex. Kajio indray izy ary lavo ny fangatahana raha tsy mifanaraka.
+- **Mamaly haingana.** Avereno `200 OK` ao anatin'ny 3 segondra, alohan'ny fikirakirana miadana rehetra.
+
+## Ohatra mpikirakira [#sample-webhook-flow]
+
+Ireto mpikirakira kely indrindra ireto dia manamarina ny sonia, manaiky ny fangatahana ary mamela ny asa tena izy ho an'ny asa ao ambadika. Vakio ho bytes manta ny body. Raha mamaky ny JSON ianao ary manova azy ho soratra indray, mety hiova ny bytes ka tsy hifanaraka intsony ny sonia.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## Fanao soso-kevitra [#recommended-practices]
+
+- **Ekeo aloha, kirakirao aoriana.** Apetraho ao amin'ny filaharana ny hetsika ary avereno avy hatrany ny `200 OK`. Ataovy ao amin'ny mpiasa ao ambadika ny fanoratana ao amin'ny tahiry sy ny antso mankany amin'ny serivisy hafa.
+- **Andraso ny famerenana.** Tonga miaraka amin'ny payload mitovy ny fandefasana naverina, koa ataovy idempotent ny fikirakiranao. Mitondra [`event_id`](/webhooks/types/refund#handling-duplicates) azonao ampiasaina hanariana ny dika mitovy ny hetsika famerenam-bola.
+- **Raketo an-tsoratra ny fangatahana rehetra** sy ny valinteninao azy, mba hahafahanao mikaroka ny anton'ny fandefasana tsy nahomby na nolavina.
+- **Tantano ao amin'ny mpiasa ny hadisoana.** Raiso, raketo ary ampandreneso any ny tsy fahombiazan'ny fikirakirana, fa aza ataovina tsy mahomby ny fangatahana webhook.
+- **Andramo ireo tranga sarotra:** sonia diso, `event_type` tsy fantatra, serivisy any aoriana miadana ary hetsika iray alefa indroa.
+- **Tazomy ho tsiambaratelo ny lakile miafina.** Tehirizo any ivelan'ny kaodinao ny lakile miafin'ny webhook anao, ohatra ao amin'ny environment variable, ary aza raketina mihitsy.

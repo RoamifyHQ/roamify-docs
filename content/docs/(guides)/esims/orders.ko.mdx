@@ -1,0 +1,477 @@
+---
+title: "주문"
+sidebarTitle: "주문"
+description: "Roamify 계정 잔액으로 eSIM과 충전을 구매하고, 주문 ID 또는 자체 참조 ID로 주문을 조회합니다."
+---
+
+<Callout type="idea">
+API 레퍼런스에서 본인의 액세스 토큰으로 다음 요청을 직접 실행해 보세요:
+
+- [eSIM 주문 생성](/api-reference/orders/create-esim-order/)
+- [즉시 eSIM 주문 생성](/api-reference/orders/create-instant-esim-order/)
+- [충전 주문 생성](/api-reference/orders/create-top-up-order/)
+- [eSIM 주문 조회](/api-reference/orders/get-esim-order/)
+- [eSIM 주문 목록 조회](/api-reference/orders/list-esim-orders/)
+</Callout>
+
+주문 엔드포인트로 새 eSIM과 충전을 구매하고, 지금까지 넣은 주문을 조회합니다. 모든 주문은 [카탈로그](/esims/packages)에 표시된 패키지 `price`로 [계정 잔액](/esims/balance)에서 결제됩니다.
+
+## 주문 방식 선택 [#choose-how-to-order]
+| 원하는 작업 | 사용할 엔드포인트 | 반환 내용 |
+| --- | --- | --- |
+| eSIM을 구매하고 준비되었을 때 생성 | [`POST /api/esim/order`](#create-esim-order) 후 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) | 각 eSIM의 `esimId`입니다. 프로필은 `/apply`에서 받습니다. |
+| 한 번의 호출로 eSIM을 구매하고 프로필 받기 | [`POST /api/esim/order/instant`](#create-instant-esim-order) | 준비된 eSIM 프로필이 포함된 주문입니다. |
+| 고객이 이미 보유한 eSIM에 데이터 추가 | [`POST /api/esim/order/topup`](#create-top-up-order) | 충전 주문입니다. |
+
+다음 규칙은 모든 주문에 적용됩니다:
+
+- **참조 ID.** `referenceId`는 주문에 대한 자체 ID입니다. 선택 사항이지만 계정 내에서 고유해야 하며, 재사용하면 `409`가 반환됩니다. 시간 초과 후 두 번 구매하는 대신 주문을 조회할 수 있도록 모든 주문에 보내세요. [재시도와 멱등성](/guides/retries-and-idempotency#use-a-referenceid)을 참조하세요.
+- **수량.** 각 항목의 `quantity`는 1 이상이어야 하며, 한 주문의 모든 항목 합계는 5를 넘을 수 없습니다.
+- **잔액.** 잔액이 주문 금액보다 부족하면 `409`로 실패합니다.
+
+## eSIM 주문 생성 [#create-esim-order]
+하나 이상의 eSIM을 구매합니다. 응답에는 각 eSIM의 `esimId`가 들어 있습니다. 고객에게 전달할 준비가 되면 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile)로 프로필을 생성하세요.
+
+**요청:** `Authorization` 헤더에 액세스 토큰을 넣어 `POST /api/esim/order`를 보냅니다.
+
+| 본문 필드 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `items` | array | 예 | 구매할 eSIM입니다. 최소 한 개 항목이 필요합니다. |
+| `items[].packageId` | string | 예 | [`GET /api/esim/packages`](/esims/packages)의 `packageId`입니다. |
+| `items[].quantity` | number | 예 | 이 패키지로 구매할 eSIM 수입니다. |
+| `referenceId` | string | 아니요 | 주문에 대한 자체 고유 ID입니다. |
+
+### 요청 예시 [#usage---create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### 응답 예시 [#sample-response]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+필드 설명은 [주문 객체](#the-order-object)를 참조하세요.
+
+### 오류 [#create-esim-order-errors]
+| HTTP | 메시지 |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+`items`가 없는 경우처럼 유효성 검사에 실패한 본문은 문제를 알려 주는 `error` 필드와 함께 `400`을 반환합니다.
+
+## 즉시 eSIM 주문 생성 [#create-instant-esim-order]
+eSIM을 구매하고 같은 호출에서 프로필까지 생성하므로 `/apply`를 호출하지 않아도 됩니다. 요청 본문은 [eSIM 주문 생성](#create-esim-order)과 같습니다.
+
+**요청:** `Authorization` 헤더에 액세스 토큰을 넣어 `POST /api/esim/order/instant`를 보냅니다.
+
+<Callout type="warn">
+요청 시간 제한을 최소 60초로 설정하세요. 처리 시간은 주문 내용에 따라 다릅니다. 요청 시간이 초과되면 다시 시도하기 전에 `referenceId`로 주문을 조회하세요.
+</Callout>
+
+<Callout type="warn">
+이 엔드포인트는 `startDate`를 받지 않습니다. `requirements.travelDate`가 `true`인 패키지는 [eSIM 주문 생성](#create-esim-order)을 사용한 뒤 `startDate`와 함께 `/apply`를 호출하세요. 이런 패키지를 여기서 주문하면 주문은 생성되지만 eSIM은 생성되지 않으며 응답은 `400`입니다. [`POST /api/esim/apply`](/esims/esims#generate-esim-profile)로 마무리하세요.
+</Callout>
+
+| 본문 필드 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `items` | array | 예 | 구매할 eSIM입니다. 최소 한 개 항목이 필요합니다. |
+| `items[].packageId` | string | 예 | [`GET /api/esim/packages`](/esims/packages)의 `packageId`입니다. |
+| `items[].quantity` | number | 예 | 이 패키지로 구매할 eSIM 수입니다. |
+| `referenceId` | string | 아니요 | 주문에 대한 자체 고유 ID입니다. |
+
+### 요청 예시 [#usage---create-an-instant-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/instant' \
+  --max-time 60 \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/instant',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    {
+      headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+      timeout: 60000,
+    },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### 응답 예시 [#sample-response-2]
+주문 필드는 일반 주문과 같지만, 응답에는 `items` 대신 `esims`가 있습니다. eSIM마다 준비된 프로필이 하나씩 들어 있으며, 형식은 [`GET /api/esim`](/esims/esims)과 같습니다.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "referenceId": "ref-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "esims": [
+      {
+        "id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "iccid": "894000000000029365",
+        "status": "READY",
+        "activation": "first-use",
+        "withTopUp": true,
+        "withHotspot": true,
+        "withDataRoaming": true,
+        "withDestinationInstall": false,
+        "withUsageCheck": true,
+        "esim": {
+          "lpaCode": "LPA:1$lpa.roamify.com$TEST",
+          "smdpAddress": "lpa.roamify.com",
+          "activationCode": "TEST",
+          "qrCodeUrl": "https://imagedelivery.net/uUE6LNs_ci8SFBH4_n66dQ/partners/b06036c5-eadc-4f88-aa31-8c207fec91ec/iccid/public",
+          "pin": "",
+          "puk": "",
+          "number": "",
+          "iosQuickInstall": "https://esimsetup.apple.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST",
+          "androidQuickInstall": "https://esimsetup.android.com/esim_qrcode_provisioning?carddata=LPA:1$lpa.roamify.com$TEST"
+        },
+        "apn": {
+          "apnAutomatic": true,
+          "apnName": "",
+          "apnUsername": "",
+          "apnPassword": ""
+        },
+        "data": {
+          "isUnlimited": false
+        },
+        "call": {
+          "withCall": false,
+          "callType": "all"
+        },
+        "sms": {
+          "withSMS": false,
+          "smsType": "all"
+        },
+        "notes": [],
+        "createdAt": 1731837539,
+        "updatedAt": 1731837987,
+        "expiredAt": 1763373985
+      }
+    ]
+  }
+}
+```
+
+### 오류 [#create-instant-esim-order-errors]
+[eSIM 주문 생성](#create-esim-order-errors)의 오류에 더해 다음 오류가 적용됩니다:
+
+| HTTP | 메시지 |
+| --- | --- |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+
+## eSIM 주문 조회 [#get-esim-order]
+주문 하나를 반환합니다. 주문의 `status`를 확인하거나, 시간 초과 후 보낸 `referenceId`로 주문을 찾을 때 사용합니다.
+
+**요청:** `Authorization` 헤더에 액세스 토큰을 넣어 `GET /api/esim/order`를 보냅니다.
+
+다음 쿼리 매개변수 중 정확히 하나를 보내세요:
+
+| 쿼리 매개변수 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `orderId` | string | 둘 중 하나 | 주문의 `id`입니다. |
+| `referenceId` | string | 둘 중 하나 | 주문할 때 보낸 `referenceId`입니다. |
+
+### 요청 예시 [#usage---fetch-an-esim-order]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### 응답 예시 [#sample-response-3]
+응답에는 `referenceId`로 주문을 조회한 경우에만 `referenceId`가 포함됩니다.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731837535,
+    "updatedAt": 1731837539,
+    "items": [
+      {
+        "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539
+      }
+    ]
+  }
+}
+```
+
+### 오류 [#get-esim-order-errors]
+| HTTP | 메시지 |
+| --- | --- |
+| `400` | `orderId`와 `referenceId`를 모두 보내지 않거나 둘 다 보낸 경우의 유효성 검사 메시지 |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+## eSIM 주문 목록 조회 [#get-esim-orders]
+API를 통해 넣은 주문을 최신순으로 반환합니다.
+
+**요청:** `Authorization` 헤더에 액세스 토큰을 넣어 `GET /api/esim/orders`를 보냅니다.
+
+| 쿼리 매개변수 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `status` | string | 아니요 | 이 [상태](#order-statuses)의 주문만 반환합니다. |
+| `limit` | number | 아니요 | 반환할 최대 주문 수입니다. 기본값: `50`. |
+
+자체 참조로 주문을 찾으려면 `referenceId`와 함께 [eSIM 주문 조회](#get-esim-order)를 사용하세요. 이 엔드포인트는 `referenceId`를 받지 않습니다.
+
+### 요청 예시 [#usage---fetch-a-list-of-esim-orders]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/orders?status=PENDING&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/orders', {
+    params: { status: 'PENDING', limit: 10 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### 응답 예시 [#sample-response-4]
+```json
+{
+  "status": "success",
+  "data": {
+    "orders": [
+      {
+        "id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+        "orderType": "api",
+        "status": "COMPLETED",
+        "total": 5,
+        "currency": "USD",
+        "createdAt": 1731837535,
+        "updatedAt": 1731837539,
+        "items": [
+          {
+            "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+            "packageId": "esim-cambodia-7days-1gb-all",
+            "package": "1 GB - 7 Days",
+            "type": "esim",
+            "price": 5,
+            "currency": "USD",
+            "createdAt": 1731837535,
+            "updatedAt": 1731837539
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+## 충전 주문 생성 [#create-top-up-order]
+고객이 이미 보유한 eSIM에 충전 패키지를 추가합니다. eSIM이 충전을 지원해야 하며(`withTopUp`이 `true`), 패키지는 해당 eSIM의 [호환 충전 패키지](/esims/esims#get-esim-compatible-top-ups) 중 하나여야 합니다. 전체 과정은 [충전 흐름](/esims/topup-flow)에서 단계별로 설명합니다.
+
+**요청:** `Authorization` 헤더에 액세스 토큰을 넣어 `POST /api/esim/order/topup`을 보냅니다.
+
+| 본문 필드 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `iccid` | string | 예 | 충전할 eSIM의 ICCID입니다. |
+| `packageId` | string | 예 | 호환되는 충전 패키지의 `packageId`입니다. |
+| `referenceId` | string | 아니요 | 주문에 대한 자체 고유 ID입니다. |
+
+### 요청 예시 [#usage---create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+### 응답 예시 [#sample-response-1]
+```json
+{
+  "status": "success",
+  "data": {
+    "id": "0501aef3-7cf1-4b4c-a293-c03a6bd7a8ab",
+    "referenceId": "ref-topup-123456",
+    "orderType": "api",
+    "status": "COMPLETED",
+    "total": 5,
+    "currency": "USD",
+    "createdAt": 1731838277,
+    "updatedAt": 1731838280,
+    "items": [
+      {
+        "esimId": "22dcdb84-968b-415c-bb70-79e2f3ffc296",
+        "packageId": "esim-cambodia-7days-1gb-all",
+        "package": "1 GB - 7 Days",
+        "type": "esim",
+        "price": 5,
+        "currency": "USD",
+        "createdAt": 1731838277,
+        "updatedAt": 1731838280
+      }
+    ]
+  }
+}
+```
+
+### 오류 [#create-top-up-order-errors]
+| HTTP | 메시지 |
+| --- | --- |
+| `404` | eSIM not found, please make sure your have provided the correct ICCID or eSIM ID |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+| `500` | eSIM topup is unavailable for this eSIM, we are sorry for the inconvenience |
+
+마지막 오류는 eSIM이 충전을 지원하지 않는다는 뜻입니다. 재시도하지 말고 고객에게 새 eSIM을 제안하세요.
+
+## 주문 객체 [#the-order-object]
+| 필드 | 유형 | 설명 |
+| --- | --- | --- |
+| `id` | string | 주문 ID입니다. |
+| `referenceId` | string | 참조 ID를 보낸 경우 해당 참조 ID입니다. |
+| `orderType` | string | API를 통해 넣은 주문은 `api`입니다. |
+| `status` | string | [주문 상태](#order-statuses)입니다. |
+| `total` | number | 잔액에서 차감된 총액입니다. |
+| `currency` | string | `total`의 통화입니다(예: `USD`). |
+| `createdAt`, `updatedAt` | number | 초 단위 Unix 타임스탬프입니다. |
+| `items` | array | 주문에 포함된 eSIM 또는 충전마다 하나의 항목입니다. |
+| `items[].esimId` | string | eSIM ID입니다. [`POST /api/esim/apply`](/esims/esims#generate-esim-profile)에 사용합니다. |
+| `items[].packageId` | string | 주문한 패키지입니다. |
+| `items[].package` | string | 패키지 이름입니다. |
+| `items[].type` | string | 항목 유형으로, `esim`입니다. |
+| `items[].price`, `items[].currency` | number, string | 항목 가격입니다. |
+
+## 주문 상태 [#order-statuses]
+| 상태 | 의미 |
+| --- | --- |
+| `PENDING` | 주문을 처리하고 있습니다. |
+| `COMPLETED` | 주문이 완료되었습니다. |
+| `REQUIRE_ACTION` | 주문을 완료하려면 조치가 필요합니다. |
+| `CANCELLED` | 주문이 취소되었습니다. |
+| `REFUNDED` | 주문이 환불되었습니다. |
+| `ARCHIVED` | 주문이 보관 처리되었습니다. |

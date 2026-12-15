@@ -1,0 +1,520 @@
+---
+title: "I-eSIM API: ama-voucher"
+sidebarTitle: "Ama-voucher"
+description: "Khiqiza amaqoqo amakhodi ama-voucher angahlengwa, ngalinye linikeza i-eSIM eyodwa kunoma ubani olihlengayo. Atholakala kozakwethu abakhethiwe, avulwa ngethokheni yokufinyelela ngayinye."
+---
+
+Sebenzisa ama-voucher uma ufuna ukunikela ngama-eSIM ungazi ukuthi ubani ozowasebenzisa. Ukhiqiza iqoqo lamakhodi, uwahlukanise nganoma iyiphi indlela othanda ngayo, futhi ikhodi ngayinye iba yi-eSIM eyodwa yomuntu oyihlengayo.
+
+<Callout type="idea">
+Zama lezi zicelo bukhoma kunkomba ye-API, ngethokheni yakho yokufinyelela:
+
+- [Dala ama-voucher](/api-reference/vouchers/create-vouchers/)
+- [Thola ama-voucher](/api-reference/vouchers/list-vouchers/)
+- [Thola i-voucher](/api-reference/vouchers/get-voucher/)
+- [Thola i-voucher ngekhodi](/api-reference/vouchers/get-voucher-by-code/)
+- [Hoxisa i-voucher](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Ozakwethu abakhethiwe kuphela.** Ama-endpoint ama-voucher awayona ingxenye ye-API ejwayelekile yozakwethu. I-Roamify iwavula ngethokheni yokufinyelela ngayinye (i-Partner Portal iyibiza ngokuthi i-API Key), kanye nohlu oluvunyelwe lwamaphakheji ngqo leyo thokheni engakhiqizela wona ama-voucher. Uma lesi sici singavuliwe kuthokheni yakho, yonke i-endpoint ekuleli khasi ibuyisa i-`403`. Xhumana ne-[support@getroamify.com](mailto:support@getroamify.com) ukuze sivulwe.
+</Callout>
+
+## Indlela ama-voucher asebenza ngayo [#how-vouchers-work]
+I-voucher yikhodi engahlengwa ebiza i-eSIM eyodwa. Ngokungafani [ne-oda](/esims/orders), i-voucher ayihlanganiswa nomhambi uma uyidala. Ukhiqiza iqoqo, uhlukanise amakhodi (amakhadi ezipho, imikhankaso, ukungena ehhotela, izipho zokwesekwa), futhi umuntu ohlenga ikhodi uthola i-eSIM.
+
+I-Roamify idala i-eSIM engemuva kwe-voucher ngayinye uma uyikhiqiza, ngakho iqoqo linomkhawulo wama-voucher ayi-10. I-voucher ngayinye ine-`code` kanye ne-`redeemUrl` yesimo esithi `https://www.getroamify.com/voucher/{code}`. Nika ikhasimende lakho ikhodi uma lizoyithayipha, noma i-URL uma uthumela isixhumanisi.
+
+```mermaid
+sequenceDiagram
+    participant App as Your app
+    participant R as Roamify
+    participant C as Customer
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Vouchers with code and redeemUrl
+    App->>C: Send the code or redeemUrl
+    C->>R: Redeem on the Roamify website
+    Note over R: Voucher status becomes REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Voucher with its current status
+```
+
+## Izidingo zokufinyelela [#access-requirements]
+Kwenziwa ukuhlola okubili ezicelweni zama-voucher, kokubili kuhlobene nethokheni yakho yokufinyelela:
+
+| Ukuhlola | Kusebenza ku | Iphutha uma kuhluleka |
+| --- | --- | --- |
+| Isici se-voucher sivuliwe kuthokheni yakho | Yonke i-endpoint ye-voucher | `403` Voucher creation is not enabled for this API key |
+| I-`packageId` isohlwini oluvunyelwe lwethokheni yakho | [Dala ama-voucher](#create-vouchers) kuphela | `403` This packageId is not allowed for voucher creation with this API key |
+
+Uhlu oluvunyelwe lunikeza ukufinyelela; aluhluzi. Ithokheni engenamaphakheji ohlwini lwayo ayikwazi ukukhiqiza lutho. Uvumelana ngamaphakheji avunyelwe ne-Roamify lapho isici sivulwa. I-API ayilubuyisi uhlu, ngakho gcina ikhophi ngasohlangothini lwakho.
+
+## Dala ama-voucher [#create-vouchers]
+Ikhiqiza iqoqo lama-voucher ephakheji elilodwa.
+
+`POST /api/esim/vouchers`. Idinga ithokheni yakho yokufinyelela.
+
+| Inkambu yomzimba | Uhlobo | Iyadingeka | Incazelo |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Yebo | Iphakheji le-eSIM okufanele kukhiqizelwe lona ama-voucher. Kumele libe sohlwini oluvunyelwe lwethokheni yakho. |
+| `quantity` | `integer` | Cha | Mangaki ama-voucher okufanele akhiqizwe, kusukela ku-`1` kuya ku-`10`. Okuzenzakalelayo ngu-`1`. |
+| `referenceId` | `string` | Cha | Isihlonzi sakho seqoqo. Akumele singabi nalutho, futhi akumele sifane neqoqo langaphambilini. |
+| `notes` | `string` | Cha | Inothi lombhalo okhululekile eligcinwa kuyo yonke i-voucher eseqoqweni. Lingaba yi-string engenalutho. |
+
+<Callout type="warn">
+**Njalo thumela i-`referenceId`.** Ukudala ama-voucher akuyona i-idempotent ngokwako: isicelo esizanywe futhi singenayo i-`referenceId` sikhiqiza iqoqo lesibili. Nge-`referenceId`, ukuphindwa kweqoqo eselivele laphumelela kubuyisa i-`409`, futhi ungathola ama-voucher eliwadalile nge-[`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Isibonelo sesicelo [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Isibonelo sempendulo [#sample-response]
+Isicelo esiphumelelayo sibuyisa i-`201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Izinkambu zempendulo [#response-fields]
+
+| Inkambu | Uhlobo | Incazelo |
+| --- | --- | --- |
+| `referenceId` | `string` | I-`referenceId` oyithumelile, noma i-string engenalutho uma ungathumelanga. |
+| `requestedQuantity` | `integer` | Mangaki ama-voucher owacelile. |
+| `quantity` | `integer` | Mangaki ama-voucher adalwe ngempela. |
+| `vouchers` | `array` | Ama-voucher adaliwe. Bheka [i-object ye-voucher](#the-voucher-object). |
+
+<Callout type="warn">
+Iqoqo lihlanganisa ama-oda e-eSIM amaningana, ngakho i-`quantity` ingaba ngaphansi kwe-`requestedQuantity` uma iqoqo lime phakathi nendawo. Qhathanisa kokubili kuyo yonke impendulo. Ungaphindi uzame isicelo esifanayo ukuze uvale umehluko: ama-voucher adaliwe asevele engawakho, futhi ungawathola nge-`referenceId`. Khiqiza okushodayo njengeqoqo elisha ne-`referenceId` entsha.
+</Callout>
+
+### Amaphutha [#errors]
+
+| Isimo se-HTTP | Umlayezo |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Thola ama-voucher [#get-vouchers]
+Ibala ama-voucher akho, kuqala amasha kakhulu, ngezihlungi ongazikhetha.
+
+`GET /api/esim/vouchers`. Idinga ithokheni yakho yokufinyelela.
+
+| Ipharamitha ye-query | Uhlobo | Iyadingeka | Incazelo |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Cha | Buyisa kuphela ama-voucher akhiqizwe ngaphansi kwale `referenceId`. |
+| `status` | `string` | Cha | Buyisa kuphela ama-voucher akulesi simo: `ACTIVE`, `REDEEMED` noma `CANCELLED`, ngezinhlamvu ezinkulu. Bheka [izimo ze-voucher](#voucher-statuses). |
+| `packageId` | `string` | Cha | Buyisa kuphela ama-voucher ale phakheji. |
+| `limit` | `integer` | Cha | Inani eliphezulu lama-voucher okufanele abuyiswe, okungenani `1`. |
+
+Imiphumela ihlelwa nge-`createdAt`, kuqala amasha kakhulu. I-`limit` isebenza ngemva kokuhlela, ngakho ibuyisa ama-voucher akamuva kakhulu. Ngaphandle kwe-`limit`, uthola yonke i-voucher efanayo.
+
+<Callout type="info">
+Le endpoint ayihlukaniswa ngamakhasi. Uma ukhiqiza amanani amakhulu, hlunga nge-`referenceId` ukuze ufunde iqoqo elilodwa ngesikhathi.
+</Callout>
+
+### Isibonelo sesicelo [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Isibonelo sempendulo [#sample-response-1]
+I-`data.referenceId` iphinda i-`referenceId` ohlunge ngayo, noma iyi-string engenalutho uma ungahlunganga ngayo.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Amaphutha [#errors-1]
+
+| Isimo se-HTTP | Umlayezo |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Thola i-voucher [#get-voucher]
+Ibuyisa i-voucher eyodwa nge-ID yayo.
+
+`GET /api/esim/voucher/{voucherId}`. Idinga ithokheni yakho yokufinyelela.
+
+| Ipharamitha ye-path | Uhlobo | Iyadingeka | Incazelo |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Yebo | I-`id` ye-voucher. |
+
+### Isibonelo sesicelo [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Isibonelo sempendulo [#sample-response-2]
+Le voucher isihlengiwe, ngakho i-`redeemedAt` isethiwe.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Amaphutha [#errors-2]
+I-voucher yomunye ozakwethu ibuyisa i-`404`, hhayi i-`403`.
+
+| Isimo se-HTTP | Umlayezo |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Thola i-voucher ngekhodi [#get-voucher-by-code]
+Ibuyisa i-voucher eyodwa ngekhodi oyinikezile. Yisebenzise uma ikhasimende likuthinta linekhodi kuphela.
+
+`GET /api/esim/voucher/code/{code}`. Idinga ithokheni yakho yokufinyelela.
+
+| Ipharamitha ye-path | Uhlobo | Iyadingeka | Incazelo |
+| --- | --- | --- | --- |
+| `code` | `string` | Yebo | Ikhodi ye-voucher. |
+
+I-Roamify ijwayelekisa ikhodi ngaphambi kokuyiqhathanisa: isusa izikhala emaphethelweni, iyiguqulele ezinhlamvwini ezinkulu futhi isuse lonke uhlamvu olungeyona incwadi noma inombolo. Ngakho i-`r7k2-m9qx-4b1d` ne-`R7K2M9QX4B1D` zithola i-voucher efanayo. Ngemva kokujwayelekisa, ikhodi kumele ibe **izinhlamvu nezinombolo eziyi-12** ngqo; noma yini enye ibuyisa i-`404`.
+
+### Isibonelo sesicelo [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Isibonelo sempendulo [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Amaphutha [#errors-3]
+
+| Isimo se-HTTP | Umlayezo |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Hoxisa i-voucher [#revoke-voucher]
+Ikhansela i-voucher ne-eSIM engemuva kwayo. Yisebenzise kukhodi ethunyelwe ngephutha, evuzile, noma engasadingeki.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Idinga ithokheni yakho yokufinyelela. Akukho mzimba wesicelo.
+
+| Ipharamitha ye-path | Uhlobo | Iyadingeka | Incazelo |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Yebo | I-`id` ye-voucher okufanele ihoxiswe. |
+
+<Callout type="warn">
+Ukuhoxisa kuhlala unomphela: kukhansela kokubili ikhodi ne-eSIM engemuva kwayo. Ungahoxisa kuphela ama-voucher angu-`ACTIVE`. I-voucher ikhasimende eselivele liyihlengile ayikwazi ukubuyiswa futhi ibuyisa i-`409`.
+</Callout>
+
+### Isibonelo sesicelo [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Isibonelo sempendulo [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Amaphutha [#errors-4]
+
+| Isimo se-HTTP | Umlayezo |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## I-object ye-voucher [#the-voucher-object]
+Dala ama-voucher, thola ama-voucher, thola i-voucher kanye nethola i-voucher ngekhodi konke kubuyisa ama-voucher ngalesi simo.
+
+| Inkambu | Uhlobo | Incazelo |
+| --- | --- | --- |
+| `id` | `string` | I-ID ye-voucher. Yisebenzise [nethola i-voucher](#get-voucher) kanye [nehoxisa i-voucher](#revoke-voucher). |
+| `code` | `string` | Ikhodi yezinhlamvu eziyi-12 oyinika ikhasimende lakho. |
+| `redeemUrl` | `string` | Isixhumanisi sokuhlenga, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Isimo se-voucher. Bheka [izimo ze-voucher](#voucher-statuses). |
+| `referenceId` | `string` | I-`referenceId` yeqoqo, noma i-string engenalutho. |
+| `packageId` | `string` | Iphakheji le-eSIM i-voucher eliyibizayo. |
+| `package` | `string` | Igama lephakheji elibonisiwe, isibonelo `1 GB - 365 Days`. |
+| `destination` | `string` | Izwe noma isifunda esimbozwa yiphakheji. |
+| `price` | `number` | Intengo yephakheji. |
+| `currency` | `string` | Uhlobo lwemali lwe-`price`. Njalo ngu-`USD`. |
+| `esimId` | `string` | I-ID ye-eSIM engemuva kwe-voucher. |
+| `orderId` | `string` | I-ID ye-oda i-eSIM eyadalwa ngaphansi kwalo. |
+| `notes` | `string` | Inothi oligcine eqoqweni, noma i-string engenalutho. |
+| `redeemedAt` | `number \| null` | I-Unix timestamp yokuhlengwa, noma `null` uma ingakahlengwa. |
+| `createdAt` | `number` | I-Unix timestamp yesikhathi i-voucher eyadalwa ngaso. |
+| `updatedAt` | `number` | I-Unix timestamp yoshintsho lokugcina ku-voucher. |
+
+## Izimo ze-voucher [#voucher-statuses]
+
+| Isimo | Okushiwo yiso |
+| --- | --- |
+| `ACTIVE` | Ikhiqiziwe futhi ayikathathwa. Ikhodi ingahlengwa, futhi ungayihoxisa i-voucher. |
+| `REDEEMED` | Ikhasimende selithathe i-voucher. I-`redeemedAt` isethiwe, futhi awusakwazi ukuyihoxisa. |
+| `CANCELLED` | Uhoxise i-voucher. Ikhodi ne-eSIM engemuva kwayo azisasebenzi. |

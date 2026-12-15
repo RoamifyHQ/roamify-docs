@@ -1,0 +1,153 @@
+---
+title: "API-villur"
+description: "Villur í Roamify API eftir HTTP-stöðu og einingu: snið svara, auðkenning, villur í eSIM-pöntunum, endurgreiðslum, inneignarmiðum og tryggingum, og við hvaða villur á að reyna aftur."
+---
+
+Þessi síða safnar villum Roamify API saman á einn stað, flokkuðum eftir einingum. Notaðu hana til að fletta upp villu sem þú fékkst og ákveða hvað gera skal næst. Hver einingasíða telur einnig upp villur sínar við hlið endapunktanna.
+
+## Að lesa villu [#reading-an-error]
+
+Hver villa hefur HTTP-stöðukóða á bilinu `4xx` eða `5xx`. Greindu fyrst eftir stöðunni og meðhöndlaðu skilaboðin sem texta ætlaðan fólki. Meginmálið er á einu af þremur formum:
+
+| Form | Hvenær | Dæmi |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Flestar villur. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Allar villur á [endurgreiðsluendapunktunum](/esims/refunds#errors). Greindu eftir `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Fyrirspurnarfæribreyta eða reitur í meginmáli stenst ekki staðfestingu áður en endapunkturinn keyrir (`400`), eða óvænt villa á þjóni (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Skilaboðin í töflunum hér að neðan eru tilvitnuð nákvæmlega eins og API sendir þau, þar á meðal innsláttarvillur þeirra.
+
+## Við hvaða villur á að reyna aftur [#which-errors-to-retry]
+
+| HTTP | Hvað það þýðir | Hvað skal gera |
+| --- | --- | --- |
+| `400`, `404`, `422` | Eitthvað er að beiðninni sjálfri. | Lagaðu beiðnina. Ef hún er send aftur óbreytt skilar hún sömu villu. |
+| `401`, `403` | Lykilinn vantar, hann er ógildur eða hefur ekki heimild til þessa. | Lagaðu lykilinn eða biddu þjónustuver um að virkja eiginleikann. Sjá [Auðkenningarvillur](#authentication-errors). |
+| `409` | Tilfangið er í stöðu sem stangast á við beiðnina, til dæmis `referenceId` sem hefur þegar verið notað. | Lestu skilaboðin áður en þú reynir aftur. Þau þýða oft að fyrri tilraun hafi þegar tekist. |
+| `429` | Þú náðir notkunar- eða tíðnimörkum. | Bíddu og reyndu svo aftur með vaxandi biðtíma. |
+| `500`, `503` | Tímabundin bilun hjá Roamify. | Reyndu aftur með vaxandi biðtíma og hafðu samband við þjónustuver ef vandinn er viðvarandi. |
+| `502` | Aðeins á `POST /api/insurance/apply`: útgáfa tryggingarinnar mistókst. | Skilaboðin segja hvort reyna eigi aftur síðar eða staðfesta upplýsingar ferðalangsins. Athugaðu trygginguna áður en þú reynir aftur. |
+
+Ef beiðni sem stofnar eitthvað er endurtekin getur hún stofnað það tvisvar. Lestu [Endurtilraunir og idempotency](/guides/retries-and-idempotency) áður en þú reynir aftur pöntun, inneignarmiðalotu eða tryggingu.
+
+## Auðkenningarvillur [#authentication-errors]
+
+Þessar villur geta komið frá hvaða endapunkti sem krefst auðkenningar. Sjá [Auðkenning](/authentication#response-and-error-handling).
+
+| HTTP | Skilaboð | Hvað skal gera |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Sendu `Authorization: Bearer <token>`. Hausinn vantar eða er rangt sniðinn, eða lykillinn er óvirkur. |
+| `404` | API key not found, please make sure you have provided a valid API key | Lykillinn þekkist ekki. Athugaðu innsláttarvillur og notaðu núverandi lykil: lykill sem hefur verið skipt út hættir strax að virka. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Lykillinn er gildur en hefur ekki heimild til að nota þennan endapunkt. Hafðu samband við þjónustuver ef hann ætti að hafa hana. |
+| `429` | API key usage exceeded or rate limited, please try again later | Bíddu og reyndu svo aftur með vaxandi biðtíma. |
+
+## Villur í eSIM-pöntunum [#esim-order-errors]
+
+Úr [Pantanir](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` og `GET /api/esim/order`.
+
+| HTTP | Skilaboð |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Villan um ferðadagsetningu kemur frá tafarlausri pöntun, sem getur ekki tekið `startDate`. Pöntunin hefur þegar verið stofnuð á þeim tímapunkti, svo svarið ber einnig `recovery`-hlut með `orderId`, `referenceId` og ábendingu. Búðu til eSIM með [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) og `startDate` í stað þess að panta aftur.
+
+## Villur í endurgreiðslum [#refund-errors]
+
+Úr [Endurgreiðslur](/esims/refunds#errors). Greindu eftir `code`.
+
+| HTTP | `code` | Merking |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Færibreytu vantar eða hún er ógild. Til dæmis bæði eða hvorugt af `iccid` og `esimId`, fleiri en 20 færslur í magnbeiðni eða ógilt `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` er ekki ein af studdu ástæðunum. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` er `OTHER` án `notes` sem er að minnsta kosti 10 stafir. |
+| `404` | `ESIM_NOT_FOUND` | Ekkert eSIM á reikningnum þínum hefur þetta `iccid` eða `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Engin beiðni passar við `refundId`, `esimId` eða `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM hefur þegar opna beiðni. Meginmálið ber `refundId` hennar. |
+| `409` | `REFUND_INVALID_STATUS` | Aðeins er hægt að hætta við beiðni sem er `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | Ekki er hægt að endurgreiða eSIM. `reasons` telur upp hvers vegna, til dæmis `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Aðeins `esim` er stutt. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Tímabundin bilun. Reyndu aftur síðar. |
+
+Auðkenningarvillur á endurgreiðsluendapunktunum bera einnig `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` eða `API_KEY_USAGE_EXCEEDED`.
+
+## Villur í inneignarmiðum [#voucher-errors]
+
+Úr [Inneignarmiðar](/esims/vouchers). Endapunktar inneignarmiða eru virkjaðir fyrir hvern aðgangslykil hjá völdum samstarfsaðilum.
+
+| HTTP | Skilaboð | Endapunktar |
+| --- | --- | --- |
+| `400` | "packageId" is required | Stofna inneignarmiða |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Stofna inneignarmiða |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Stofna inneignarmiða |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Birta lista yfir inneignarmiða |
+| `400` | "limit" must be greater than or equal to 1 | Birta lista yfir inneignarmiða |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Allir endapunktar inneignarmiða |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Allir endapunktar inneignarmiða |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Stofna inneignarmiða |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Sækja, sækja eftir kóða, afturkalla |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Stofna inneignarmiða |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Afturkalla |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Afturkalla |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Allir endapunktar inneignarmiða |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Stofna inneignarmiða |
+
+`400`-skilaboðin innan gæsalappa eru staðfestingarvillur, svo þau berast í `error`-reit. Inneignarmiði sem tilheyrir öðrum samstarfsaðila skilar `404`, ekki `403`.
+
+## Villur í tryggingum [#insurance-errors]
+
+Úr [Tryggingapantanir](/insurance/orders#errors), [tryggingar](/insurance/policies#errors) og [pakkar](/insurance/packages#errors). Tryggingar eru í boði fyrir ferðalanga sem eru ríkisborgarar eða íbúar Sádi-Arabíu.
+
+### Pantanir [#orders]
+
+| HTTP | Skilaboð |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+eSIM-pöntunarauðkenni skilar `404` á endapunkti tryggingapantana, jafnvel þótt pöntunin sé til.
+
+### Útgáfa og lestur trygginga [#applying-and-reading-policies]
+
+| HTTP | Skilaboð |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Trygging sem tilheyrir öðrum samstarfsaðila skilar `404`, ekki `403`.
+
+### Pakkar [#packages]
+
+| HTTP | Skilaboð |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

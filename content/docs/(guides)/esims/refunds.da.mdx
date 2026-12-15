@@ -1,0 +1,338 @@
+---
+title: "Refusioner"
+sidebarTitle: "Refusioner"
+description: "Opret, masseopret, hent, vis og annuller anmodninger om refusion af eSIM'er på dine ordrer. En refusion sker først, når Roamify-support har godkendt anmodningen."
+---
+
+Brug anmodninger om refusion til at bede Roamify om at få dine penge tilbage for et eSIM, for eksempel når din kunde ikke kunne installere det, eller rejsen blev aflyst. Du indsender anmodningen via API'et eller Partner Portal, og Roamify-support træffer afgørelse om den.
+
+<Callout type="idea">
+Prøv disse anmodninger live i API-referencen med dit eget adgangstoken:
+
+- [Opret en anmodning om refusion](/api-reference/refunds/create-refund-request/)
+- [Opret anmodninger om refusion samlet](/api-reference/refunds/create-bulk-refund-requests/)
+- [Hent en anmodning om refusion](/api-reference/refunds/get-refund-request/)
+- [Vis anmodninger om refusion](/api-reference/refunds/list-refund-requests/)
+- [Annuller en anmodning om refusion](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Sådan fungerer anmodninger om refusion [#how-refund-requests-work]
+En anmodning om refusion beder Roamify-support om at refundere ét eSIM i en af dine ordrer. **Du indsender en anmodning, Roamify-support gennemgår den, og refusionen sker først, når support har godkendt den.** At indsende en anmodning flytter aldrig i sig selv penge, og den tilbagekalder ikke eSIM'et.
+
+```mermaid
+flowchart LR
+    S["Du indsender en anmodning"] --> P[PENDING]
+    P -->|Du annullerer| C[CANCELLED]
+    P -->|Support godkender| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM deaktiveret, penge returneret"]
+    P -->|Support afviser| RJ["REJECTED, med en årsag"]
+```
+
+- Roamify-support træffer afgørelse om hver anmodning. En anmodning for et eSIM, der allerede er installeret eller har brugt data, accepteres til gennemgang og afvises ikke på forhånd.
+- Den eneste anmodning, der afvises med det samme, er en for et eSIM, der **allerede er refunderet** (`422`).
+- Et eSIM kan have **én åben anmodning ad gangen**. En anden anmodning, mens en er `PENDING` eller `PROCESSING`, afvises med `409` og `refundId` for den åbne anmodning.
+- Refusionen betales tilbage på samme måde, som ordren blev betalt. For en ordre, der er betalt med din saldo, krediteres beløbet tilbage til din saldo.
+- I Partner Portal kan kun teammedlemmer med rollen **ADMIN** eller **OPERATION** indsende og annullere anmodninger. Andre roller kan kun følge dem.
+
+Hvert endpoint nedenfor kræver dit adgangstoken i headeren `Authorization: Bearer <token>`. Se [Godkendelse](/authentication).
+
+<Callout type="info">
+Følg en anmodning med [Hent en anmodning om refusion](#get-a-refund-request), eller konfigurer en webhook-URL for at modtage en [hændelse for refusion](/webhooks/types/refund), når en anmodning refunderes eller afvises.
+</Callout>
+
+## Anmod om refusion i Partner Portal [#request-a-refund-in-the-partner-portal]
+Du kan også indsende og følge anmodninger i Roamify Partner Portal. Den anvender de samme regler som API'et.
+
+- **Inventory** (eSIM'er, der endnu ikke er tildelt): vælg **Request refund** på et eSIM. Et sidepanel åbnes med eSIM-ID'et udfyldt. Vælg en årsag, tilføj eventuelt bemærkninger, og indsend.
+- **eSIMs**: åbn **View eSIM** på et eSIM, og vælg **Request refund**. Panelet åbnes med ICCID'et udfyldt. Vælg en årsag, og indsend.
+- **Refund Requests**: viser alle anmodninger med deres status. Søg efter ICCID, annuller en afventende anmodning, eller åbn dens detaljer. **New refund request** indsender op til 50 ICCID'er på én gang eller ét eSIM-ID for et eSIM, der endnu ikke har et ICCID.
+
+Årsagen er påkrævet. Når årsagen er `OTHER`, er bemærkninger på mindst 10 tegn også påkrævet.
+
+## Opret en anmodning om refusion [#create-a-refund-request]
+Anmod om refusion for ét eSIM.
+
+`POST /api/refund`
+
+| Navn | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `productType` | string | Ja | Hvad der refunderes. Indtil videre understøttes kun `esim`; enhver anden værdi giver `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | En af `iccid` og `esimId` | eSIM'ets ICCID. Brug det, når eSIM'et har et ICCID. |
+| `esimId` | string | En af `iccid` og `esimId` | eSIM'ets ID. Brug det til et eSIM, der endnu ikke har et ICCID, for eksempel et, der aldrig er blevet tildelt. |
+| `reason` | string | Ja | Hvorfor du beder om refusionen. Se [Årsager til refusion](#refund-reasons). |
+| `notes` | string | Kun når `reason` er `OTHER` | Fritekst til supportteamet, op til 1000 tegn. Med `OTHER` mindst 10 tegn. |
+
+Send **præcis én** af `iccid` og `esimId`.
+
+### Eksempel på anmodning [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Svar [#response]
+En ny anmodning svarer `201`. `data` er [objektet for anmodning om refusion](#the-refund-request-object) plus et `tracking`-objekt, der fortæller dig, hvor du kan polle den.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Opret anmodninger om refusion samlet [#create-refund-requests-in-bulk]
+Anmod om refusion for op til 20 eSIM'er i ét kald.
+
+`POST /api/refund/bulk`
+
+| Navn | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `productType` | string | Ja | Som for en enkelt anmodning. Den gælder for hver post. |
+| `refunds` | array | Ja | Mellem `1` og `20` poster. Hver post har præcis én af `iccid` og `esimId` plus `reason` og `notes` med de samme regler som en [enkelt anmodning](#create-a-refund-request). |
+
+<Callout type="warn">
+En ugyldig post får **hele kaldet** til at mislykkes med `400`, og intet oprettes. Ret posten, og send kaldet igen. Poster, der er gyldige, men afvises enkeltvis (for eksempel et eSIM, der allerede har en åben anmodning), rapporteres i stedet i resultaterne.
+</Callout>
+
+### Eksempel på anmodning [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Eksempel på svar [#bulk-response]
+Kaldet svarer `200` med en `summary` og ét resultat pr. post i den rækkefølge, du sendte dem. `refund`-objektet er forkortet her; det er det fulde [objekt for anmodning om refusion](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Hvert resultat har en `status` på:
+
+| Status | Betydning |
+| --- | --- |
+| `CREATED` | Anmodningen blev oprettet. `refund` indeholder den. |
+| `FAILED` | Anmodningen blev afvist. `error` indeholder `code` og `message` plus `reasons` (for `REFUND_NOT_ELIGIBLE`) eller det åbne `refundId` (for `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | Det samme `iccid` eller `esimId` forekom tidligere i kaldet. Kun det første oprettes, og `duplicateOf` er indekset for den post, der blev beholdt. |
+
+## Hent en anmodning om refusion [#get-a-refund-request]
+Hent én anmodning ud fra dens ID eller det eSIM, den gælder.
+
+`GET /api/refund`
+
+Send **præcis én** af disse query-parametre:
+
+| Navn | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `refundId` | string | En af de tre | Returnerer denne anmodning. |
+| `esimId` | string | En af de tre | Returnerer den nyeste anmodning for dette eSIM. |
+| `iccid` | string | En af de tre | Returnerer den nyeste anmodning for dette ICCID. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Den svarer `200` med `{ "status": "success", "data": { ... } }`, hvor `data` er [objektet for anmodning om refusion](#the-refund-request-object). Hvis intet matcher, svarer den `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Vis anmodninger om refusion [#list-refund-requests]
+Vis dine anmodninger, nyeste først.
+
+`GET /api/refunds`
+
+Alle query-parametre er valgfrie:
+
+| Navn | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `status` | string | Nej | Kun anmodninger med denne [status](#refund-statuses). |
+| `iccid` | string | Nej | Kun anmodninger for dette eSIM. Send højst én af `iccid` og `esimId`. |
+| `esimId` | string | Nej | Kun anmodninger for dette eSIM. |
+| `limit` | number | Nej | Sidestørrelse, fra `1` til `100`. |
+| `cursor` | string | Nej | `nextCursor` fra den forrige side. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` indeholder [objekter for anmodning om refusion](#the-refund-request-object), her forkortet:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Når `nextCursor` ikke er `null`, skal du sende den tilbage som `cursor` for at få den næste side.
+
+## Annuller en anmodning om refusion [#cancel-a-refund-request]
+Træk en anmodning tilbage, som support endnu ikke har behandlet.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Navn | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Ja | Den anmodning, der skal annulleres. |
+
+Kun en anmodning med status `PENDING` kan annulleres. Når support har behandlet den, svarer kaldet `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Den svarer `200` med `{ "status": "success", "data": { ... } }`, hvor `data` er den annullerede anmodning med `status` `CANCELLED`. Du kan derefter indsende en ny anmodning for det samme eSIM.
+
+## Objektet for anmodning om refusion [#the-refund-request-object]
+| Felt | Type | Beskrivelse |
+| --- | --- | --- |
+| `refundId` | string | Anmodningens ID. |
+| `status` | string | Se [Statusser for refusion](#refund-statuses). |
+| `productType` | string | Indtil videre altid `esim`. |
+| `item` | object | eSIM'et: `esimId` og `orderId` plus, når de kendes, `iccid` (når eSIM'et har et), `referenceId`, `countryName` og `optionName`. |
+| `reason` | string | Se [Årsager til refusion](#refund-reasons). |
+| `notes` | string | Dine bemærkninger. |
+| `amount` | number \| null | Det refunderede beløb i `currency`. `null`, indtil anmodningen er `REFUNDED`. |
+| `currency` | string \| null | Valutaen for `amount`. |
+| `balanceCreditUsd` | number \| null | Det beløb i USD, der er krediteret din saldo, for ordrer, der er betalt med din saldo. |
+| `transaction` | object \| null | Refusionen af betalingen: `id`, `paymentMethod`, `paymentStatus` og `refundedAt`. |
+| `rejectionReason` | string \| null | Hvorfor support afviste den: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` eller `OTHER`. |
+| `rejectionNote` | string \| null | Supports forklaring, når den er angivet. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Unix-tidsstempler i sekunder. |
+| `history` | array | Alle statusser, anmodningen har gennemgået, som `{ status, at }`. |
+
+## Årsager til refusion [#refund-reasons]
+| Årsag | Brug den, når |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM'et kunne ikke installeres eller aktiveres på enheden. |
+| `NO_CONNECTIVITY` | eSIM'et er installeret, men har ingen dataforbindelse på destinationen. |
+| `WRONG_PACKAGE` | Den forkerte destination eller det forkerte dataabonnement blev købt. |
+| `DUPLICATE_PURCHASE` | eSIM'et blev ved en fejl købt mere end én gang. |
+| `TRIP_CANCELLED` | Rejsen blev aflyst eller ændret. |
+| `DEVICE_NOT_COMPATIBLE` | Kundens enhed understøtter ikke eSIM eller er låst. |
+| `CUSTOMER_REQUEST` | Kunden har ombestemt sig. |
+| `OTHER` | Alt andet. `notes` på mindst 10 tegn er påkrævet. |
+
+## Statusser for refusion [#refund-statuses]
+| Status | Betydning |
+| --- | --- |
+| `PENDING` | Indsendt. Roamify-support har endnu ikke behandlet den. Du kan annullere den. |
+| `PROCESSING` | Godkendt. Refusionen er under behandling. |
+| `REFUNDED` | Refusionen er gennemført, og eSIM'et er deaktiveret. |
+| `REJECTED` | Support afviste anmodningen. Se `rejectionReason` og `rejectionNote`. |
+| `CANCELLED` | Du annullerede anmodningen før gennemgang. |
+
+## Fejl [#errors]
+Alle refusionsfejl har formen `{ "message": "...", "status": "failed", "code": "..." }`, så du kan forgrene på `code`.
+
+| HTTP | `code` | Betydning |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | En parameter mangler eller er ugyldig, eller body'en er ikke gyldig JSON. For eksempel både eller ingen af `iccid` og `esimId`, mere end 20 poster i en masseanmodning eller en ugyldig `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` er ikke en af de [understøttede årsager](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` er `OTHER` uden `notes` på mindst 10 tegn. |
+| `404` | `ESIM_NOT_FOUND` | Intet eSIM på din konto har det `iccid` eller `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Ingen anmodning matcher `refundId`, `esimId` eller `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM'et har allerede en åben anmodning. Body'en indeholder dens `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Kun en anmodning med status `PENDING` kan annulleres. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM'et kan ikke refunderes. `reasons` viser hvorfor, for eksempel `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Kun `esim` understøttes. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | En midlertidig fejl. Prøv igen senere. |
+
+Godkendelsesfejl har også en `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` og `429` `API_KEY_USAGE_EXCEEDED`. Se [Godkendelse](/authentication).

@@ -1,0 +1,52 @@
+---
+title: "再試行と冪等性"
+description: "Roamify API のリクエストを安全に再試行する方法: 一時的なエラーの見分け方、referenceId による注文やバウチャーの重複防止、保険を無条件に再試行すべきでない理由。"
+---
+
+ネットワーク呼び出しは失敗することがあり、タイムアウトしたリクエストが実際には成功している場合もあります。このガイドでは、注文、バウチャーのバッチ、保険契約を重複して作成せずに Roamify API のリクエストを再試行する方法を説明します。
+
+## 一時的なエラーのみを再試行する [#retry-only-temporary-errors]
+
+`429`、`500`、`503` のレスポンスは指数バックオフで再試行し、解消しない場合はサポートにお問い合わせください。`400`、`404`、`422` はリクエスト自体の問題を示すため、同じリクエストを繰り返すのではなく、リクエストを修正してください。`409` は再試行する前に内容を確認してください。これは、リソースがすでにリクエストと矛盾する状態にあることを意味し、多くの場合は以前の試行が成功していたことが原因です。全一覧は [API エラー](/errors#which-errors-to-retry)にあります。
+
+## referenceId を使用する [#use-a-referenceid]
+
+注文とバウチャーのバッチでは、任意で独自の `referenceId` を指定できます。毎回送信してください。API は同じ `referenceId` を持つ 2 回目のリクエストを `409` で拒否するため、再試行によって重複が作成されることはありません。また、最初の試行で作成されたものを照会できます。
+
+作成リクエストがタイムアウトした場合や `5xx` で失敗した場合は、再送信する前に `referenceId` で照会してください。
+
+```mermaid
+flowchart TD
+    A["作成リクエストがタイムアウト、または 5xx で失敗"] --> B["referenceId で照会"]
+    B -->|"見つかった"| C["最初の試行で作成されたものを使用"]
+    B -->|"見つからない"| D["同じ referenceId で再送信"]
+```
+
+- **eSIM 注文**（`POST /api/esim/order`、`POST /api/esim/order/instant`、`POST /api/esim/order/topup`）: `referenceId` は、保険の注文を含むすべての注文の中で一意である必要があります。重複すると `409`「Order with the same referenceId already exists」が返ります。注文は `GET /api/esim/order?referenceId=...` で照会します。[注文](/esims/orders)を参照してください。
+- **保険の注文**（`POST /api/insurance/order`）: 同じルールが適用され、重複すると `409` が返ります。[保険の注文](/insurance/orders)を参照してください。
+- **バウチャー**（`POST /api/esim/vouchers`）: `referenceId` のないリクエストは冪等ではなく、再試行するとバッチがもう 1 つ丸ごと発行されます。`referenceId` を指定した場合、作成済みのバッチを再度リクエストすると `409` が返り、そのバッチは `GET /api/esim/vouchers?referenceId=...` で取得できます。[バウチャー](/esims/vouchers)を参照してください。
+
+### インスタント注文 [#instant-orders]
+
+`POST /api/esim/order/instant` は、注文を作成した後、同じ呼び出しの中で eSIM を生成するため、時間がかかる場合があります。クライアントのタイムアウトは 60 秒以上に設定してください。
+
+呼び出しがタイムアウトした場合は、再試行する前に `referenceId` で注文を照会してください。注文が存在する場合は、再度注文しないでください。各商品の `esimId` を読み取り、`GET /api/esim?esimId=...` で eSIM を取得し、まだ準備ができていない eSIM は [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) で生成します。
+
+インスタント注文が `recovery` オブジェクト付きの `400` を返した場合も同様です。これは、パッケージに渡航日が必要な場合に発生します。注文は作成済みなので、再度注文しないでください。`recovery` の `referenceId` を渡し、`startDate` を指定して `POST /api/esim/apply` で完了させます。`referenceId` を送信していなかった場合は、`GET /api/esim/order?orderId=...` で `esimId` を取得し、それぞれに apply を実行します。
+
+## 保険の発行は冪等ではない [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` は保険契約を発行します。すでに `ISSUED`、`ACTIVE`、`EXPIRED` の保険契約に対して apply を実行すると `409` が返るため、無条件に再試行しないでください。代わりにメッセージを確認します。
+
+- **「currently being issued」**: 保険証券の準備ができるまで `GET /api/insurance/policy?policyId=...` をポーリングします。
+- **「already been issued」**: 保険契約は存在しており、再度 apply を実行することはできません。
+
+`502` は発行に失敗したことを意味します。再度 apply を実行する前に `GET /api/insurance/policy` で保険契約を確認し、メッセージに従ってください。時間をおいて再試行するか、旅行者の情報を修正します。[保険契約](/insurance/policies)を参照してください。
+
+## 返金リクエスト [#refund-requests]
+
+1 つの eSIM に対して同時に開いておける返金リクエストは 1 件だけです。`PENDING` または `PROCESSING` のリクエストがある間に 2 件目をリクエストすると、開いているリクエストの `refundId` とともに `409` が返るため、再試行によって重複が作成されることはありません。一括リクエストでは、重複した `iccid` または `esimId` は `DUPLICATE` として返され、最初のエントリだけが保持されます。[返金](/esims/refunds)を参照してください。
+
+## Webhook は重複することがある [#webhooks-can-repeat]
+
+Roamify は同じ Webhook を複数回配信することがあるため、ハンドラーは 2 回実行されても安全なようにしてください。エンドポイントが 3 秒以内に `200 OK` で応答しない場合、Roamify は間隔を徐々に広げながら最大 3 回 Webhook を再送します（[Webhook の検証](/webhooks/verification)を参照）。返金イベントには、同じイベントのどの配信でも同一の固定 `event_id` があるため、処理済みのイベントを破棄できます。[返金イベント](/webhooks/types/refund#handling-duplicates)を参照してください。

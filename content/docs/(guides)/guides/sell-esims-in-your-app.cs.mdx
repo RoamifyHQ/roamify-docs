@@ -1,0 +1,87 @@
+---
+title: "Jak prodávat eSIM ve vaší aplikaci"
+sidebarTitle: "Prodej eSIM ve vaší aplikaci"
+description: "Podrobný průvodce prodejem cestovních eSIM ve vaší aplikaci s Roamify API: najděte balíček, objednejte, vygenerujte profil, sdílejte ho a sledujte spotřebu."
+---
+
+Tento průvodce vás provede nejkratší cestou od přístupového tokenu k eSIM, kterou si zákazník může nainstalovat. Používá stejné endpointy jako referenční stránky, takže podrobnosti o každém poli a odpovědi najdete v odkazech.
+
+```mermaid
+sequenceDiagram
+    participant App as Vaše aplikace
+    participant API as Roamify API
+    participant C as Zákazník
+    App->>API: GET /api/esim/packages
+    API-->>App: Balíčky
+    App->>API: POST /api/esim/order
+    API-->>App: Objednávka s esimId pro každou eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Profil eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: Instalační odkaz a přístupový kód
+    App->>C: Odeslání instalačního odkazu
+    API--)App: Webhooky pro stav a spotřebu
+```
+
+## Než začnete [#before-you-start]
+
+1. Zaregistrujte se v [Roamify Partner Portal](https://partner.getroamify.com/sign-up) a zkopírujte svůj přístupový token z části **API Keys** (Partner Portal ho nazývá API Key).
+2. Integraci vyvíjejte proti vývojovému prostředí `https://api-dev.getroamify.com`. Při spuštění do provozu přepněte na `https://api.getroamify.com`.
+3. U každého požadavku posílejte `Authorization: Bearer <token>`. Viz [Ověření](/authentication).
+
+## 1. Najděte balíček [#1-find-the-package]
+
+Zavolejte [`GET /api/esim/countries`](/esims/countries) a získejte seznam destinací, pro které můžete prodávat. Poté se dotazujte na [`GET /api/esim/packages`](/esims/packages) a předejte vrácené `name` jako `country` nebo vrácený `code` jako `countryCode`.
+
+Balíčky jsou stránkované: předávejte `page` a `pageSize` a když potřebujete celý katalog, procházejte stránky postupně. Filtrovat můžete také podle `geography`, `days`, `gbs` a `isUnlimited`. Uložte si `packageId` balíčku, který zákazník vybere.
+
+Chcete-li zobrazovat ceny v měně zákazníka, použijte [API směnných kurzů](/exchange-rates/overview).
+
+## 2. Zadejte objednávku [#2-place-the-order]
+
+Objednávat můžete dvěma způsoby. Oba přijímají pole `items` ve tvaru `{ packageId, quantity }` a volitelné vlastní `referenceId`.
+
+| | Objednávka a pak aplikace | Okamžitá objednávka |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, pak `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Volání | Dvě | Jedno: odpověď již obsahuje eSIM |
+| Kdy použít | Chcete eSIM vygenerovat později, nebo balíček vyžaduje datum cesty | Chcete eSIM okamžitě |
+| Poznámky | Vrací `esimId` každé eSIM, které předáte do `/apply` | Nastavte časový limit klienta alespoň na 60 sekund, protože doba vyřízení se liší podle toho, co objednáváte |
+
+Objednávky se hradí z vašeho partnerského zůstatku. Zkontrolujte ho pomocí [`GET /api/balance`](/esims/balance) nebo se přihlaste k odběru [webhooků zůstatku partnera](/webhooks/types/partner-balance).
+
+<Callout type="info">
+S každou objednávkou posílejte `referenceId`. Musí být jedinečné napříč vašimi objednávkami (opakování vrátí `409`) a objednávku podle něj dohledáte pomocí `GET /api/esim/order?referenceId=...`. Pokud u požadavku vyprší časový limit, dohledejte objednávku dříve, než ji pošlete znovu. Viz [Opakování požadavků a idempotence](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Vygenerujte profil eSIM [#3-generate-the-esim-profile]
+
+Pokud jste použili okamžitou objednávku, tento krok přeskočte.
+
+Jinak zavolejte [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) s `esimId` z položek objednávky, nebo s `referenceId` objednávky, chcete-li vygenerovat všechny její eSIM najednou. Odpověď obsahuje profil eSIM.
+
+Pokud balíček vyžaduje datum cesty (`requirements.travelDate` je `true`), pošlete také `startDate` ve formátu `YYYY-MM-DD`. Okamžitá objednávka `startDate` nepřijímá, proto u těchto balíčků použijte postup objednávka a pak aplikace. Pokud takový balíček přesto objednáte okamžitou objednávkou, objednávka se i tak vytvoří: odpověď `400` obsahuje objekt `recovery` s `orderId` a `referenceId` a objednávku dokončíte pomocí `POST /api/esim/apply`.
+
+## 4. Předejte eSIM zákazníkovi [#4-give-the-customer-the-esim]
+
+Vytvořte instalační odkaz pomocí [`POST /api/esim/link`](/esims/esims-link) a pošlete ho zákazníkovi. Odpověď obsahuje odkaz, přístupový kód a připravenou URL pro sdílení přes WhatsApp.
+
+Chcete-li ověřit, zda telefon zákazníka podporuje eSIM, použijte [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Sledujte spotřebu a dobíjejte [#5-track-usage-and-top-up]
+
+Zbývající data zjistíte pomocí `GET /api/esim/usage?iccid=...` a rozpis po dnech pomocí `GET /api/esim/usage/details?iccid=...`. Viz [eSIM](/esims/esims).
+
+Když zákazník potřebuje více dat, postupujte podle [postupu dobití](/esims/topup-flow). Dobití funguje pouze u eSIM, které ho podporují (`withTopUp` je `true`).
+
+## 6. Naslouchejte událostem [#6-listen-for-events]
+
+Místo opakovaného dotazování nastavte URL webhooku a nechte Roamify, aby vás upozorňoval. Roamify odesílá podepsané události pro [stav eSIM](/webhooks/types/esim-status), [spotřebu eSIM](/webhooks/types/esim-usage), [zůstatek partnera](/webhooks/types/partner-balance), [affiliate objednávky](/webhooks/types/affiliate-orders) a [refundace](/webhooks/types/refund). Viz [Webhooky](/webhooks/overview).
+
+Každý požadavek ověřte pomocí hlavičky `X-Roamify-Signature` (HMAC-SHA256) a odpovězte `200 OK` do 3 sekund. Viz [Ověření webhooků](/webhooks/verification).
+
+## Když se něco pokazí [#if-something-goes-wrong]
+
+- Vyhledejte stav a zprávu v [Chybách API](/errors).
+- Pokud zákazník nemůže eSIM používat, podejte [žádost o refundaci](/esims/refunds). Podpora Roamify ji posoudí a k refundaci dojde až po schválení.
+- Se vším ostatním pište na [support@getroamify.com](mailto:support@getroamify.com) nebo se podívejte do [častých dotazů](/faq).

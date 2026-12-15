@@ -1,0 +1,102 @@
+---
+title: "Επαλήθευση webhook"
+sidebarTitle: "Επαλήθευση"
+description: "Ελέγξτε την κεφαλίδα X-Roamify-Signature σε κάθε webhook του Roamify και καλύψτε τις απαιτήσεις για HTTPS και απάντηση μέσα σε 3 δευτερόλεπτα."
+---
+
+Οποιοσδήποτε γνωρίζει το URL webhook σας μπορεί να του στείλει ένα αίτημα. Επαληθεύστε την κεφαλίδα `X-Roamify-Signature` σε κάθε αίτημα, ώστε να ενεργείτε μόνο σε συμβάντα που προέρχονται πραγματικά από το Roamify και δεν αλλοιώθηκαν στη διαδρομή. Αυτή η σελίδα παραθέτει τι πρέπει να κάνει το endpoint σας και δείχνει πώς να ελέγξετε την υπογραφή.
+
+## Απαιτήσεις του endpoint [#pre-requisites]
+
+1. **HTTPS.** Το endpoint webhook σας πρέπει να είναι προσβάσιμο μέσω HTTPS, ώστε τα δεδομένα να κρυπτογραφούνται κατά τη μεταφορά.
+2. **Έγκυρο πιστοποιητικό SSL.** Το πιστοποιητικό πρέπει να είναι έγκυρο και αξιόπιστο.
+3. **Γρήγορη απάντηση.** Απαντήστε με `200 OK` μέσα σε 3 δευτερόλεπτα για να επιβεβαιώσετε τη λήψη του webhook. Αν το endpoint σας δεν απαντήσει σε αυτό το διάστημα, το Roamify επαναλαμβάνει το webhook έως 3 φορές σε αυξανόμενα διαστήματα.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Το endpoint σας
+    R->>E: POST συμβάντος
+    alt 200 OK μέσα σε 3 δευτερόλεπτα
+        E-->>R: 200 OK
+        Note over R: Παραδόθηκε, χωρίς επανάληψη
+    else Καμία απάντηση εγκαίρως
+        loop Έως 3 επαναλήψεις, σε αυξανόμενα διαστήματα
+            R->>E: Νέο POST του ίδιου συμβάντος
+        end
+    end
+```
+
+Λόγω των επαναλήψεων, το ίδιο συμβάν μπορεί να σας φτάσει περισσότερες από μία φορές. Κάντε την επεξεργασία σας idempotent.
+
+## Διαδικασία επαλήθευσης [#verification-process]
+
+Το `X-Roamify-Signature` είναι το HMAC-SHA256 του ακατέργαστου σώματος του αιτήματος σε δεκαεξαδική κωδικοποίηση, υπολογισμένο με το μυστικό κλειδί webhook σας. Μόλις ένα αίτημα φτάσει στο endpoint σας:
+
+1. Διαβάστε το ακατέργαστο σώμα του αιτήματος ως bytes, πριν από οποιαδήποτε ανάλυση JSON.
+2. Διαβάστε την κεφαλίδα `X-Roamify-Signature`.
+3. Υπολογίστε το HMAC-SHA256 του ακατέργαστου σώματος με το μυστικό κλειδί webhook σας, ως δεκαεξαδική συμβολοσειρά.
+4. Συγκρίνετέ το με την κεφαλίδα χρησιμοποιώντας σύγκριση σταθερού χρόνου.
+5. Αν δεν ταιριάζουν, απορρίψτε το αίτημα, για παράδειγμα με `401`. Αν ταιριάζουν, επιστρέψτε `200 OK` και επεξεργαστείτε το συμβάν.
+
+<Callout type="warn">
+Υπολογίστε την υπογραφή επάνω στα ακριβή bytes που λάβατε. Η ανάλυση του JSON και η εκ νέου σειριοποίησή του μπορεί να αλλάξει τα κενά ή τη σειρά των κλειδιών, και η υπογραφή δεν θα ταιριάζει πλέον.
+</Callout>
+
+### Δείγμα κώδικα επαλήθευσης [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Για έναν πλήρη handler που επαληθεύει, επιβεβαιώνει τη λήψη και τοποθετεί το συμβάν σε ουρά, δείτε το [παράδειγμα handler](/webhooks/overview#sample-webhook-flow).

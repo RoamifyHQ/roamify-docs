@@ -1,0 +1,520 @@
+---
+title: "eSIM API: vaučeri"
+sidebarTitle: "Vaučeri"
+description: "Izveidojiet izmantojamu vaučeru kodu partijas, kur katrs kods nodod vienu eSIM tam, kurš to izmanto. Pieejams atsevišķiem partneriem, iespējots katram piekļuves marķierim atsevišķi."
+---
+
+Izmantojiet vaučerus, ja vēlaties dāvināt eSIM, nezinot, kas tās izmantos. Jūs izveidojat kodu partiju, izplatāt kodus pēc saviem ieskatiem, un katrs kods kļūst par vienu eSIM personai, kura to izmanto.
+
+<Callout type="idea">
+Izmēģiniet šos pieprasījumus reāllaikā API atsaucē ar savu piekļuves marķieri:
+
+- [Vaučeru izveide](/api-reference/vouchers/create-vouchers/)
+- [Vaučeru iegūšana](/api-reference/vouchers/list-vouchers/)
+- [Vaučera iegūšana](/api-reference/vouchers/get-voucher/)
+- [Vaučera iegūšana pēc koda](/api-reference/vouchers/get-voucher-by-code/)
+- [Vaučera atsaukšana](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Tikai atsevišķiem partneriem.** Vaučeru galapunkti nav daļa no standarta partneru API. Roamify tos iespējo katram piekļuves marķierim atsevišķi (Partner Portal to sauc par API Key), kopā ar atļauto sarakstu, kurā norādītas tieši tās paketes, kurām šis marķieris drīkst izveidot vaučerus. Ja funkcija jūsu marķierim nav iespējota, katrs šīs lapas galapunkts atgriež `403`. Lai to iespējotu, sazinieties ar [support@getroamify.com](mailto:support@getroamify.com).
+</Callout>
+
+## Kā darbojas vaučeri [#how-vouchers-work]
+Vaučers ir izmantojams kods, kura vērtība ir viena eSIM. Atšķirībā no [pasūtījuma](/esims/orders) vaučers tā izveides brīdī nav piesaistīts ceļotājam. Jūs izveidojat partiju, izplatāt kodus (dāvanu kartes, kampaņas, reģistrēšanās viesnīcā, atbalsta žests klientam), un persona, kura izmanto kodu, saņem eSIM.
+
+Roamify izveido katram vaučeram atbilstošo eSIM, kad jūs to izveidojat, tāpēc partijā var būt ne vairāk kā 10 vaučeru. Katram vaučeram ir `code` un `redeemUrl` formā `https://www.getroamify.com/voucher/{code}`. Nododiet klientam kodu, ja viņš to ievadīs, vai URL, ja sūtāt saiti.
+
+```mermaid
+sequenceDiagram
+    participant App as Jūsu lietotne
+    participant R as Roamify
+    participant C as Klients
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Vaučeri ar code un redeemUrl
+    App->>C: Nosūta code vai redeemUrl
+    C->>R: Izmanto Roamify vietnē
+    Note over R: Vaučera statuss kļūst REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Vaučers ar tā pašreizējo statusu
+```
+
+## Piekļuves prasības [#access-requirements]
+Vaučeru pieprasījumiem tiek veiktas divas pārbaudes, abas saistītas ar jūsu piekļuves marķieri:
+
+| Pārbaude | Attiecas uz | Kļūda, ja tā neizdodas |
+| --- | --- | --- |
+| Vaučeru funkcija ir iespējota jūsu marķierim | Katru vaučeru galapunktu | `403` Voucher creation is not enabled for this API key |
+| `packageId` ir jūsu marķiera atļautajā sarakstā | Tikai [Vaučeru izveide](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+Atļautais saraksts piešķir piekļuvi; tas nefiltrē. Marķieris bez paketēm sarakstā nevar izveidot neko. Atļautās paketes jūs saskaņojat ar Roamify, kad funkcija tiek ieslēgta. API neatgriež šo sarakstu, tāpēc glabājiet tā kopiju savā pusē.
+
+## Vaučeru izveide [#create-vouchers]
+Izveido vaučeru partiju vienai paketei.
+
+`POST /api/esim/vouchers`. Nepieciešams jūsu piekļuves marķieris.
+
+| Pamatteksta lauks | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Jā | eSIM pakete, kurai izveidot vaučerus. Tai jābūt jūsu marķiera atļautajā sarakstā. |
+| `quantity` | `integer` | Nē | Cik vaučeru izveidot, no `1` līdz `10`. Noklusējums: `1`. |
+| `referenceId` | `string` | Nē | Jūsu pašu partijas identifikators. Tas nedrīkst būt tukšs un nedrīkst sakrist ar iepriekšējas partijas identifikatoru. |
+| `notes` | `string` | Nē | Brīva teksta piezīme, kas tiek saglabāta katrā partijas vaučerā. Var būt tukša virkne. |
+
+<Callout type="warn">
+**Vienmēr sūtiet `referenceId`.** Vaučeru izveide pati par sevi nav idempotenta: atkārtots pieprasījums bez `referenceId` izveido otru partiju. Ar `referenceId` jau izveidotas partijas atkārtojums atgriež `409`, un tās izveidotos vaučerus var iegūt ar [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Pieprasījuma piemērs [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Atbildes piemērs [#sample-response]
+Veiksmīgs pieprasījums atgriež `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Atbildes lauki [#response-fields]
+
+| Lauks | Tips | Apraksts |
+| --- | --- | --- |
+| `referenceId` | `string` | Jūsu nosūtītais `referenceId` vai tukša virkne, ja to nenosūtījāt. |
+| `requestedQuantity` | `integer` | Cik vaučeru jūs pieprasījāt. |
+| `quantity` | `integer` | Cik vaučeru faktiski tika izveidots. |
+| `vouchers` | `array` | Izveidotie vaučeri. Skatiet [vaučera objekts](#the-voucher-object). |
+
+<Callout type="warn">
+Partija aptver vairākus eSIM pasūtījumus, tāpēc `quantity` var būt mazāks par `requestedQuantity`, ja partijas izveide apstājās pusceļā. Salīdziniet abus katrā atbildē. Neatkārtojiet to pašu pieprasījumu, lai kompensētu starpību: izveidotie vaučeri jau ir jūsu, un tos var iegūt pēc `referenceId`. Izveidojiet trūkstošos kā jaunu partiju ar jaunu `referenceId`.
+</Callout>
+
+### Kļūdas [#errors]
+
+| HTTP statuss | Ziņojums |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Vaučeru iegūšana [#get-vouchers]
+Atgriež jūsu vaučeru sarakstu, jaunākos vispirms, ar neobligātiem filtriem.
+
+`GET /api/esim/vouchers`. Nepieciešams jūsu piekļuves marķieris.
+
+| Vaicājuma parametrs | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Nē | Atgriež tikai vaučerus, kas izveidoti ar šo `referenceId`. |
+| `status` | `string` | Nē | Atgriež tikai vaučerus ar šo statusu: `ACTIVE`, `REDEEMED` vai `CANCELLED`, ar lielajiem burtiem. Skatiet [vaučeru statusi](#voucher-statuses). |
+| `packageId` | `string` | Nē | Atgriež tikai šīs paketes vaučerus. |
+| `limit` | `integer` | Nē | Maksimālais atgriežamo vaučeru skaits, vismaz `1`. |
+
+Rezultāti ir sakārtoti pēc `createdAt`, jaunākie vispirms. `limit` tiek piemērots pēc kārtošanas, tāpēc tas atgriež jaunākos vaučerus. Bez `limit` jūs saņemat visus atbilstošos vaučerus.
+
+<Callout type="info">
+Šis galapunkts netiek lapots. Ja izveidojat lielu apjomu, filtrējiet pēc `referenceId`, lai nolasītu pa vienai partijai.
+</Callout>
+
+### Pieprasījuma piemērs [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Atbildes piemērs [#sample-response-1]
+`data.referenceId` atkārto `referenceId`, pēc kura filtrējāt, vai ir tukša virkne, ja pēc tā nefiltrējāt.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Kļūdas [#errors-1]
+
+| HTTP statuss | Ziņojums |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Vaučera iegūšana [#get-voucher]
+Atgriež vienu vaučeru pēc tā ID.
+
+`GET /api/esim/voucher/{voucherId}`. Nepieciešams jūsu piekļuves marķieris.
+
+| Ceļa parametrs | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Jā | Vaučera `id`. |
+
+### Pieprasījuma piemērs [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Atbildes piemērs [#sample-response-2]
+Šis vaučers ir izmantots, tāpēc `redeemedAt` ir iestatīts.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Kļūdas [#errors-2]
+Vaučers, kas pieder citam partnerim, atgriež `404`, nevis `403`.
+
+| HTTP statuss | Ziņojums |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Vaučera iegūšana pēc koda [#get-voucher-by-code]
+Atgriež vienu vaučeru pēc jūsu izsniegtā koda. Izmantojiet to, ja klients sazinās ar jums, zinot tikai kodu.
+
+`GET /api/esim/voucher/code/{code}`. Nepieciešams jūsu piekļuves marķieris.
+
+| Ceļa parametrs | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `code` | `string` | Jā | Vaučera kods. |
+
+Pirms salīdzināšanas Roamify normalizē kodu: noņem atstarpes sākumā un beigās, pārvērš to lielajos burtos un noņem katru rakstzīmi, kas nav burts vai cipars. Tāpēc `r7k2-m9qx-4b1d` un `R7K2M9QX4B1D` atrod to pašu vaučeru. Pēc normalizēšanas kodam jāsastāv tieši no **12 burtiem un cipariem**; jebkas cits atgriež `404`.
+
+### Pieprasījuma piemērs [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Atbildes piemērs [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Kļūdas [#errors-3]
+
+| HTTP statuss | Ziņojums |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Vaučera atsaukšana [#revoke-voucher]
+Atceļ vaučeru un tam atbilstošo eSIM. Izmantojiet to kodam, kas nosūtīts kļūdas pēc, ir noplūdis vai vairs nav vajadzīgs.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Nepieciešams jūsu piekļuves marķieris. Pieprasījumam nav pamatteksta.
+
+| Ceļa parametrs | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Jā | Atsaucamā vaučera `id`. |
+
+<Callout type="warn">
+Atsaukšana ir neatgriezeniska: tā atceļ gan kodu, gan tam atbilstošo eSIM. Atsaukt var tikai vaučerus ar statusu `ACTIVE`. Vaučeru, ko klients jau ir izmantojis, nevar atņemt, un tas atgriež `409`.
+</Callout>
+
+### Pieprasījuma piemērs [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Atbildes piemērs [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Kļūdas [#errors-4]
+
+| HTTP statuss | Ziņojums |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Vaučera objekts [#the-voucher-object]
+Vaučeru izveide, vaučeru iegūšana, vaučera iegūšana un vaučera iegūšana pēc koda atgriež vaučerus šādā formā.
+
+| Lauks | Tips | Apraksts |
+| --- | --- | --- |
+| `id` | `string` | Vaučera ID. Izmantojiet to ar [vaučera iegūšanu](#get-voucher) un [vaučera atsaukšanu](#revoke-voucher). |
+| `code` | `string` | 12 rakstzīmju kods, ko nododat klientam. |
+| `redeemUrl` | `string` | Izmantošanas saite `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Vaučera statuss. Skatiet [vaučeru statusi](#voucher-statuses). |
+| `referenceId` | `string` | Partijas `referenceId` vai tukša virkne. |
+| `packageId` | `string` | eSIM pakete, kuras vērtībā ir vaučers. |
+| `package` | `string` | Paketes attēlojamais nosaukums, piemēram, `1 GB - 365 Days`. |
+| `destination` | `string` | Valsts vai reģions, ko pakete aptver. |
+| `price` | `number` | Paketes cena. |
+| `currency` | `string` | `price` valūta. Vienmēr `USD`. |
+| `esimId` | `string` | Vaučeram atbilstošās eSIM ID. |
+| `orderId` | `string` | Pasūtījuma ID, kurā tika izveidota eSIM. |
+| `notes` | `string` | Partijai saglabātā piezīme vai tukša virkne. |
+| `redeemedAt` | `number \| null` | Izmantošanas Unix laikspiedols vai `null`, ja vēl nav izmantots. |
+| `createdAt` | `number` | Vaučera izveides Unix laikspiedols. |
+| `updatedAt` | `number` | Vaučera pēdējās izmaiņas Unix laikspiedols. |
+
+## Vaučeru statusi [#voucher-statuses]
+
+| Statuss | Nozīme |
+| --- | --- |
+| `ACTIVE` | Izveidots un vēl nav izmantots. Kodu var izmantot, un jūs varat vaučeru atsaukt. |
+| `REDEEMED` | Klients ir izmantojis vaučeru. `redeemedAt` ir iestatīts, un jūs to vairs nevarat atsaukt. |
+| `CANCELLED` | Jūs atsaucāt vaučeru. Kods un tam atbilstošā eSIM vairs nedarbojas. |

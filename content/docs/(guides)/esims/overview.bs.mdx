@@ -1,0 +1,283 @@
+---
+title: "Pregled eSIM API-ja"
+sidebarTitle: "Pregled"
+description: "Šta obuhvata Roamify eSIM API i tipična integracija: pronađite paket, naručite, generišite eSIM, pratite potrošnju i dopunite."
+---
+
+eSIM API vam omogućava da prodajete putne eSIM-ove iz vlastitog proizvoda. Pregledate katalog, kupujete eSIM-ove iz unaprijed uplaćenog stanja, predajete svaki eSIM kupcu i dopunjavate ga kada mu treba više podataka. Ova stranica daje pregled endpointa i vodi vas kroz tipičnu integraciju. Za kraću verziju usmjerenu na zadatak pogledajte [Kako prodavati eSIM-ove u vašoj aplikaciji](/guides/sell-esims-in-your-app).
+
+## Šta obuhvata eSIM API [#roamify-esim-overview]
+<Cards>
+<Card title="Zemlje" href="/esims/countries">Lista destinacija i vrijednosti za filtriranje paketa.</Card>
+<Card title="Paketi" href="/esims/packages">Pregledajte katalog i odaberite paket za prodaju.</Card>
+<Card title="Narudžbe" href="/esims/orders">Kupujte eSIM-ove i dopune i pretražujte svoje narudžbe.</Card>
+<Card title="eSIM-ovi" href="/esims/esims">Generišite eSIM profile, pretražujte eSIM-ove i provjeravajte potrošnju.</Card>
+<Card title="Tok dopune" href="/esims/topup-flow">Dodajte podatke na eSIM koji vaš kupac već ima.</Card>
+<Card title="eSIMs Link" href="/esims/esims-link">Dajte kupcu hostiranu stranicu za instalaciju eSIM-a.</Card>
+<Card title="eSIM događaji" href="/esims/events">Pogledajte historiju životnog ciklusa eSIM-a.</Card>
+<Card title="Povrati sredstava" href="/esims/refunds">Zatražite povrat sredstava za eSIM-ove koje ste kupili.</Card>
+<Card title="Vaučeri" href="/esims/vouchers">Kreirajte eSIM kodove koji se mogu iskoristiti. Samo za odabrane partnere.</Card>
+<Card title="Kompatibilni uređaji" href="/esims/compatible-devices">Provjerite koji uređaji podržavaju eSIM.</Card>
+<Card title="Stanje računa" href="/esims/balance">Provjerite sredstva iz kojih se plaćaju vaše narudžbe.</Card>
+</Cards>
+
+## Tok integracije [#recommended-steps-to-use-esim-api]
+Svaki zahtjev ide na jedno od dva okruženja. Gradite i testirajte na razvojnom, a zatim zamijenite host za produkciju:
+
+| Okruženje | Osnovni URL |
+| --- | --- |
+| Razvojno | `https://api-dev.getroamify.com` |
+| Produkcijsko | `https://api.getroamify.com` |
+
+### Kako se pozivi uklapaju [#step-0-flow-diagram]
+```mermaid
+sequenceDiagram
+    participant App as Vaša aplikacija
+    participant API as Roamify API
+    participant C as Kupac
+    App->>API: GET /api/esim/packages
+    API-->>App: Paketi, svaki s packageId
+    App->>API: POST /api/esim/order
+    API-->>App: Narudžba s jednim esimId po eSIM-u
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM profil s ICCID-om i QR kodom
+    App->>C: QR kod ili link za instalaciju
+    Note over C: Instalira eSIM i putuje
+    App->>API: GET /api/esim/usage?iccid=...
+    API-->>App: Potrošeni i preostali podaci
+    App->>API: GET /api/esim/topup/packages?iccid=...
+    API-->>App: Kompatibilni paketi za dopunu
+    App->>API: POST /api/esim/order/topup
+    API-->>App: Narudžba dopune
+```
+
+Koraci ispod prate isti redoslijed. Svaki vodi na referentnu stranicu sa svim poljima i greškama.
+
+### 1. Dobijte pristupni token [#step-1-authentication]
+Kopirajte svoj pristupni token iz [Roamify Partner Portala](https://partner.getroamify.com/sign-in), gdje se naziva API Key. Ako nemate račun, [registrujte se](https://partner.getroamify.com/sign-up) ili kontaktirajte [support@getroamify.com](mailto:support@getroamify.com).
+
+Šaljite token kao Bearer token u headeru `Authorization` svakog zahtjeva. Primjeri na ovoj stranici čitaju ga iz varijable okruženja `ROAMIFY_API_KEY`. Pogledajte [Autentifikacija](/authentication).
+
+### 2. Pronađite paket [#step-2-get-esim-packages]
+Pozovite `GET /api/esim/packages` da pregledate katalog i zapamtite `packageId` paketa koji vaš kupac odabere.
+
+- Rezultati su podijeljeni po stranicama. Proslijedite `page` i `pageSize` i nastavite tražiti stranice dok je `pagination.hasNextPage` `true`.
+- Da filtrirate po destinaciji, najprije pozovite [`GET /api/esim/countries`](/esims/countries). Proslijedite njegovu vrijednost `name` kao `country` ili vrijednost `code` kao `countryCode`.
+- Možete filtrirati i po `geography`, `days`, `gbs` i `isUnlimited`.
+
+#### Primjer zahtjeva [#usage---how-to-get-esim-packages]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/packages?countryCode=US&page=1&pageSize=50' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/packages', {
+    params: { countryCode: 'US', page: 1, pageSize: 50 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Kompletna referenca: [Paketi](/esims/packages).
+
+### 3. Provjerite stanje računa [#step-8-get-balance]
+Narudžbe se plaćaju iz unaprijed uplaćenog stanja vašeg računa, a narudžba ne uspijeva uz `409` ako je stanje ne može pokriti. Pozovite `GET /api/balance` prije velikih narudžbi ili se pretplatite na [webhook za stanje partnera](/webhooks/types/partner-balance).
+
+#### Primjer zahtjeva [#usage---how-to-check-your-balance]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/balance' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/balance', {
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Kompletna referenca: [Stanje računa](/esims/balance).
+
+### 4. Kreirajte narudžbu [#step-3-submit-an-esim-order]
+Pozovite `POST /api/esim/order` s nizom `items` koji sadrži `packageId` i `quantity`. Dodajte vlastiti `referenceId`: mora biti jedinstven i omogućava vam da nakon isteka vremena ponovo pronađete narudžbu umjesto da kupite dvaput. Odgovor sadrži `esimId` za svaki eSIM.
+
+Da naručite i generišete eSIM-ove u jednom pozivu, umjesto toga koristite [trenutnu narudžbu](/esims/orders#create-instant-esim-order) i preskočite korak 5.
+
+#### Primjer zahtjeva [#usage---how-to-create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Kompletna referenca: [Narudžbe](/esims/orders).
+
+### 5. Generišite eSIM profil [#step-4-generate-esim]
+Pozovite `POST /api/esim/apply` da naručeni eSIM pretvorite u profil koji kupac može instalirati. Pošaljite tačno jedno od:
+
+- `esimId`, iz odgovora narudžbe, da generišete jedan eSIM.
+- `referenceId`, iz vaše narudžbe, da generišete svaki eSIM u toj narudžbi.
+
+Odgovor sadrži `iccid` eSIM-a, njegov QR kod i LPA aktivacijski kod. Predajte ih kupcu ili za njega kreirajte [eSIMs Link](/esims/esims-link).
+
+<Callout type="warn">
+Ako je `requirements.travelDate` paketa `true`, morate poslati i `startDate`, prvi dan putovanja, u formatu `YYYY-MM-DD` (naprimjer `2026-07-01`). Pogledajte [Generisanje eSIM profila](/esims/esims#generate-esim-profile).
+</Callout>
+
+#### Primjer zahtjeva [#usage---how-to-generate-an-esim-profile]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/apply',
+    { esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Kompletna referenca: [eSIM-ovi](/esims/esims#generate-esim-profile).
+
+### 6. Pratite potrošnju [#step-5-get-esim-usage]
+Pozovite `GET /api/esim/usage` sa `iccid` eSIM-a da vidite koliko je podataka kupac potrošio. Podaci o potrošnji nisu dostupni za pakete kod kojih je `withUsageCheck` `false`. Da budete obaviješteni umjesto da stalno upućujete upite, pretplatite se na [webhook za potrošnju eSIM-a](/webhooks/types/esim-usage).
+
+#### Primjer zahtjeva [#usage---how-to-check-esim-usage]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/usage', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Kompletna referenca: [eSIM-ovi](/esims/esims#get-esim-usage).
+
+### 7. Pronađite kompatibilne dopune [#step-6-get-compatible-top-up-packages-for-an-esim]
+Kada kupcu treba više podataka, pozovite `GET /api/esim/topup/packages` sa `iccid` eSIM-a. Vraća samo pakete koji se mogu dodati tom eSIM-u. Dopuniti se mogu samo eSIM-ovi kod kojih je `withTopUp` postavljen na `true`.
+
+| Query parametar | Tip | Obavezan | Opis |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID eSIM-a. |
+| `days` | number | Ne | Samo paketi koji važe tačno ovoliko dana. |
+| `gbs` | number | Ne | Samo paketi s tačno ovoliko podataka, u GB. |
+| `isUnlimited` | boolean | Ne | Pošaljite `true` da dobijete samo pakete s neograničenim podacima. |
+| `packageId` | string | Ne | Samo paket s ovim ID-om. |
+
+#### Primjer zahtjeva [#usage---fetch-compatible-top-ups]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/topup/packages', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+[Tok dopune](/esims/topup-flow) od početka do kraja obrađuje tačke odlučivanja i greške.
+
+### 8. Dopunite eSIM [#step-7-top-up-an-esim]
+Pozovite `POST /api/esim/order/topup` sa `iccid` i `packageId` kompatibilne dopune. Dodajte jedinstven `referenceId`, kao i za svaku narudžbu.
+
+#### Primjer zahtjeva [#usage---how-to-create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Kompletna referenca: [Narudžbe](/esims/orders#create-top-up-order).
+
+## Sljedeći koraci [#the-end]
+- Zamijenite stalno upućivanje upita [webhookovima](/webhooks/overview) za promjene statusa eSIM-a, potrošnje i stanja računa.
+- Pročitajte [Ponovni pokušaji i idempotentnost](/guides/retries-and-idempotency) prije nego što krenete uživo.
+- Potražite bilo koju poruku o grešci u [API greške](/errors).
+
+Pitanja? Kontaktirajte [support@getroamify.com](mailto:support@getroamify.com).

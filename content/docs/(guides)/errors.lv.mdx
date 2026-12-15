@@ -1,0 +1,153 @@
+---
+title: "API kļūdas"
+description: "Roamify API kļūdas pēc HTTP statusa un moduļa: atbilžu formāti, autentifikācijas, eSIM pasūtījumu, atmaksu, vaučeru un apdrošināšanas kļūdas, kā arī kuras jāmēģina atkārtoti."
+---
+
+Šajā lapā Roamify API kļūdas ir apkopotas vienuviet, sagrupētas pa moduļiem. Izmantojiet to, lai atrastu saņemto kļūdu un izlemtu, ko darīt tālāk. Katra moduļa lapā kļūdas ir uzskaitītas arī blakus galapunktiem.
+
+## Kļūdas nolasīšana [#reading-an-error]
+
+Katrai kļūdai ir HTTP statusa kods diapazonā `4xx` vai `5xx`. Vispirms zarojiet loģiku pēc statusa, bet ziņojumu uzskatiet par cilvēkam lasāmu tekstu. Pamatteksts ir vienā no trim formām:
+
+| Forma | Kad | Piemērs |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Lielākā daļa kļūdu. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Visas kļūdas [atmaksas galapunktos](/esims/refunds#errors). Zarojiet pēc `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Vaicājuma parametrs vai pamatteksta lauks neiztur validāciju pirms galapunkta izpildes (`400`), vai negaidīta servera kļūda (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Ziņojumi tālāk esošajās tabulās ir citēti precīzi tā, kā tos sūta API, ieskaitot drukas kļūdas.
+
+## Kuras kļūdas jāmēģina atkārtoti [#which-errors-to-retry]
+
+| HTTP | Ko tas nozīmē | Kas jādara |
+| --- | --- | --- |
+| `400`, `404`, `422` | Problēma ir pašā pieprasījumā. | Izlabojiet pieprasījumu. Nosūtot to vēlreiz nemainītu, tiek atgriezta tā pati kļūda. |
+| `401`, `403` | Marķieris trūkst, ir nederīgs vai tam nav atļauts to darīt. | Izlabojiet marķieri vai lūdziet atbalstu iespējot funkciju. Skatiet [Autentifikācijas kļūdas](#authentication-errors). |
+| `409` | Resursa stāvoklis ir pretrunā ar pieprasījumu, piemēram, `referenceId` jau ir izmantots. | Pirms atkārtošanas izlasiet ziņojumu. Tas bieži nozīmē, ka iepriekšējais mēģinājums jau ir izdevies. |
+| `429` | Sasniegts lietojuma vai pieprasījumu biežuma ierobežojums. | Uzgaidiet, tad atkārtojiet ar pieaugošu aizturi. |
+| `500`, `503` | Īslaicīga kļūme Roamify pusē. | Atkārtojiet ar pieaugošu aizturi un, ja problēma saglabājas, sazinieties ar atbalstu. |
+| `502` | Tikai `POST /api/insurance/apply`: polises izsniegšana neizdevās. | Ziņojumā norādīts, vai mēģināt vēlāk vai pārbaudīt ceļotāja datus. Pirms atkārtošanas pārbaudiet polisi. |
+
+Atkārtojot pieprasījumu, kas kaut ko izveido, to var izveidot divreiz. Pirms atkārtojat pasūtījumu, vaučeru partiju vai apdrošināšanas polisi, izlasiet [Atkārtoti mēģinājumi un idempotence](/guides/retries-and-idempotency).
+
+## Autentifikācijas kļūdas [#authentication-errors]
+
+Tās var rasties jebkurā galapunktā, kam nepieciešama autentifikācija. Skatiet [Autentifikācija](/authentication#response-and-error-handling).
+
+| HTTP | Ziņojums | Kas jādara |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Sūtiet `Authorization: Bearer <token>`. Galvene trūkst vai ir nepareizi veidota, vai marķieris ir atspējots. |
+| `404` | API key not found, please make sure you have provided a valid API key | Marķieris netiek atpazīts. Pārbaudiet, vai nav drukas kļūdu, un izmantojiet pašreizējo marķieri: nomainīts marķieris pārstāj darboties nekavējoties. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Marķieris ir derīgs, taču tam nav atļauts izmantot šo galapunktu. Ja tam vajadzētu būt atļautam, sazinieties ar atbalstu. |
+| `429` | API key usage exceeded or rate limited, please try again later | Uzgaidiet, tad atkārtojiet ar pieaugošu aizturi. |
+
+## eSIM pasūtījumu kļūdas [#esim-order-errors]
+
+No lapas [Pasūtījumi](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` un `GET /api/esim/order`.
+
+| HTTP | Ziņojums |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Ceļojuma sākuma datuma kļūda rodas tūlītējā pasūtījumā, kas nevar pieņemt `startDate`. Šajā brīdī pasūtījums jau ir izveidots, tāpēc atbildē ir arī objekts `recovery` ar `orderId`, `referenceId` un norādi. Tā vietā, lai pasūtītu vēlreiz, ģenerējiet eSIM ar [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) un `startDate`.
+
+## Atmaksu kļūdas [#refund-errors]
+
+No lapas [Atmaksas](/esims/refunds#errors). Zarojiet pēc `code`.
+
+| HTTP | `code` | Nozīme |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parametrs trūkst vai ir nederīgs. Piemēram, norādīti abi vai neviens no `iccid` un `esimId`, vairāk nekā 20 ieraksti masveida pieprasījumā vai nederīgs `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` nav neviens no atbalstītajiem iemesliem. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` ir `OTHER` bez vismaz 10 rakstzīmes gariem `notes`. |
+| `404` | `ESIM_NOT_FOUND` | Jūsu kontā nav eSIM ar šādu `iccid` vai `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Neviens pieprasījums neatbilst `refundId`, `esimId` vai `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM jau ir atvērts pieprasījums. Pamattekstā ir tā `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Atcelt var tikai pieprasījumu ar statusu `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM nevar atmaksāt. `reasons` uzskaita iemeslus, piemēram, `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Tiek atbalstīts tikai `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Īslaicīga kļūme. Mēģiniet vēlāk. |
+
+Autentifikācijas kļūdas atmaksas galapunktos arī satur `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` vai `API_KEY_USAGE_EXCEEDED`.
+
+## Vaučeru kļūdas [#voucher-errors]
+
+No lapas [Vaučeri](/esims/vouchers). Vaučeru galapunkti atsevišķiem partneriem tiek iespējoti katram piekļuves marķierim atsevišķi.
+
+| HTTP | Ziņojums | Galapunkti |
+| --- | --- | --- |
+| `400` | "packageId" is required | Vaučeru izveide |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Vaučeru izveide |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Vaučeru izveide |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Vaučeru saraksts |
+| `400` | "limit" must be greater than or equal to 1 | Vaučeru saraksts |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Visi vaučeru galapunkti |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Visi vaučeru galapunkti |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Vaučeru izveide |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Iegūšana, iegūšana pēc koda, atsaukšana |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Vaučeru izveide |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Atsaukšana |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Atsaukšana |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Visi vaučeru galapunkti |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Vaučeru izveide |
+
+`400` ziņojumi pēdiņās ir validācijas kļūdas, tāpēc tie tiek sūtīti laukā `error`. Vaučers, kas pieder citam partnerim, atgriež `404`, nevis `403`.
+
+## Apdrošināšanas kļūdas [#insurance-errors]
+
+No lapām [Apdrošināšanas pasūtījumi](/insurance/orders#errors), [polises](/insurance/policies#errors) un [paketes](/insurance/packages#errors). Apdrošināšana ir pieejama ceļotājiem, kuri ir Saūda Arābijas pilsoņi vai rezidenti.
+
+### Pasūtījumi [#orders]
+
+| HTTP | Ziņojums |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+eSIM pasūtījuma ID apdrošināšanas pasūtījumu galapunktā atgriež `404`, lai gan pasūtījums eksistē.
+
+### Polišu izsniegšana un nolasīšana [#applying-and-reading-policies]
+
+| HTTP | Ziņojums |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Polise, kas pieder citam partnerim, atgriež `404`, nevis `403`.
+
+### Paketes [#packages]
+
+| HTTP | Ziņojums |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

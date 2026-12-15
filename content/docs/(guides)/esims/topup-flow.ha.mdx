@@ -1,0 +1,119 @@
+---
+title: "Tsarin top-up"
+sidebarTitle: "Tsarin top-up"
+description: "Ƙara data zuwa eSIM da abokin cinikinku ya riga ya mallaka: duba ko yana goyon bayan top-up, zaɓi fakiti mai dacewa, yi odar top-up kuma ku tabbatar da ita."
+---
+
+<Callout type="idea">
+Gwada waɗannan buƙatu kai tsaye a cikin bayanan API, da access token ɗinku:
+
+- [Samo top-ups masu dacewa da eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Ƙirƙiri odar top-up](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Bi wannan tsari idan abokin ciniki ya riga ya mallaki eSIM na Roamify kuma yana buƙatar ƙarin data ko ƙarin kwanaki. Top-up yana ƙara fakiti zuwa eSIM ɗin da ke akwai, wanda ke riƙe ICCID ɗinsa.
+
+## Yaushe za a yi amfani da wannan tsari [#when-to-use-this-flow]
+Yi amfani da shi idan duk waɗannan gaskiya ne:
+
+- An ƙirƙiri profile na eSIM. Idan ba haka ba, fara kiran [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM ɗin yana goyon bayan top-up: `withTopUp` shi ne `true`. Za ku iya ganin wannan a kan fakitin kafin ku sayar da shi, da kuma a kan eSIM ɗin bayan haka.
+- Kun san `iccid` na eSIM ɗin. Yana cikin amsar `/apply` da ta [`GET /api/esim`](/esims/esims).
+
+Idan eSIM ɗin ba ya goyon bayan top-up, ku sayar wa abokin cinikinku sabon eSIM maimakon haka.
+
+## Tsarin a taƙaice [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp shi ne true?"}
+    B -- Ba haka ba --> X["Bayar da sabon eSIM"]
+    B -- Ee --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Akwai fakitoci?"}
+    D -- Ba haka ba --> X
+    D -- Ee --> E["POST /api/esim/order/topup"]
+    E --> F{"status shi ne COMPLETED?"}
+    F -- Tukuna --> G["Jira, sannan GET /api/esim/order"]
+    G --> F
+    F -- Ee --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Mataki-mataki [#step-by-step-flow]
+
+### 1. Duba cewa eSIM ɗin yana goyon bayan top-up [#step-1-verify-esim-eligibility]
+Kira `GET /api/esim?iccid=...` kuma ku duba cewa amsar tana da `withTopUp` da aka saita zuwa `true`. Idan `false` ne, ku tsaya a nan: odar top-up ga wannan eSIM za ta gaza.
+
+### 2. Nemo fakitocin top-up masu dacewa [#step-2-find-compatible-top-up-packages]
+Kira `GET /api/esim/topup/packages?iccid=...`. Yana dawo da fakitocin da za a iya ƙarawa zuwa wannan eSIM kawai, a matsayin jeri a cikin `data`. Jeri fanko yana nufin babu top-up da ke akwai gare shi.
+
+| Query parameter | Nau'i | Wajibi | Bayani |
+| --- | --- | --- | --- |
+| `iccid` | string | Ee | ICCID na eSIM ɗin. |
+| `days` | number | A'a | Fakitocin da ke da inganci na daidai wannan adadin kwanaki kawai. |
+| `gbs` | number | A'a | Fakitocin da ke da daidai wannan adadin data kawai, a GB. |
+| `isUnlimited` | boolean | A'a | Aika `true` don dawo da fakitocin data mara iyaka kawai. |
+| `packageId` | string | A'a | Fakitin da ke da wannan ID kawai. |
+
+Nuna zaɓuɓɓukan ga abokin cinikinku kuma ku ajiye `packageId` da ya zaɓa. An bayyana filayen amsar a cikin [Samo top-ups masu dacewa da eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Yi odar top-up [#step-3-create-top-up-order]
+Kira `POST /api/esim/order/topup` tare da:
+
+| Filin jiki | Nau'i | Wajibi | Bayani |
+| --- | --- | --- | --- |
+| `iccid` | string | Ee | ICCID na eSIM ɗin da za a yi wa top-up. |
+| `packageId` | string | Ee | `packageId` da kuka zaɓa a mataki na 2. |
+| `referenceId` | string | A'a | ID naku na musamman na wannan oda. Ana ba da shawara sosai. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Ana biyan odar daga [ma'aunin kuɗin asusunku](/esims/balance). Duba [Ƙirƙiri odar top-up](/esims/orders#create-top-up-order) don cikakkiyar amsa.
+
+### 4. Tabbatar da matsayin odar [#step-4-confirm-order-status]
+Duba `status` a cikin amsar odar. Idan `COMPLETED` ne, je zuwa mataki na 5. In ba haka ba, jira kuma ku kira `GET /api/esim/order?orderId=...` (ko `?referenceId=...`) har sai ya kasance haka, kuna ƙara jinkiri tsakanin kira. An lissafa [matsayin oda](/esims/orders#order-statuses) a shafin Oda.
+
+### 5. Tabbatar da sabon adadin da aka ware [#step-5-confirm-updated-usage]
+Kira `GET /api/esim/usage?iccid=...` don duba data na eSIM ɗin bayan top-up, kuma ku sanar da abokin cinikinku cewa ya shirya. Tsallake wannan mataki ga fakitocin da `withUsageCheck` ɗinsu `false` ne, domin bayanan amfani ba sa samuwa gare su.
+
+## Sarrafa kurakurai [#error-handling]
+| HTTP | Yaushe | Abin da za a yi |
+| --- | --- | --- |
+| `400` | Wani fili na wajibi kamar `iccid` ko `packageId` ya ɓace. | Gyara buƙatar. |
+| `401`, `403`, `404` | Access token ɗin ya ɓace, an kashe shi, ba a ba shi izinin yin wannan kira ba, ko ba a gane shi ba. | Duba [Tantancewa](/authentication#response-and-error-handling). |
+| `404` | Babu eSIM mai wannan ICCID a asusunku (saƙo: "eSIM not found..."). | Duba ICCID ɗin. |
+| `409` | An riga an yi amfani da `referenceId`, ko ma'aunin kuɗinku ba zai iya biyan odar ba. | Idan an yi amfani da `referenceId`, odar ta riga ta wanzu: nemo ta maimakon sake yin oda. Idan ma'aunin kuɗi ya yi ƙasa, ƙara kuɗi. |
+| `500` | eSIM ɗin ba ya goyon bayan top-up (saƙo: "eSIM topup is unavailable for this eSIM..."). | Kada ku sake gwadawa. Bayar da sabon eSIM. |
+| `500` | Duk wani kuskure na ciki. | Kafin ku sake gwada odar, nemo ta da `referenceId` don kada ku sayi top-up sau biyu. Sannan ku sake gwadawa tare da jinkiri mai ƙaruwa. |
+
+Duba [Kurakuran API](/errors) da [Sake gwadawa da idempotency](/guides/retries-and-idempotency).
+
+## Endpoints masu alaƙa [#related-endpoints]
+- [Sarrafa eSIMs](/esims/esims): nemo eSIM, duba amfani kuma ku lissafa top-ups masu dacewa.
+- [Oda](/esims/orders): yi da nemo odar top-up.
+- [Bayani gabaɗaya kan eSIM API](/esims/overview): cikakken tsarin haɗawa.

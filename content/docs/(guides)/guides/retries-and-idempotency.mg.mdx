@@ -1,0 +1,52 @@
+---
+title: "Fanandramana indray sy idempotency"
+description: "Andramo indray amin'ny fomba azo antoka ny fangatahana Roamify API: hadisoana inona no vonjimaika, ahoana no isakanan'ny referenceId ny kaomandy sy voucher roa sosona, ary nahoana no tsy tokony hanandrana indray fiantohana tsy mieritreritra."
+---
+
+Mety tsy hahomby ny antso amin'ny tambajotra, ary ny fangatahana lany fotoana dia mety ho nahomby ihany. Ity torolalana ity dia mampiseho anao ny fomba hanandramana indray ny fangatahana Roamify API nefa tsy mamorona kaomandy, andiana voucher na politika fiantohana roa sosona.
+
+## Andramo indray ny hadisoana vonjimaika ihany [#retry-only-temporary-errors]
+
+Andramo indray miaraka amin'ny exponential backoff ny valiny `429`, `500` ary `503`, ary mifandraisa amin'ny fanohanana raha mitohy izy ireo. Ny `400`, `404` ary `422` dia milaza olana amin'ny fangatahana, koa ahitsio ny fangatahana fa aza averina. Vakio ny `409` alohan'ny hanandramanao indray: midika izy fa efa amin'ny toetra mifanohitra amin'ny fangatahanao ny loharano, matetika satria efa nahomby ny andrana teo aloha. Ao amin'ny [Hadisoana API](/errors#which-errors-to-retry) ny lisitra feno.
+
+## Ampiasao ny referenceId [#use-a-referenceid]
+
+Manaiky `referenceId` anao manokana, tsy voatery, ny kaomandy sy ny andiana voucher. Alefaso iray isaky ny mandefa. Lavin'ny API amin'ny `409` ny fangatahana faharoa misy `referenceId` mitovy, ka tsy afaka mamorona dika mitovy ny fanandramana indray, ary afaka mitady izay noforonin'ny andrana voalohany ianao.
+
+Rehefa lany fotoana na tsy mahomby amin'ny `5xx` ny fangatahana famoronana, tadiavo amin'ny `referenceId` izy alohan'ny handefasanao azy indray:
+
+```mermaid
+flowchart TD
+    A["Lany fotoana na tsy nahomby amin'ny 5xx ny fangatahana famoronana"] --> B["Tadiavo amin'ny referenceId"]
+    B -->|"Hita"| C["Ampiasao izay noforonin'ny andrana voalohany"]
+    B -->|"Tsy hita"| D["Alefaso indray miaraka amin'ny referenceId mitovy"]
+```
+
+- **Kaomandy eSIM** (`POST /api/esim/order`, `POST /api/esim/order/instant` ary `POST /api/esim/order/topup`): tsy maintsy tokana amin'ny kaomandinao rehetra ny `referenceId`, ao anatin'izany ny kaomandy fiantohana. Mamerina `409` "Order with the same referenceId already exists" ny famerenana. Tadiavo amin'ny `GET /api/esim/order?referenceId=...` ny kaomandy iray. Jereo ny [Kaomandy](/esims/orders).
+- **Kaomandy fiantohana** (`POST /api/insurance/order`): mihatra ihany koa ny fitsipika mitovy, ary mamerina `409` ny famerenana. Jereo ny [Kaomandy fiantohana](/insurance/orders).
+- **Voucher** (`POST /api/esim/vouchers`): tsy idempotent ny fangatahana tsy misy `referenceId`, ary mamorona andiany faharoa iray manontolo ny fanandramana indray. Miaraka amin'ny `referenceId`, mamerina `409` ny famerenana andiany efa noforonina, ary azonao alaina amin'ny `GET /api/esim/vouchers?referenceId=...` io andiany io. Jereo ny [Voucher](/esims/vouchers).
+
+### Kaomandy avy hatrany [#instant-orders]
+
+Ny `POST /api/esim/order/instant` dia mamorona ny kaomandy ary avy eo mamorona ny eSIM-ny ao anatin'ny antso iray ihany, izay mety haharitra kely. Apetraho ho 60 segondra farafahakeliny ny timeout amin'ny mpanjifa.
+
+Raha lany fotoana ny antso, tadiavo amin'ny `referenceId` ny kaomandy alohan'ny hanandramanao indray. Raha misy ny kaomandy, aza mandidy indray: vakio ny `esimId` an'ny singa tsirairay, alao amin'ny `GET /api/esim?esimId=...` ny eSIM, ary forony amin'ny [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) ny eSIM rehetra mbola tsy vonona.
+
+Toy izany koa rehefa mamaly `400` miaraka amin'ny zavatra `recovery` ny kaomandy avy hatrany, izay mitranga rehefa mila datin'ny dia ny fonosana. Efa voaforona ny kaomandy, koa aza mandidy indray. Vitao amin'ny `POST /api/esim/apply` sy `startDate` izy, ka alefaso ny `referenceId` avy amin'ny `recovery`. Raha tsy nandefa `referenceId` ianao, makà ireo `esimId` amin'ny `GET /api/esim/order?orderId=...` ary ataovy apply tsirairay.
+
+## Tsy idempotent ny famoahana fiantohana [#insurance-issuance-is-not-idempotent]
+
+Ny `POST /api/insurance/apply` dia mamoaka politika. Mamerina `409` ny fanaovana apply amin'ny politika efa `ISSUED`, `ACTIVE` na `EXPIRED`, koa aza andramana indray tsy mieritreritra. Vakio kosa ny hafatra:
+
+- **"currently being issued"**: manontania ny `GET /api/insurance/policy?policyId=...` mandra-pahavonon'ny antontan-taratasin'ny politika.
+- **"already been issued"**: efa misy ny politika ary tsy azo atao apply indray.
+
+Ny `502` dia midika fa tsy nahomby ny famoahana. Hamarino amin'ny `GET /api/insurance/policy` ny politika alohan'ny hanaovanao apply indray, ary araho ny hafatra: andramo indray any aoriana, na ahitsio ny antsipirian'ny mpandeha. Jereo ny [Politika fiantohana](/insurance/policies).
+
+## Fangatahana famerenam-bola [#refund-requests]
+
+Fangatahana famerenam-bola misokatra iray ihany no azon'ny eSIM iray ananana amin'ny fotoana iray. Mamerina `409` miaraka amin'ny `refundId` an'ny fangatahana misokatra ny fangatahana faharoa raha mbola `PENDING` na `PROCESSING` ny iray, ka tsy afaka mamorona dika mitovy ny fanandramana indray. Ao amin'ny fangatahana maro miaraka, miverina ho `DUPLICATE` ny `iccid` na `esimId` miverimberina ary ny singa voalohany ihany no tazonina. Jereo ny [Famerenam-bola](/esims/refunds).
+
+## Mety hiverimberina ny webhook [#webhooks-can-repeat]
+
+Mety handefa webhook iray ihany mihoatra ny indray mandeha ny Roamify, koa ataovy azo antoka ny mpikirakira anao na dia mandeha indroa aza. Raha tsy mamaly `200 OK` ao anatin'ny 3 segondra ny endpoint-nao, manandrana mandefa indray ny webhook hatramin'ny 3 heny ny Roamify amin'ny elanelam-potoana mitombo (jereo ny [Fanamarinana webhook](/webhooks/verification)). Manana `event_id` tsy miova ny hetsika famerenam-bola, izay mitovy amin'ny fandefasana rehetra an'ilay hetsika iray, ka azonao ariana ireo hetsika efa nokirakirainao. Jereo ny [Hetsika momba ny famerenam-bola](/webhooks/types/refund#handling-duplicates).

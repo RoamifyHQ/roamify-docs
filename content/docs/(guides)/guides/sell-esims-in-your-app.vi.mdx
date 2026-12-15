@@ -1,0 +1,87 @@
+---
+title: "Cách bán eSIM trong ứng dụng của bạn"
+sidebarTitle: "Bán eSIM trong ứng dụng"
+description: "Hướng dẫn từng bước bán eSIM du lịch trong ứng dụng của bạn với Roamify API: tìm gói, đặt đơn hàng, tạo hồ sơ, chia sẻ và theo dõi mức sử dụng."
+---
+
+Hướng dẫn này đưa bạn đi theo con đường ngắn nhất, từ access token đến một eSIM mà khách hàng có thể cài đặt. Hướng dẫn dùng cùng các endpoint như các trang tham chiếu, vì vậy hãy theo các liên kết để xem chi tiết từng trường và response.
+
+```mermaid
+sequenceDiagram
+    participant App as Ứng dụng của bạn
+    participant API as Roamify API
+    participant C as Khách hàng
+    App->>API: GET /api/esim/packages
+    API-->>App: Các gói
+    App->>API: POST /api/esim/order
+    API-->>App: Đơn hàng với một esimId cho mỗi eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Hồ sơ eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: Liên kết cài đặt và mã truy cập
+    App->>C: Gửi liên kết cài đặt
+    API--)App: Webhook cho trạng thái và mức sử dụng
+```
+
+## Trước khi bắt đầu [#before-you-start]
+
+1. Đăng ký tại [Roamify Partner Portal](https://partner.getroamify.com/sign-up) và sao chép access token từ **API Keys** (Partner Portal gọi token này là API Key).
+2. Xây dựng trên môi trường development, `https://api-dev.getroamify.com`. Chuyển sang `https://api.getroamify.com` khi đưa vào vận hành.
+3. Gửi `Authorization: Bearer <token>` trong mọi request. Xem [Xác thực](/authentication).
+
+## 1. Tìm gói [#1-find-the-package]
+
+Gọi [`GET /api/esim/countries`](/esims/countries) để liệt kê các điểm đến bạn có thể bán. Sau đó truy vấn [`GET /api/esim/packages`](/esims/packages), truyền một giá trị `name` được trả về làm `country` hoặc một giá trị `code` được trả về làm `countryCode`.
+
+Các gói được phân trang: truyền `page` và `pageSize`, và lặp qua các trang khi bạn cần toàn bộ danh mục. Bạn cũng có thể lọc theo `geography`, `days`, `gbs` và `isUnlimited`. Hãy lưu `packageId` của gói mà khách hàng chọn.
+
+Để hiển thị giá theo đơn vị tiền tệ của khách hàng, hãy dùng [API tỷ giá hối đoái](/exchange-rates/overview).
+
+## 2. Đặt đơn hàng [#2-place-the-order]
+
+Bạn có thể đặt hàng theo hai cách. Cả hai đều nhận một mảng `items` gồm `{ packageId, quantity }` và một `referenceId` tùy chọn do bạn tự đặt.
+
+| | Đặt hàng, sau đó apply | Đơn hàng tức thì |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, sau đó `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Số lời gọi | Hai | Một: response đã chứa sẵn các eSIM |
+| Dùng khi | Bạn muốn tạo eSIM sau, hoặc gói cần ngày khởi hành | Bạn muốn có eSIM ngay lập tức |
+| Ghi chú | Trả về `esimId` của từng eSIM, bạn truyền giá trị này vào `/apply` | Đặt timeout phía client tối thiểu 60 giây, vì thời gian xử lý thay đổi tùy theo những gì bạn đặt |
+
+Đơn hàng được thanh toán từ số dư đối tác của bạn. Kiểm tra số dư bằng [`GET /api/balance`](/esims/balance), hoặc đăng ký [webhook số dư đối tác](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Gửi `referenceId` kèm mọi đơn hàng. Giá trị này phải là duy nhất trên các đơn hàng của bạn (request lặp lại sẽ trả về `409`), và bạn có thể tra cứu đơn hàng bằng `GET /api/esim/order?referenceId=...`. Nếu một request bị timeout, hãy tra cứu đơn hàng trước khi gửi lại. Xem [Thử lại và tính idempotent](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Tạo hồ sơ eSIM [#3-generate-the-esim-profile]
+
+Bỏ qua bước này nếu bạn đã dùng đơn hàng tức thì.
+
+Nếu không, hãy gọi [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) với `esimId` lấy từ các mặt hàng trong đơn hàng, hoặc với `referenceId` của đơn hàng để tạo tất cả eSIM của đơn đó cùng lúc. Response chứa hồ sơ eSIM.
+
+Nếu gói yêu cầu ngày khởi hành (`requirements.travelDate` là `true`), hãy gửi thêm `startDate` theo định dạng `YYYY-MM-DD`. Đơn hàng tức thì không nhận `startDate`, vì vậy hãy dùng cách đặt hàng rồi apply cho các gói này. Nếu bạn vẫn đặt tức thì một gói như vậy, đơn hàng vẫn được tạo: response `400` mang theo một object `recovery` chứa `orderId` và `referenceId`, và bạn hoàn tất bằng `POST /api/esim/apply`.
+
+## 4. Giao eSIM cho khách hàng [#4-give-the-customer-the-esim]
+
+Tạo liên kết cài đặt bằng [`POST /api/esim/link`](/esims/esims-link) và gửi cho khách hàng. Response bao gồm liên kết, mã truy cập và một URL chia sẻ WhatsApp soạn sẵn.
+
+Để kiểm tra điện thoại của khách hàng có hỗ trợ eSIM hay không, hãy dùng [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Theo dõi mức sử dụng và nạp thêm [#5-track-usage-and-top-up]
+
+Đọc dung lượng còn lại bằng `GET /api/esim/usage?iccid=...`, và chi tiết theo từng ngày bằng `GET /api/esim/usage/details?iccid=...`. Xem [eSIM](/esims/esims).
+
+Khi khách hàng cần thêm dữ liệu, hãy làm theo [quy trình nạp thêm](/esims/topup-flow). Nạp thêm chỉ hoạt động với các eSIM hỗ trợ tính năng này (`withTopUp` là `true`).
+
+## 6. Lắng nghe sự kiện [#6-listen-for-events]
+
+Thay vì polling, hãy cấu hình URL webhook và để Roamify thông báo cho bạn. Roamify gửi các sự kiện có chữ ký cho [trạng thái eSIM](/webhooks/types/esim-status), [mức sử dụng eSIM](/webhooks/types/esim-usage), [số dư đối tác](/webhooks/types/partner-balance), [đơn hàng affiliate](/webhooks/types/affiliate-orders) và [hoàn tiền](/webhooks/types/refund). Xem [Webhook](/webhooks/overview).
+
+Xác minh mọi request bằng header `X-Roamify-Signature` (HMAC-SHA256), và phản hồi `200 OK` trong vòng 3 giây. Xem [Xác minh webhook](/webhooks/verification).
+
+## Nếu có sự cố [#if-something-goes-wrong]
+
+- Tra cứu trạng thái và thông báo trong [Lỗi API](/errors).
+- Nếu khách hàng không thể dùng eSIM, hãy gửi [yêu cầu hoàn tiền](/esims/refunds). Bộ phận hỗ trợ của Roamify sẽ xem xét, và việc hoàn tiền chỉ diễn ra sau khi được phê duyệt.
+- Với các vấn đề khác, hãy gửi email tới [support@getroamify.com](mailto:support@getroamify.com) hoặc xem [Câu hỏi thường gặp](/faq).

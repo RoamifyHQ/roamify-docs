@@ -1,0 +1,344 @@
+---
+title: "보험 주문"
+sidebarTitle: "주문"
+description: "보험 주문으로 파트너 잔액을 사용해 보험 증권을 예약한 다음, 주문 하나를 조회하거나 보험 주문 목록을 조회합니다."
+---
+
+이 엔드포인트로 보험을 구매하고 구매 내역을 조회합니다. 주문은 보험 증권을 예약하고 파트너 잔액에서 금액을 차감합니다. 그런 다음 [보험 증권](/insurance/policies) 페이지에서 예약된 각 보험 증권을 지정된 여행자에 대해 발급합니다.
+
+<Callout type="idea">
+API 레퍼런스에서 본인의 액세스 토큰으로 다음 요청을 직접 실행해 보세요.
+
+- [보험 주문 생성](/api-reference/insurance/create-insurance-order/)
+- [보험 주문 조회](/api-reference/insurance/get-insurance-order/)
+- [보험 주문 목록 조회](/api-reference/insurance/list-insurance-orders/)
+</Callout>
+
+<Callout type="warn">
+**가입 자격: 사우디아라비아 시민 및 거주자 한정.** 보험 패키지는 사우디아라비아 시민 또는 거주자인 여행자에게만 판매할 수 있습니다.
+</Callout>
+
+## 보험 주문의 작동 방식 [#how-an-insurance-order-works]
+
+주문과 발급은 별도의 두 단계입니다. 주문은 `quantity` 1단위마다 보험 증권을 하나씩 예약하고 각각의 `policyId`를 반환합니다. 해당 `policyId`에 대해 여행자 정보를 보내기 전까지는 아무것도 발급되지 않습니다.
+
+```mermaid
+sequenceDiagram
+    participant App as 내 앱
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: 파트너 잔액에서 차감하고 단위마다 보험 증권 하나씩 예약
+    R-->>App: 예약된 보험 증권마다 policyId가 하나씩 포함된 주문
+    loop 각 policyId에 대해
+        App->>R: 여행자 정보와 함께 POST /api/insurance/apply
+        R-->>App: 보험 증권 문서 링크가 포함된 발급된 보험 증권
+    end
+```
+
+## 보험 주문 생성 [#create-insurance-order]
+
+보험 증권을 하나 이상 예약하고 파트너 잔액에서 금액을 차감합니다.
+
+`POST /api/insurance/order`
+
+**인증:** `Authorization: Bearer` 헤더에 액세스 토큰을 보냅니다. [인증](/authentication)을 참고하세요.
+
+### 매개변수 [#parameters]
+
+JSON 본문을 보냅니다.
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `items` | object[] | 예 | 주문할 패키지입니다. 항목이 하나 이상이어야 합니다. |
+| `items[].packageId` | string | 예 | [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages)에서 가져온 패키지 ID입니다. `insurance-`로 시작해야 합니다. |
+| `items[].quantity` | integer | 예 | 이 패키지에 대해 예약할 보험 증권 수입니다. `1` 이상이어야 합니다. |
+| `referenceId` | string | 아니요 | 주문에 대한 자체 참조 값입니다. eSIM 주문을 포함한 모든 주문에서 고유해야 합니다. |
+
+제한 사항:
+
+- 주문 하나에 포함된 모든 항목의 `quantity` 합계는 `5`를 초과할 수 없습니다.
+- 모든 `packageId`는 `insurance-`로 시작해야 합니다. eSIM 패키지는 대신 `POST /api/esim/order`로 주문하세요. 반대도 마찬가지로, eSIM 주문 엔드포인트는 보험 패키지를 거부합니다.
+
+<Callout type="info">
+모든 주문에 `referenceId`를 보내세요. 같은 값을 다시 사용하면 `409`가 반환되므로, 재시도한 요청은 두 번째 주문을 만들지 않고 거부됩니다. 요청이 시간 초과되면 다시 보내기 전에 `referenceId`로 주문을 조회하세요. [재시도 및 멱등성](/guides/retries-and-idempotency)을 참고하세요.
+</Callout>
+
+### 요청 예시 [#usage---create-an-insurance-order]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+        {
+            "packageId": "insurance-saudi-arabia-individual-7days",
+            "quantity": 1
+        }
+    ],
+    "referenceId": "ref-123456"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'insurance-saudi-arabia-individual-7days',
+            quantity: 1
+        }
+    ],
+    referenceId: 'ref-123456'
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### 응답 예시 [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### 응답 필드 [#response-fields]
+
+이 페이지의 세 엔드포인트는 모두 다음 형식으로 주문을 반환합니다.
+
+| 필드 | 유형 | 설명 |
+| --- | --- | --- |
+| `id` | string | 주문 ID입니다. |
+| `referenceId` | string | 보낸 참조 값 또는 빈 문자열입니다. |
+| `orderType` | string | 주문 방식입니다. 이 엔드포인트로 생성한 주문은 항상 `api`입니다. |
+| `status` | string | 주문 상태입니다(예: `COMPLETED`). |
+| `total` | number | 주문에 대해 청구된 총액입니다. |
+| `currency` | string | `total`의 통화입니다. |
+| `createdAt` | number | 주문이 생성된 시간의 Unix 타임스탬프입니다. |
+| `updatedAt` | number | 주문이 마지막으로 업데이트된 시간의 Unix 타임스탬프입니다. |
+| `items` | object[] | 예약된 보험 증권마다 항목이 하나씩 있습니다. |
+| `items[].policyId` | string | 예약된 보험 증권의 ID입니다. [`POST /api/insurance/apply`](/insurance/policies#apply-insurance)에 보냅니다. |
+| `items[].packageId` | string | 주문한 패키지의 ID입니다. |
+| `items[].package` | string | 패키지의 표시 이름입니다. |
+| `items[].type` | string | 서비스 유형입니다. 항상 `insurance`입니다. |
+| `items[].price` | number | 패키지 가격입니다. |
+| `items[].currency` | string | `price`의 통화입니다. 항상 `USD`입니다. |
+| `items[].createdAt` | number | 주문이 생성된 시간의 Unix 타임스탬프입니다. |
+| `items[].updatedAt` | number | 주문이 마지막으로 업데이트된 시간의 Unix 타임스탬프입니다. |
+
+<Callout type="info">
+`items`에는 패키지마다가 아니라 보험 증권마다 항목이 하나씩 있습니다. `quantity`가 `2`이면 같은 `packageId`를 가진 항목 두 개가 반환되며, 각 항목에는 고유한 `policyId`가 있습니다. 각각 따로 발급하세요.
+</Callout>
+
+### 오류 [#errors]
+
+| HTTP 상태 | 메시지 |
+| --- | --- |
+| `400` | `error` 필드의 요청 유효성 검사 메시지입니다(예: `"items" is required` 또는 `"quantity" must be greater than or equal to 1`) |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+인증 오류(`401`, `403`)는 [API 오류](/errors#authentication-errors)에 나와 있습니다.
+
+## 보험 주문 조회 [#get-insurance-order]
+
+ID 또는 `referenceId`로 보험 주문 하나를 가져옵니다. 예를 들어 시간 초과 후 `policyId` 값을 복구할 때 사용합니다.
+
+`GET /api/insurance/order`
+
+**인증:** `Authorization: Bearer` 헤더에 액세스 토큰을 보냅니다. [인증](/authentication)을 참고하세요.
+
+### 매개변수 [#parameters-1]
+
+다음 쿼리 매개변수 중 정확히 하나를 보내세요. 둘 다 보내거나 둘 다 보내지 않으면 `400`이 반환됩니다.
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `orderId` | string | 둘 중 하나 | 주문을 생성할 때 반환된 주문 ID입니다. |
+| `referenceId` | string | 둘 중 하나 | 주문을 생성할 때 보낸 `referenceId`입니다. |
+
+### 요청 예시 [#usage---fetch-an-insurance-order]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### 응답 예시 [#sample-response-1]
+
+필드는 [응답 필드](#response-fields)와 같습니다.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### 오류 [#errors-1]
+
+| HTTP 상태 | 메시지 |
+| --- | --- |
+| `400` | `error` 필드의 요청 유효성 검사 메시지입니다(예: `orderId`와 `referenceId`를 둘 다 보낸 경우) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+<Callout type="info">
+이 엔드포인트는 보험 주문만 찾습니다. eSIM 주문 ID는 주문이 존재하더라도 여기서는 `404`를 반환합니다. eSIM 주문에는 `GET /api/esim/order`를 사용하세요.
+</Callout>
+
+## 보험 주문 목록 조회 [#get-insurance-orders]
+
+보험 주문 목록을 최신순으로 조회합니다.
+
+`GET /api/insurance/orders`
+
+**인증:** `Authorization: Bearer` 헤더에 액세스 토큰을 보냅니다. [인증](/authentication)을 참고하세요.
+
+### 매개변수 [#parameters-2]
+
+모든 매개변수는 선택 사항인 쿼리 매개변수입니다.
+
+| 이름 | 유형 | 필수 | 설명 |
+| --- | --- | --- | --- |
+| `status` | string | 아니요 | 이 상태의 주문만 반환합니다(예: `COMPLETED`). 정확히 일치해야 하며 대소문자를 구분합니다. |
+| `limit` | number | 아니요 | 반환할 최대 주문 수입니다. 기본값은 `50`입니다. |
+
+주문은 `createdAt` 기준 최신순으로 정렬됩니다. 목록에는 API로 한 주문만 포함됩니다.
+
+### 요청 예시 [#usage---fetch-a-list-of-insurance-orders]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### 응답 예시 [#sample-response-2]
+
+`data.orders`는 [응답 필드](#response-fields)의 필드를 가진 주문 목록입니다. 일치하는 주문이 없으면 빈 배열입니다.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"orders": [
+			{
+				"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"referenceId": "ref-123456",
+				"orderType": "api",
+				"status": "COMPLETED",
+				"total": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539,
+				"items": [
+					{
+						"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+						"packageId": "insurance-saudi-arabia-individual-7days",
+						"package": "Individual - 7 Days",
+						"type": "insurance",
+						"price": 12,
+						"currency": "USD",
+						"createdAt": 1731837535,
+						"updatedAt": 1731837539
+					}
+				]
+			}
+		]
+	}
+}
+```

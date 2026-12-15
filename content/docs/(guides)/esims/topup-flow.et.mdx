@@ -1,0 +1,119 @@
+---
+title: "Täiendamise voog"
+sidebarTitle: "Täiendamise voog"
+description: "Lisage andmemahtu eSIM-ile, mis kliendil juba on: kontrollige, et see toetab täiendamist, valige ühilduv pakett, esitage täienduse tellimus ja kinnitage see."
+---
+
+<Callout type="idea">
+Proovige neid päringuid reaalajas API viites oma juurdepääsuloaga:
+
+- [eSIM-iga ühilduvate täienduste hankimine](/api-reference/esims/get-compatible-top-up-packages/)
+- [Täienduse tellimuse loomine](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Järgige seda voogu, kui kliendil on juba Roamify eSIM ja ta vajab rohkem andmemahtu või päevi. Täiendus lisab olemasolevale eSIM-ile paketi ja eSIM säilitab oma ICCID.
+
+## Millal seda voogu kasutada [#when-to-use-this-flow]
+Kasutage seda, kui kõik järgmised tingimused on täidetud:
+
+- eSIM-i profiil on loodud. Kui ei ole, kutsuge esmalt välja [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM toetab täiendamist: `withTopUp` on `true`. Seda näete paketil enne müüki ja eSIM-il pärast seda.
+- Teate eSIM-i väärtust `iccid`. See on lõpp-punktide `/apply` ja [`GET /api/esim`](/esims/esims) vastuses.
+
+Kui eSIM ei toeta täiendamist, müüge kliendile selle asemel uus eSIM.
+
+## Voog ülevaatlikult [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp on true?"}
+    B -- Ei --> X["Pakkuge uut eSIM-i"]
+    B -- Jah --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Kas pakette on?"}
+    D -- Ei --> X
+    D -- Jah --> E["POST /api/esim/order/topup"]
+    E --> F{"status on COMPLETED?"}
+    F -- Veel mitte --> G["Oodake, seejärel GET /api/esim/order"]
+    G --> F
+    F -- Jah --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Samm-sammult [#step-by-step-flow]
+
+### 1. Kontrollige, et eSIM toetab täiendamist [#step-1-verify-esim-eligibility]
+Kutsuge välja `GET /api/esim?iccid=...` ja kontrollige, et vastuses on `withTopUp` väärtusega `true`. Kui see on `false`, lõpetage siin: selle eSIM-i täienduse tellimus ebaõnnestub.
+
+### 2. Leidke ühilduvad täienduspaketid [#step-2-find-compatible-top-up-packages]
+Kutsuge välja `GET /api/esim/topup/packages?iccid=...`. See tagastab väljal `data` massiivina ainult need paketid, mida saab sellele eSIM-ile lisada. Tühi massiiv tähendab, et selle jaoks pole täiendust saadaval.
+
+| Päringuparameeter | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `iccid` | string | Jah | eSIM-i ICCID. |
+| `days` | number | Ei | Ainult paketid, mis kehtivad täpselt nii mitu päeva. |
+| `gbs` | number | Ei | Ainult paketid, millel on täpselt nii palju andmemahtu gigabaitides (GB). |
+| `isUnlimited` | boolean | Ei | Saatke `true`, et tagastada ainult piiramatu andmemahuga paketid. |
+| `packageId` | string | Ei | Ainult selle ID-ga pakett. |
+
+Näidake valikuid kliendile ja jätke meelde tema valitud `packageId`. Vastuse välju kirjeldatakse jaotises [eSIM-iga ühilduvate täienduste hankimine](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Esitage täienduse tellimus [#step-3-create-top-up-order]
+Kutsuge välja `POST /api/esim/order/topup` järgmiste väljadega:
+
+| Sisu väli | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `iccid` | string | Jah | Täiendatava eSIM-i ICCID. |
+| `packageId` | string | Jah | `packageId`, mille valisite 2. sammus. |
+| `referenceId` | string | Ei | Teie enda unikaalne ID selle tellimuse jaoks. Tungivalt soovitatav. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Tellimuse eest makstakse teie [konto saldost](/esims/balance). Täielikku vastust vt jaotisest [Täienduse tellimuse loomine](/esims/orders#create-top-up-order).
+
+### 4. Kinnitage tellimuse olek [#step-4-confirm-order-status]
+Kontrollige tellimuse vastuses välja `status`. Kui see on `COMPLETED`, minge 5. sammu juurde. Muul juhul oodake ja kutsuge välja `GET /api/esim/order?orderId=...` (või `?referenceId=...`), kuni see on nii, pikendades päringute vahelist ooteaega. [Tellimuste olekud](/esims/orders#order-statuses) on loetletud tellimuste lehel.
+
+### 5. Kinnitage uus maht [#step-5-confirm-updated-usage]
+Kutsuge välja `GET /api/esim/usage?iccid=...`, et kontrollida eSIM-i andmemahtu pärast täiendamist, ja teatage kliendile, et see on valmis. Jätke see samm vahele pakettide puhul, mille `withUsageCheck` on `false`, sest nende kasutus pole saadaval.
+
+## Vigade käsitlemine [#error-handling]
+| HTTP | Millal | Mida teha |
+| --- | --- | --- |
+| `400` | Kohustuslik väli, näiteks `iccid` või `packageId`, puudub. | Parandage päring. |
+| `401`, `403`, `404` | Juurdepääsuluba puudub, on keelatud, sellel pole õigust seda päringut teha või seda ei tuvastata. | Vt [Autentimine](/authentication#response-and-error-handling). |
+| `404` | Teie kontol pole selle ICCID-ga eSIM-i (teade: "eSIM not found..."). | Kontrollige ICCID-d. |
+| `409` | `referenceId` on juba kasutatud või teie saldo ei kata tellimust. | Kui `referenceId` on kasutatud, on tellimus juba olemas: otsige see üles, selle asemel et uuesti tellida. Kui saldo on väike, lisage raha. |
+| `500` | eSIM ei toeta täiendamist (teade: "eSIM topup is unavailable for this eSIM..."). | Ärge korrake. Pakkuge uut eSIM-i. |
+| `500` | Mis tahes muu sisemine viga. | Enne tellimuse kordamist otsige see üles väärtuse `referenceId` järgi, et te ei ostaks täiendust kaks korda. Seejärel korrake kasvava ooteajaga. |
+
+Vt [API vead](/errors) ja [Korduskatsed ja idempotentsus](/guides/retries-and-idempotency).
+
+## Seotud lõpp-punktid [#related-endpoints]
+- [eSIM-ide haldamine](/esims/esims): eSIM-i otsimine, kasutuse kontrollimine ja ühilduvate täienduste loetlemine.
+- [Tellimused](/esims/orders): täienduste tellimuste esitamine ja otsimine.
+- [eSIM API ülevaade](/esims/overview): kogu integratsioonivoog.

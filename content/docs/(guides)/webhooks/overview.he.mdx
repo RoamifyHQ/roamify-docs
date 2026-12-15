@@ -1,0 +1,153 @@
+---
+title: "סקירה כללית של Webhooks"
+sidebarTitle: "סקירה כללית"
+description: "קבלו התראות על אירועים מ-Roamify עבור שימוש ב-eSIM, שינויי סטטוס של eSIM, יתרת שותף, הזמנות של שותפים שיווקיים והחזרים כספיים."
+---
+
+Webhooks מאפשרים ל-Roamify לעדכן את המערכת שלכם כשמשהו קורה, כך שאינכם צריכים לתשאל את ה-API שוב ושוב. Roamify שולחת `POST` ב-HTTPS עם מטען JSON חתום אל כתובת ה-URL של ה-webhook שהגדרתם בלוח הבקרה של Roamify. קראו את הדף הזה כדי ללמוד איך מסירה עובדת ומה נקודת הקצה שלכם חייבת לעשות. לכל אירוע יש דף משלו תחת סוגים.
+
+## אירועים [#events]
+
+לכל מטען יש `event_category` ו-`event_type`. נתבו לפי שניהם.
+
+| אירוע | `event_category` | `event_type` | נשלח כאשר |
+| --- | --- | --- | --- |
+| [סטטוס eSIM](/webhooks/types/esim-status) | `esim` | `status` | הסטטוס של eSIM משתנה, למשל כשהוא מותקן או מופעל. |
+| [שימוש ב-eSIM](/webhooks/types/esim-usage) | `esim` | `usage` | כל 4 שעות עבור כל eSIM מופעל, וכשהשימוש בנתונים מגיע ל-25%, 50%, 75%, 90% ו-100%. |
+| [יתרת שותף](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | היתרה שלכם נמוכה, עסקה חורגת מהיתרה שלכם, או שאתם מוסיפים כספים. |
+| [הזמנות שותפים שיווקיים](/webhooks/types/affiliate-orders) | `affiliate` | `order` | מתבצעת הזמנה דרך קישורי השותף השיווקי שלכם. |
+| [החזר כספי](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | התמיכה של Roamify מקבלת החלטה לגבי אחת מבקשות ההחזר שלכם. |
+
+אנחנו מוסיפים אירועים עם הזמן. אשרו את הקבלה של כל `event_category` או `event_type` שה-handler שלכם אינו מזהה והתעלמו ממנו, במקום לדחות אותו.
+
+## איך מסירה עובדת [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as נקודת הקצה של ה-webhook שלכם
+    participant W as תהליך הרקע שלכם
+    Note over R: מתרחש אירוע
+    R->>E: POST של מטען JSON עם הכותרת X-Roamify-Signature
+    E->>E: חישוב מחדש של HMAC-SHA256 של הגוף הגולמי והשוואה
+    alt החתימה תואמת
+        E->>W: הכנסת האירוע לתור
+        E-->>R: 200 OK בתוך 3 שניות
+        W->>W: טיפול לפי event_category ו-event_type
+    else החתימה אינה תואמת
+        E-->>R: 401 והשלכת הבקשה
+    end
+```
+
+אם נקודת הקצה שלכם לא משיבה בתוך 3 שניות, Roamify שולחת את ה-webhook שוב עד 3 פעמים, במרווחים הולכים וגדלים. [אימות](/webhooks/verification) מסביר בפירוט את בדיקת החתימה ואת הניסיונות החוזרים.
+
+## דרישות חובה [#mandatory-requirements]
+
+נקודת הקצה של ה-webhook שלכם חייבת:
+
+- **להשתמש ב-HTTPS** עם תעודת SSL תקפה.
+- **לאמת את החתימה.** כל בקשה כוללת כותרת `X-Roamify-Signature`: ה-HMAC-SHA256 בקידוד hex של גוף הבקשה הגולמי, המחושב עם המפתח הסודי של ה-webhook שלכם. חשבו אותו מחדש ודחו את הבקשה אם הוא אינו תואם.
+- **להשיב במהירות.** החזירו `200 OK` בתוך 3 שניות, לפני כל עיבוד איטי.
+
+## handler לדוגמה [#sample-webhook-flow]
+
+ה-handlers המינימליים האלה מאמתים את החתימה, מאשרים את קבלת הבקשה ומשאירים את העבודה האמיתית למשימת רקע. קראו את הגוף כבתים גולמיים. אם תנתחו את ה-JSON ותבצעו לו סריאליזציה מחדש, הבתים עלולים להשתנות והחתימה לא תתאים.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## שיטות עבודה מומלצות [#recommended-practices]
+
+- **קודם לאשר, אחר כך לעבד.** הכניסו את האירוע לתור והחזירו `200 OK` מיד. בצעו כתיבות למסד הנתונים וקריאות לשירותים אחרים בתהליך רקע.
+- **צפו לחזרות.** מסירה חוזרת מגיעה עם אותו מטען, לכן הקפידו שהעיבוד שלכם יהיה אידמפוטנטי. אירועי החזר כספי כוללים [`event_id`](/webhooks/types/refund#handling-duplicates) שבו אפשר להשתמש כדי להשליך כפילויות.
+- **רשמו ביומן כל בקשה** ואת התגובה שלכם אליה, כדי שתוכלו לנפות באגים במסירות שנכשלו או נדחו.
+- **טפלו בשגיאות בתהליך הרקע.** תפסו, רשמו ביומן והתריעו על כשלי עיבוד שם, במקום להכשיל את בקשת ה-webhook.
+- **בדקו את מקרי הקצה:** חתימה שגויה, `event_type` לא מוכר, שירות המשך איטי ואותו אירוע שנמסר פעמיים.
+- **שמרו את הסוד בסוד.** אחסנו את המפתח הסודי של ה-webhook שלכם מחוץ לקוד, למשל במשתנה סביבה, ולעולם אל תרשמו אותו ביומן.

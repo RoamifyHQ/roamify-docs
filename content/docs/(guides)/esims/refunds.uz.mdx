@@ -1,0 +1,338 @@
+---
+title: "Pul qaytarish"
+sidebarTitle: "Pul qaytarish"
+description: "Buyurtmalaringizdagi eSIMlar uchun pul qaytarish soʻrovlarini yarating, ommaviy yarating, oling, roʻyxatini oling va bekor qiling. Pul faqat Roamify qoʻllab-quvvatlash xizmati soʻrovni tasdiqlagandan keyin qaytariladi."
+---
+
+eSIM uchun Roamifyʼdan pulingizni qaytarishni soʻrash uchun pul qaytarish soʻrovlaridan foydalaning, masalan, mijozingiz uni oʻrnata olmaganda yoki sayohat bekor qilinganda. Soʻrovni API yoki Partner Portal orqali yuborasiz, qarorni esa Roamify qoʻllab-quvvatlash xizmati qabul qiladi.
+
+<Callout type="idea">
+Bu soʻrovlarni API maʼlumotnomasida oʻz kirish tokeningiz bilan jonli sinab koʻring:
+
+- [Pul qaytarish soʻrovini yaratish](/api-reference/refunds/create-refund-request/)
+- [Pul qaytarish soʻrovlarini ommaviy yaratish](/api-reference/refunds/create-bulk-refund-requests/)
+- [Pul qaytarish soʻrovini olish](/api-reference/refunds/get-refund-request/)
+- [Pul qaytarish soʻrovlari roʻyxatini olish](/api-reference/refunds/list-refund-requests/)
+- [Pul qaytarish soʻrovini bekor qilish](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Pul qaytarish soʻrovlari qanday ishlaydi [#how-refund-requests-work]
+Pul qaytarish soʻrovi Roamify qoʻllab-quvvatlash xizmatidan buyurtmalaringizdan biridagi bitta eSIM uchun pulni qaytarishni soʻraydi. **Siz soʻrov yuborasiz, Roamify qoʻllab-quvvatlash xizmati uni koʻrib chiqadi va pul faqat qoʻllab-quvvatlash xizmati tasdiqlagandan keyin qaytariladi.** Soʻrov yuborishning oʻzi hech qachon pul oʻtkazmaydi va eSIMni bekor qilmaydi.
+
+```mermaid
+flowchart LR
+    S["Siz soʻrov yuborasiz"] --> P[PENDING]
+    P -->|Siz bekor qilasiz| C[CANCELLED]
+    P -->|Qoʻllab-quvvatlash tasdiqlaydi| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM oʻchirildi, pul qaytarildi"]
+    P -->|Qoʻllab-quvvatlash rad etadi| RJ["REJECTED, sabab bilan"]
+```
+
+- Har bir soʻrov boʻyicha qarorni Roamify qoʻllab-quvvatlash xizmati qabul qiladi. Allaqachon oʻrnatilgan yoki internet sarflangan eSIM uchun soʻrov darhol rad etilmaydi, balki koʻrib chiqish uchun qabul qilinadi.
+- Darhol rad etiladigan yagona soʻrov – puli **allaqachon qaytarilgan** eSIM uchun soʻrov (`422`).
+- eSIM **bir vaqtda faqat bitta ochiq soʻrovga** ega boʻlishi mumkin. Bitta soʻrov `PENDING` yoki `PROCESSING` holatida boʻlganda yuborilgan ikkinchi soʻrov `409` va ochiq soʻrovning `refundId` qiymati bilan rad etiladi.
+- Pul buyurtma qanday toʻlangan boʻlsa, xuddi shu usulda qaytariladi. Balansingizdan toʻlangan buyurtma uchun summa balansingizga qaytariladi.
+- Partner Portalda soʻrovlarni faqat **ADMIN** yoki **OPERATION** roliga ega jamoa aʼzolari yuborishi va bekor qilishi mumkin. Boshqa rollar ularni faqat kuzata oladi.
+
+Quyidagi har bir endpoint `Authorization: Bearer <token>` sarlavhasida kirish tokeningizni talab qiladi. [Autentifikatsiya](/authentication) sahifasiga qarang.
+
+<Callout type="info">
+Soʻrovni [Pul qaytarish soʻrovini olish](#get-a-refund-request) orqali kuzating yoki soʻrov boʻyicha pul qaytarilganda yoki u rad etilganda [pul qaytarish hodisasini](/webhooks/types/refund) olish uchun webhook URL manzilini sozlang.
+</Callout>
+
+## Partner Portalda pul qaytarishni soʻrash [#request-a-refund-in-the-partner-portal]
+Soʻrovlarni Roamify Partner Portalda ham yuborishingiz va kuzatishingiz mumkin. U API bilan bir xil qoidalarni qoʻllaydi.
+
+- **Inventory** (hali biriktirilmagan eSIMlar): eSIMda **Request refund** ni tanlang. eSIM ID toʻldirilgan yon panel ochiladi. Sababni tanlang, xohlasangiz izoh qoʻshing va yuboring.
+- **eSIMs**: eSIMda **View eSIM** ni oching va **Request refund** ni tanlang. ICCID toʻldirilgan panel ochiladi. Sababni tanlang va yuboring.
+- **Refund Requests**: barcha soʻrovlarni holati bilan roʻyxat qiladi. ICCID boʻyicha qidiring, kutilayotgan soʻrovni bekor qiling yoki uning tafsilotlarini oching. **New refund request** bir vaqtda 50 tagacha ICCID ni yoki hali ICCID ga ega boʻlmagan eSIM uchun bitta eSIM ID ni yuboradi.
+
+Sabab majburiy. Sabab `OTHER` boʻlganda kamida 10 belgidan iborat izoh ham majburiy.
+
+## Pul qaytarish soʻrovini yaratish [#create-a-refund-request]
+Bitta eSIM uchun pulni qaytarishni soʻrang.
+
+`POST /api/refund`
+
+| Nomi | Turi | Majburiy | Tavsif |
+| --- | --- | --- | --- |
+| `productType` | string | Ha | Puli qaytariladigan mahsulot. Hozircha faqat `esim` qoʻllab-quvvatlanadi; boshqa har qanday qiymat `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` qaytaradi. |
+| `iccid` | string | `iccid` va `esimId` dan biri | eSIMning ICCID raqami. eSIM ICCID ga ega boʻlgach, undan foydalaning. |
+| `esimId` | string | `iccid` va `esimId` dan biri | eSIMning ID raqami. Undan hali ICCID ga ega boʻlmagan eSIM uchun, masalan, hech qachon biriktirilmagan eSIM uchun foydalaning. |
+| `reason` | string | Ha | Pulni qaytarishni nima uchun soʻrayotganingiz. [Pul qaytarish sabablari](#refund-reasons) boʻlimiga qarang. |
+| `notes` | string | Faqat `reason` qiymati `OTHER` boʻlganda | Qoʻllab-quvvatlash jamoasi uchun erkin matn, 1000 belgigacha. `OTHER` bilan kamida 10 belgi. |
+
+`iccid` va `esimId` dan **faqat bittasini** yuboring.
+
+### Soʻrov namunasi [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Javob [#response]
+Yangi soʻrov `201` bilan javob beradi. `data` – [pul qaytarish soʻrovi obyekti](#the-refund-request-object) hamda uni qayerdan muntazam soʻrash kerakligini bildiruvchi `tracking` obyekti.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Pul qaytarish soʻrovlarini ommaviy yaratish [#create-refund-requests-in-bulk]
+Bitta chaqiruvda 20 tagacha eSIM uchun pulni qaytarishni soʻrang.
+
+`POST /api/refund/bulk`
+
+| Nomi | Turi | Majburiy | Tavsif |
+| --- | --- | --- | --- |
+| `productType` | string | Ha | Bitta soʻrovdagi kabi. U har bir yozuvga qoʻllaniladi. |
+| `refunds` | array | Ha | `1` dan `20` tagacha yozuv. Har bir yozuvda `iccid` va `esimId` dan faqat bittasi hamda `reason` va `notes` boʻladi, qoidalar [bitta soʻrovdagi](#create-a-refund-request) bilan bir xil. |
+
+<Callout type="warn">
+Yaroqsiz yozuv **butun chaqiruvni** `400` bilan muvaffaqiyatsiz qiladi va hech narsa yaratilmaydi. Yozuvni tuzating va chaqiruvni qayta yuboring. Yaroqli, lekin alohida rad etilgan yozuvlar (masalan, allaqachon ochiq soʻrovi bor eSIM) esa natijalarda koʻrsatiladi.
+</Callout>
+
+### Soʻrov namunasi [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Javob namunasi [#bulk-response]
+Chaqiruv `summary` va har bir yozuv uchun bitta natija bilan, siz yuborgan tartibda `200` javobini beradi. `refund` obyekti bu yerda qisqartirilgan; aslida u toʻliq [pul qaytarish soʻrovi obyekti](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Har bir natijaning `status` qiymati quyidagilardan biri:
+
+| Holat | Maʼnosi |
+| --- | --- |
+| `CREATED` | Soʻrov yaratildi. `refund` uni oʻz ichiga oladi. |
+| `FAILED` | Soʻrov rad etildi. `error` `code` va `message` ni hamda `reasons` (`REFUND_NOT_ELIGIBLE` uchun) yoki ochiq `refundId` (`REFUND_REQUEST_ALREADY_EXISTS` uchun) ni oʻz ichiga oladi. |
+| `DUPLICATE` | Xuddi shu `iccid` yoki `esimId` chaqiruvda avvalroq uchragan. Faqat birinchisi yaratiladi, `duplicateOf` esa saqlab qolingan yozuvning indeksi. |
+
+## Pul qaytarish soʻrovini olish [#get-a-refund-request]
+Bitta soʻrovni uning ID raqami yoki u tegishli boʻlgan eSIM boʻyicha oling.
+
+`GET /api/refund`
+
+Quyidagi query parametrlaridan **faqat bittasini** yuboring:
+
+| Nomi | Turi | Majburiy | Tavsif |
+| --- | --- | --- | --- |
+| `refundId` | string | Uchtasidan biri | Shu soʻrovni qaytaradi. |
+| `esimId` | string | Uchtasidan biri | Shu eSIM uchun eng yangi soʻrovni qaytaradi. |
+| `iccid` | string | Uchtasidan biri | Shu ICCID uchun eng yangi soʻrovni qaytaradi. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+U `{ "status": "success", "data": { ... } }` bilan `200` javobini beradi, bunda `data` – [pul qaytarish soʻrovi obyekti](#the-refund-request-object). Hech narsa mos kelmasa, `404` `REFUND_REQUEST_NOT_FOUND` javobini beradi.
+
+## Pul qaytarish soʻrovlari roʻyxatini olish [#list-refund-requests]
+Soʻrovlaringiz roʻyxatini eng yangisidan boshlab oling.
+
+`GET /api/refunds`
+
+Barcha query parametrlari ixtiyoriy:
+
+| Nomi | Turi | Majburiy | Tavsif |
+| --- | --- | --- | --- |
+| `status` | string | Yoʻq | Faqat shu [holatdagi](#refund-statuses) soʻrovlar. |
+| `iccid` | string | Yoʻq | Faqat shu eSIM uchun soʻrovlar. `iccid` va `esimId` dan koʻpi bilan bittasini yuboring. |
+| `esimId` | string | Yoʻq | Faqat shu eSIM uchun soʻrovlar. |
+| `limit` | number | Yoʻq | Sahifa hajmi, `1` dan `100` gacha. |
+| `cursor` | string | Yoʻq | Oldingi sahifaning `nextCursor` qiymati. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` [pul qaytarish soʻrovi obyektlarini](#the-refund-request-object) oʻz ichiga oladi, bu yerda qisqartirilgan:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+`nextCursor` qiymati `null` boʻlmasa, keyingi sahifani olish uchun uni `cursor` sifatida qaytarib yuboring.
+
+## Pul qaytarish soʻrovini bekor qilish [#cancel-a-refund-request]
+Qoʻllab-quvvatlash xizmati hali koʻrib chiqmagan soʻrovni qaytarib oling.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Nomi | Turi | Majburiy | Tavsif |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Ha | Bekor qilinadigan soʻrov. |
+
+Faqat `PENDING` holatidagi soʻrovni bekor qilish mumkin. Qoʻllab-quvvatlash xizmati u boʻyicha harakat qilgach, chaqiruv `409` `REFUND_INVALID_STATUS` javobini beradi.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+U `{ "status": "success", "data": { ... } }` bilan `200` javobini beradi, bunda `data` – `status` qiymati `CANCELLED` boʻlgan bekor qilingan soʻrov. Shundan soʻng oʻsha eSIM uchun yangi soʻrov yuborishingiz mumkin.
+
+## Pul qaytarish soʻrovi obyekti [#the-refund-request-object]
+| Maydon | Turi | Tavsif |
+| --- | --- | --- |
+| `refundId` | string | Soʻrovning ID raqami. |
+| `status` | string | [Pul qaytarish holatlari](#refund-statuses) boʻlimiga qarang. |
+| `productType` | string | Hozircha har doim `esim`. |
+| `item` | object | eSIM: `esimId` va `orderId`, shuningdek, maʼlum boʻlganda `iccid` (eSIM unga ega boʻlgach), `referenceId`, `countryName` va `optionName`. |
+| `reason` | string | [Pul qaytarish sabablari](#refund-reasons) boʻlimiga qarang. |
+| `notes` | string | Izohlaringiz. |
+| `amount` | number \| null | Qaytarilgan summa, `currency` da. Soʻrov `REFUNDED` holatiga oʻtguncha `null`. |
+| `currency` | string \| null | `amount` valyutasi. |
+| `balanceCreditUsd` | number \| null | Balansingizdan toʻlangan buyurtmalar uchun balansingizga USD da qaytarilgan summa. |
+| `transaction` | object \| null | Toʻlovni qaytarish operatsiyasi: `id`, `paymentMethod`, `paymentStatus` va `refundedAt`. |
+| `rejectionReason` | string \| null | Qoʻllab-quvvatlash xizmati uni nima uchun rad etgani: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` yoki `OTHER`. |
+| `rejectionNote` | string \| null | Qoʻllab-quvvatlash xizmatining izohi, berilgan boʻlsa. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Soniyalardagi Unix timestamplar. |
+| `history` | array | Soʻrov oʻtgan barcha holatlar, `{ status, at }` koʻrinishida. |
+
+## Pul qaytarish sabablari [#refund-reasons]
+| Sabab | Qachon foydalanish kerak |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIMni qurilmaga oʻrnatib yoki faollashtirib boʻlmadi. |
+| `NO_CONNECTIVITY` | eSIM oʻrnatilgan, lekin manzilda internet aloqasi yoʻq. |
+| `WRONG_PACKAGE` | Notoʻgʻri yoʻnalish yoki internet tarifi sotib olingan. |
+| `DUPLICATE_PURCHASE` | eSIM xato tufayli bir necha marta sotib olingan. |
+| `TRIP_CANCELLED` | Sayohat bekor qilingan yoki oʻzgartirilgan. |
+| `DEVICE_NOT_COMPATIBLE` | Mijozning qurilmasi eSIMni qoʻllab-quvvatlamaydi yoki bloklangan. |
+| `CUSTOMER_REQUEST` | Mijoz fikridan qaytdi. |
+| `OTHER` | Boshqa har qanday holat. Kamida 10 belgidan iborat `notes` majburiy. |
+
+## Pul qaytarish holatlari [#refund-statuses]
+| Holat | Maʼnosi |
+| --- | --- |
+| `PENDING` | Yuborilgan. Roamify qoʻllab-quvvatlash xizmati hali u boʻyicha harakat qilmagan. Uni bekor qilishingiz mumkin. |
+| `PROCESSING` | Tasdiqlangan. Pul qaytarish jarayonda. |
+| `REFUNDED` | Pul qaytarish yakunlangan va eSIM oʻchirilgan. |
+| `REJECTED` | Qoʻllab-quvvatlash xizmati soʻrovni rad etgan. `rejectionReason` va `rejectionNote` ga qarang. |
+| `CANCELLED` | Siz soʻrovni koʻrib chiqilishidan oldin bekor qilgansiz. |
+
+## Xatolar [#errors]
+Har bir pul qaytarish xatosi `{ "message": "...", "status": "failed", "code": "..." }` koʻrinishida boʻladi, shuning uchun mantiqni `code` ga qarab tarmoqlashingiz mumkin.
+
+| HTTP | `code` | Maʼnosi |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parametr yoʻq yoki yaroqsiz yoki tana yaroqli JSON emas. Masalan, `iccid` va `esimId` ning ikkalasi ham yoki hech biri berilmagan, ommaviy soʻrovda 20 tadan ortiq yozuv bor yoki `limit` yaroqsiz. |
+| `400` | `REFUND_INVALID_REASON` | `reason` [qoʻllab-quvvatlanadigan sabablardan](#refund-reasons) biri emas. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` qiymati `OTHER`, lekin kamida 10 belgidan iborat `notes` berilmagan. |
+| `404` | `ESIM_NOT_FOUND` | Hisobingizdagi hech bir eSIM bunday `iccid` yoki `esimId` ga ega emas. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | `refundId`, `esimId` yoki `iccid` ga mos soʻrov yoʻq. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIMda allaqachon ochiq soʻrov bor. Tana uning `refundId` qiymatini oʻz ichiga oladi. |
+| `409` | `REFUND_INVALID_STATUS` | Faqat `PENDING` holatidagi soʻrovni bekor qilish mumkin. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM uchun pulni qaytarib boʻlmaydi. `reasons` sabablarini sanab oʻtadi, masalan, `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Faqat `esim` qoʻllab-quvvatlanadi. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Vaqtinchalik nosozlik. Keyinroq qayta urinib koʻring. |
+
+Autentifikatsiya xatolari ham `code` ga ega: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` va `429` `API_KEY_USAGE_EXCEEDED`. [Autentifikatsiya](/authentication) sahifasiga qarang.

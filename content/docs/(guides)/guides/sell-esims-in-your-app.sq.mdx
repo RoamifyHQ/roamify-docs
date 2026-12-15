@@ -1,0 +1,87 @@
+---
+title: "Si të shisni eSIM në aplikacionin tuaj"
+sidebarTitle: "Shisni eSIM në aplikacionin tuaj"
+description: "Udhëzues hap pas hapi për të shitur eSIM udhëtimi në aplikacionin tuaj me Roamify API: gjeni një paketë, porositni, gjeneroni profilin, ndajeni dhe ndiqni përdorimin."
+---
+
+Ky udhëzues ju çon në rrugën më të shkurtër nga një token aksesi te një eSIM që klienti juaj mund ta instalojë. Ai përdor të njëjtat endpoint-e si faqet e referencës, prandaj ndiqni lidhjet për çdo fushë dhe përgjigje.
+
+```mermaid
+sequenceDiagram
+    participant App as Aplikacioni juaj
+    participant API as Roamify API
+    participant C as Klienti
+    App->>API: GET /api/esim/packages
+    API-->>App: Paketat
+    App->>API: POST /api/esim/order
+    API-->>App: Porosia me një esimId për çdo eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Profili eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: Lidhja e instalimit dhe kodi i aksesit
+    App->>C: Dërgoni lidhjen e instalimit
+    API--)App: Webhook-et për statusin dhe përdorimin
+```
+
+## Përpara se të filloni [#before-you-start]
+
+1. Regjistrohuni në [Roamify Partner Portal](https://partner.getroamify.com/sign-up) dhe kopjoni token-in tuaj të aksesit nga **API Keys** (Partner Portal e quan atë API Key).
+2. Ndërtoni mbi mjedisin e zhvillimit, `https://api-dev.getroamify.com`. Kaloni te `https://api.getroamify.com` kur të dilni live.
+3. Dërgoni `Authorization: Bearer <token>` në çdo kërkesë. Shihni [Autentifikimi](/authentication).
+
+## 1. Gjeni paketën [#1-find-the-package]
+
+Thërrisni [`GET /api/esim/countries`](/esims/countries) për të listuar destinacionet që mund të shisni. Pastaj kërkoni te [`GET /api/esim/packages`](/esims/packages), duke kaluar një `name` të kthyer si `country` ose një `code` të kthyer si `countryCode`.
+
+Paketat janë të faqosura: kaloni `page` dhe `pageSize`, dhe përsëritni kur ju nevojitet i gjithë katalogu. Mund të filtroni edhe sipas `geography`, `days`, `gbs` dhe `isUnlimited`. Ruani `packageId` e paketës që zgjedh klienti juaj.
+
+Për të shfaqur çmimet në monedhën e klientit tuaj, përdorni [API-në e kurseve të këmbimit](/exchange-rates/overview).
+
+## 2. Bëni porosinë [#2-place-the-order]
+
+Mund të porositni në dy mënyra. Të dyja marrin një varg `items` me `{ packageId, quantity }` dhe një `referenceId` opsionale tuajën.
+
+| | Porosia, pastaj aplikimi | Porosia e menjëhershme |
+| --- | --- | --- |
+| Endpoint-i | `POST /api/esim/order`, pastaj `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Thirrjet | Dy | Një: përgjigja i përmban tashmë eSIM-et |
+| Përdoreni kur | Dëshironi ta gjeneroni eSIM-in më vonë, ose paketa kërkon një datë udhëtimi | Dëshironi eSIM-in menjëherë |
+| Shënime | Kthen `esimId` e çdo eSIM-i, të cilin ia kaloni `/apply` | Vendosni një timeout në klient prej të paktën 60 sekondash, sepse koha e përmbushjes ndryshon sipas asaj që porositni |
+
+Porositë paguhen nga bilanci juaj si partner. Kontrollojeni me [`GET /api/balance`](/esims/balance) ose abonohuni te [webhook-et e bilancit të partnerit](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Dërgoni një `referenceId` me çdo porosi. Ajo duhet të jetë unike midis porosive tuaja (një përsëritje kthen `409`) dhe mund ta kërkoni porosinë me `GET /api/esim/order?referenceId=...`. Nëse një kërkesë skadon, kërkojeni porosinë përpara se ta dërgoni përsëri. Shihni [Ripërpjekjet dhe idempotenca](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Gjeneroni profilin eSIM [#3-generate-the-esim-profile]
+
+Kapërceni këtë hap nëse përdorët porosinë e menjëhershme.
+
+Përndryshe, thërrisni [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) me `esimId` nga artikujt e porosisë, ose me `referenceId` e porosisë për të gjeneruar të gjitha eSIM-et e saj njëherësh. Përgjigja përmban profilin eSIM.
+
+Nëse paketa kërkon një datë udhëtimi (`requirements.travelDate` është `true`), dërgoni edhe `startDate` si `YYYY-MM-DD`. Porosia e menjëhershme nuk mund të marrë `startDate`, prandaj për këto paketa përdorni porosinë dhe pastaj aplikimin. Nëse megjithatë e porositni një të tillë menjëherë, porosia krijohet gjithsesi: përgjigja `400` mban një objekt `recovery` me `orderId` dhe `referenceId`, dhe ju e përfundoni me `POST /api/esim/apply`.
+
+## 4. Jepini klientit eSIM-in [#4-give-the-customer-the-esim]
+
+Krijoni një lidhje instalimi me [`POST /api/esim/link`](/esims/esims-link) dhe dërgojani klientit tuaj. Përgjigja përfshin lidhjen, një kod aksesi dhe një URL të gatshme për ndarje në WhatsApp.
+
+Për të kontrolluar nëse telefoni i klientit tuaj mbështet eSIM, përdorni [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Ndiqni përdorimin dhe rimbushni [#5-track-usage-and-top-up]
+
+Lexoni të dhënat e mbetura me `GET /api/esim/usage?iccid=...` dhe një ndarje ditë pas dite me `GET /api/esim/usage/details?iccid=...`. Shihni [eSIM-et](/esims/esims).
+
+Kur klienti juaj ka nevojë për më shumë të dhëna, ndiqni [procesin e rimbushjes](/esims/topup-flow). Rimbushja funksionon vetëm për eSIM-et që e mbështesin (`withTopUp` është `true`).
+
+## 6. Dëgjoni për ngjarje [#6-listen-for-events]
+
+Në vend që të pyesni periodikisht, konfiguroni një URL webhook dhe lëreni Roamify t'ju njoftojë. Roamify dërgon ngjarje të nënshkruara për [statusin e eSIM-it](/webhooks/types/esim-status), [përdorimin e eSIM-it](/webhooks/types/esim-usage), [bilancin e partnerit](/webhooks/types/partner-balance), [porositë e afiliatëve](/webhooks/types/affiliate-orders) dhe [rimbursimet](/webhooks/types/refund). Shihni [Webhook-et](/webhooks/overview).
+
+Verifikoni çdo kërkesë me header-in `X-Roamify-Signature` (HMAC-SHA256) dhe përgjigjuni me `200 OK` brenda 3 sekondash. Shihni [Verifikimi i webhook-eve](/webhooks/verification).
+
+## Nëse diçka shkon keq [#if-something-goes-wrong]
+
+- Kërkoni statusin dhe mesazhin te [Gabimet e API-së](/errors).
+- Nëse klienti juaj nuk mund ta përdorë eSIM-in, paraqitni një [kërkesë rimbursimi](/esims/refunds). Mbështetja e Roamify e shqyrton dhe rimbursimi ndodh vetëm pas miratimit.
+- Për çdo gjë tjetër, shkruani në [support@getroamify.com](mailto:support@getroamify.com) ose shihni [Pyetjet e shpeshta](/faq).

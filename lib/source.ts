@@ -7,6 +7,7 @@ import { defineDocs } from 'fumadocs-mdx/macro';
 import { z } from 'zod';
 import { openapi } from './openapi';
 import { apiReferencePageName } from './openapi-names';
+import { defaultLanguage, i18n } from './i18n';
 import { apiReferenceFolder } from './shared';
 
 const docs = defineDocs({
@@ -70,8 +71,42 @@ export const source = loader(
   },
   {
     baseUrl: '/',
+    i18n,
     plugins: [lucideIconsPlugin(), openapi.loaderPlugin(), sidebarTitlePlugin()],
   },
 );
 
 export type DocsPage = ReturnType<typeof source.getPages>[number];
+
+/**
+ * True for an English page and for a real translation (`page.<lang>.mdx`). False for the English
+ * copy that stands in for a page with no translation: the loader lists one in every language, with
+ * the English file's path and data.
+ *
+ * The OpenAPI pages come in with the shared locale `$`, but the loader copies them into each
+ * language's storage and gives every page object that language as its `locale`, so `$` never
+ * reaches here. They count as English pages, and as stand-ins elsewhere, because the API
+ * reference is not translated.
+ */
+export function isTranslated(page: { locale?: string; path: string }): boolean {
+  if (!page.locale || page.locale === defaultLanguage) return true;
+  return page.path.endsWith(`.${page.locale}.mdx`) || page.path.endsWith(`.${page.locale}.md`);
+}
+
+/** The English pages: what the .md copies, llms.txt, the sitemap, MCP and OG images are built from. */
+export function englishPages(): DocsPage[] {
+  return source.getPages(defaultLanguage);
+}
+
+/** English pages plus every real translation, no stand-in copies. */
+export function realPages(): DocsPage[] {
+  return source.getPages().filter(isTranslated);
+}
+
+/** The languages with a real translation of the page at `slugs`, English first. */
+export function translationsOf(slugs: string[]): string[] {
+  return i18n.languages.filter((lang) => {
+    const page = source.getPage(slugs, lang);
+    return page !== undefined && isTranslated(page);
+  });
+}

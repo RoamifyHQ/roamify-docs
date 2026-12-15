@@ -1,0 +1,153 @@
+---
+title: "Mga error ng API"
+description: "Mga error ng Roamify API ayon sa HTTP status at module: mga format ng response, mga error sa authentication, eSIM order, refund, voucher at insurance, at kung alin ang dapat i-retry."
+---
+
+Pinagsasama-sama ng pahinang ito ang mga error ng Roamify API sa iisang lugar, nakapangkat ayon sa module. Gamitin ito para hanapin ang error na natanggap mo at pagpasyahan kung ano ang susunod na gagawin. Nakalista rin sa bawat pahina ng module ang mga error nito katabi ng mga endpoint nito.
+
+## Pagbasa ng error [#reading-an-error]
+
+Bawat error ay may HTTP status code sa saklaw na `4xx` o `5xx`. Ibatay muna ang iyong logic sa status at ituring ang mensahe bilang tekstong para sa tao. May isa sa tatlong anyo ang body:
+
+| Anyo | Kailan | Halimbawa |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Karamihan ng error. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Bawat error sa mga [refund endpoint](/esims/refunds#errors). Ibatay ang logic sa `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Pumalya ang validation ng isang query parameter o body field bago tumakbo ang endpoint (`400`), o isang hindi inaasahang error sa server (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Sinipi nang eksakto ang mga mensahe sa mga talahanayan sa ibaba ayon sa pagpapadala ng API, kasama ang mga typo nito.
+
+## Aling mga error ang dapat i-retry [#which-errors-to-retry]
+
+| HTTP | Ano ang ibig sabihin | Ano ang gagawin |
+| --- | --- | --- |
+| `400`, `404`, `422` | May mali sa mismong request. | Ayusin ang request. Kapag ipinadala itong muli nang walang binago, parehong error ang ibabalik. |
+| `401`, `403` | Wala, invalid o hindi pinapayagan ang token na gawin ito. | Ayusin ang token o hilingin sa support na i-enable ang feature. Tingnan ang [Mga error sa authentication](#authentication-errors). |
+| `409` | Nasa estado ang resource na sumasalungat sa request, halimbawa isang `referenceId` na nagamit na. | Basahin ang mensahe bago ka mag-retry. Madalas itong nangangahulugang nagtagumpay na ang naunang pagtatangka. |
+| `429` | Naabot mo ang isang usage o rate limit. | Maghintay, saka mag-retry nang may backoff. |
+| `500`, `503` | Pansamantalang pagpalya sa panig ng Roamify. | Mag-retry nang may backoff, at makipag-ugnayan sa support kung magpatuloy ito. |
+| `502` | Sa `POST /api/insurance/apply` lang: pumalya ang pag-isyu ng policy. | Sinasabi ng mensahe kung susubukang muli mamaya o ive-verify ang mga detalye ng manlalakbay. Tingnan ang policy bago ka mag-retry. |
+
+Ang pag-retry ng request na lumilikha ng isang bagay ay maaaring lumikha nito nang dalawang beses. Basahin ang [Mga retry at idempotency](/guides/retries-and-idempotency) bago mo i-retry ang isang order, isang voucher batch o isang insurance policy.
+
+## Mga error sa authentication [#authentication-errors]
+
+Maaaring manggaling ang mga ito sa anumang endpoint na nangangailangan ng authentication. Tingnan ang [Authentication](/authentication#response-and-error-handling).
+
+| HTTP | Mensahe | Ano ang gagawin |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Ipadala ang `Authorization: Bearer <token>`. Wala o mali ang anyo ng header, o naka-disable ang token. |
+| `404` | API key not found, please make sure you have provided a valid API key | Hindi kilala ang token. Tingnan kung may typo, at gamitin ang kasalukuyang token: agad na humihinto sa paggana ang na-rotate na token. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Valid ang token pero hindi pinapayagang gamitin ang endpoint na ito. Makipag-ugnayan sa support kung dapat itong payagan. |
+| `429` | API key usage exceeded or rate limited, please try again later | Maghintay, saka mag-retry nang may backoff. |
+
+## Mga error sa eSIM order [#esim-order-errors]
+
+Mula sa [Mga order](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` at `GET /api/esim/order`.
+
+| HTTP | Mensahe |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Galing sa instant order ang error sa petsa ng pagsisimula ng biyahe, dahil hindi ito tumatanggap ng `startDate`. Nagawa na ang order sa puntong iyon, kaya may kasama ring `recovery` object ang response na may `orderId`, `referenceId` at isang pahiwatig. Buuin ang eSIM gamit ang [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) at isang `startDate` sa halip na mag-order muli.
+
+## Mga error sa refund [#refund-errors]
+
+Mula sa [Mga refund](/esims/refunds#errors). Ibatay ang logic sa `code`.
+
+| HTTP | `code` | Kahulugan |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Wala o invalid ang isang parameter. Halimbawa, parehong naroon o parehong wala ang `iccid` at `esimId`, higit sa 20 bulk entry, o isang invalid na `limit`. |
+| `400` | `REFUND_INVALID_REASON` | Hindi isa sa mga suportadong dahilan ang `reason`. |
+| `400` | `REFUND_NOTES_REQUIRED` | `OTHER` ang `reason` nang walang `notes` na may hindi bababa sa 10 character. |
+| `404` | `ESIM_NOT_FOUND` | Walang eSIM sa iyong account na may ganoong `iccid` o `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Walang request na tumutugma sa `refundId`, `esimId` o `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | May bukas na request na ang eSIM. Dala ng body ang `refundId` nito. |
+| `409` | `REFUND_INVALID_STATUS` | Isang `PENDING` na request lang ang maaaring kanselahin. |
+| `422` | `REFUND_NOT_ELIGIBLE` | Hindi maaaring i-refund ang eSIM. Inililista ng `reasons` kung bakit, halimbawa `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | `esim` lang ang suportado. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Pansamantalang pagpalya. Subukang muli mamaya. |
+
+May `code` din ang mga error sa authentication sa mga refund endpoint: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` o `API_KEY_USAGE_EXCEEDED`.
+
+## Mga error sa voucher [#voucher-errors]
+
+Mula sa [Mga voucher](/esims/vouchers). Ina-enable ang mga voucher endpoint kada access token para sa mga piling partner.
+
+| HTTP | Mensahe | Mga endpoint |
+| --- | --- | --- |
+| `400` | "packageId" is required | Gumawa ng mga voucher |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Gumawa ng mga voucher |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Gumawa ng mga voucher |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Ilista ang mga voucher |
+| `400` | "limit" must be greater than or equal to 1 | Ilista ang mga voucher |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Lahat ng voucher endpoint |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Lahat ng voucher endpoint |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Gumawa ng mga voucher |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Kunin, kunin ayon sa code, bawiin |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Gumawa ng mga voucher |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Bawiin |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Bawiin |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Lahat ng voucher endpoint |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Gumawa ng mga voucher |
+
+Mga validation error ang mga mensaheng `400` na nasa panipi, kaya dumarating ang mga ito sa isang `error` field. Ang voucher na pag-aari ng ibang partner ay nagbabalik ng `404`, hindi `403`.
+
+## Mga error sa insurance [#insurance-errors]
+
+Mula sa [Mga insurance order](/insurance/orders#errors), [mga policy](/insurance/policies#errors) at [mga package](/insurance/packages#errors). Available ang insurance sa mga manlalakbay na mamamayan o residente ng Saudi Arabia.
+
+### Mga order [#orders]
+
+| HTTP | Mensahe |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Ang ID ng eSIM order ay nagbabalik ng `404` sa insurance order endpoint, kahit na umiiral ang order.
+
+### Pag-apply at pagbasa ng mga policy [#applying-and-reading-policies]
+
+| HTTP | Mensahe |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Ang policy na pag-aari ng ibang partner ay nagbabalik ng `404`, hindi `403`.
+
+### Mga package [#packages]
+
+| HTTP | Mensahe |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

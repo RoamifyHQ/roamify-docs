@@ -1,0 +1,455 @@
+---
+title: "Страховые полисы"
+sidebarTitle: "Полисы"
+description: "Оформите зарезервированный страховой полис на конкретного путешественника, а затем получите один полис или список ваших полисов и их статусов."
+---
+
+Используйте эти эндпоинты после того, как [оформите страховой заказ](/insurance/orders#create-insurance-order). Заказ возвращает по одному `policyId` на каждый зарезервированный полис. Оформите каждый из них, передав данные путешественника, а затем получите полис, чтобы передать клиенту документ полиса.
+
+<Callout type="idea">
+Попробуйте эти запросы в справочнике API со своим токеном доступа:
+
+- [Оформление страховки](/api-reference/insurance/apply-insurance/)
+- [Получение страхового полиса](/api-reference/insurance/get-insurance-policy/)
+- [Получение страховых полисов](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Условия: только для граждан и резидентов Саудовской Аравии.** Страховые пакеты можно продавать только путешественникам, которые являются гражданами или резидентами Саудовской Аравии. Валидация Roamify намеренно мягче правил любого отдельного провайдера, поэтому неподходящий путешественник может пройти валидацию здесь, но получить отказ провайдера при оформлении полиса.
+</Callout>
+
+## Оформление страховки [#apply-insurance]
+
+Оформляет зарезервированный полис на конкретного путешественника. Именно на этом шаге создаётся сам страховой полис.
+
+`POST /api/insurance/apply`
+
+**Аутентификация:** токен доступа в заголовке `Authorization: Bearer`. См. [Аутентификация](/authentication).
+
+### Параметры [#parameters]
+
+Передайте тело в формате JSON. Все даты указываются в формате `DD/MM/YYYY`.
+
+| Имя | Тип | Обязательный | Описание |
+| --- | --- | --- | --- |
+| `policyId` | string | Да | ID зарезервированного полиса из `items` ответа [`POST /api/insurance/order`](/insurance/orders#create-insurance-order). |
+| `startDate` | string | Да | Первый день покрытия. |
+| `endDate` | string | Да | Последний день покрытия. |
+| `mobile` | string | Да | Мобильный номер путешественника. |
+| `email` | string | Да | Адрес электронной почты путешественника. |
+| `insurer` | object | Да | Застрахованный путешественник. |
+| `insurer.firstName` | string | Да | Имя путешественника. |
+| `insurer.lastName` | string | Да | Фамилия путешественника. |
+| `insurer.nationality` | string | Да | Гражданство путешественника. |
+| `insurer.dateOfBirth` | string | Если требуется пакетом | Дата рождения путешественника. |
+| `insurer.idNumber` | string | Если требуется пакетом | Идентификационный номер путешественника. |
+| `insurer.passportNumber` | string | Если требуется пакетом | Номер паспорта путешественника. |
+
+### Какие поля путешественника обязательны [#which-traveller-fields-are-required]
+
+Заказанный пакет определяет с помощью флагов `requirements`, обязательны ли `dateOfBirth`, `idNumber`, `passportNumber` и `mobile`. Флаги копируются в полис при оформлении заказа. Получите их из [`GET /api/insurance/packages`](/insurance/packages#requirements) перед созданием формы оформления заказа или из [`GET /api/insurance/policy`](#get-insurance-policy) для уже имеющегося полиса.
+
+| Флаг `requirements` | Поле, к которому относится | Если `true` |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | Необходимо передать |
+| `idNumber` | `insurer.idNumber` | Необходимо передать |
+| `passportNumber` | `insurer.passportNumber` | Необходимо передать |
+| `phoneNumber` | `mobile` | Необходимо передать |
+
+Поле, которое пакет не запрашивает, игнорируется. Поле, которое пакет запрашивает, должно присутствовать и иметь корректный формат.
+
+<Callout type="warn">
+`mobile` и `email` обязательны при **каждом** вызове apply, независимо от флагов `requirements`. Провайдеру нужен способ связаться с путешественником, чтобы оформить полис.
+</Callout>
+
+### Правила валидации [#validation-rules]
+
+| Поле | Правило |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, не раньше чем через 1 день. Покрытие не может начинаться сегодня. Даты сравниваются в UTC. |
+| `endDate` | `DD/MM/YYYY`, строго позже `startDate` и в пределах `day` заказанного пакета. |
+| `mobile` | От 8 до 15 цифр в международном формате, без ведущего `+`. Например, `966512345678`. |
+| `email` | Действительный адрес электронной почты. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, в прошлом и не более 120 лет назад. |
+| `insurer.idNumber` | От 5 до 20 букв или цифр. |
+| `insurer.passportNumber` | От 5 до 20 букв или цифр. |
+
+API останавливается на первой найденной проблеме, поэтому в запросе с несколькими ошибками они сообщаются по одной.
+
+<Callout type="info">
+Эти правила намеренно шире того, что принимает любой отдельный провайдер. Например, текущий провайдер для Саудовской Аравии принимает только 10-значный саудовский ID и мобильный номер с префиксом `966` и сам проверяет это при оформлении. Прохождение валидации Roamify не гарантирует, что провайдер оформит полис.
+</Callout>
+
+### Пример запроса [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Пример ответа [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+Ответы с полисами никогда не возвращают персональные данные путешественника. Переданные вами идентификационный номер, номер паспорта, дата рождения, гражданство, мобильный номер и адрес электронной почты не возвращаются. Вы получаете только `insurerName` и оформленный документ полиса.
+</Callout>
+
+### Поля ответа [#response-fields]
+
+Все три эндпоинта на этой странице возвращают полисы в таком формате.
+
+| Поле | Тип | Описание |
+| --- | --- | --- |
+| `policyId` | string | ID полиса. |
+| `orderId` | string | ID заказа, которым зарезервирован полис. |
+| `packageId` | string | ID страхового пакета. |
+| `package` | string | Отображаемое название пакета. |
+| `countryName` | string | Страна, для которой предназначен полис. |
+| `type` | string | Тип услуги. Всегда `insurance`. |
+| `status` | string | Статус полиса. См. [Статусы полиса](#policy-statuses). |
+| `startDate` | string | Дата начала покрытия, `DD/MM/YYYY`. Пусто до вызова apply. |
+| `endDate` | string | Дата окончания покрытия, `DD/MM/YYYY`. Пусто до вызова apply. |
+| `insurerName` | string | Полное имя застрахованного путешественника. Пусто до вызова apply. |
+| `requirements` | object | Поля путешественника, которые требует пакет этого полиса. См. [Какие поля путешественника обязательны](#which-traveller-fields-are-required). |
+| `coverage` | object | Сводка покрытия: `insuredType`, `day` и `benefits`. |
+| `policy` | object или null | Оформленный документ полиса или `null`, пока провайдер его не оформил. |
+| `policy.policyNo` | string | Номер полиса провайдера. |
+| `policy.policyIssuanceDate` | string | Дата оформления полиса провайдером. |
+| `policy.policyLink` | string | Ссылка на документ полиса. Передайте её клиенту. |
+| `createdAt` | number | Unix-время резервирования полиса. |
+| `updatedAt` | number | Unix-время последнего обновления полиса. |
+| `expiredAt` | number | Unix-время окончания покрытия или `-1`, если оно ещё не задано. |
+
+### Ошибки [#errors]
+
+| HTTP-статус | Сообщение |
+| --- | --- |
+| `400` | Сообщение о проверке запроса в поле `error`, например `"mobile" is required` или `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Ошибки аутентификации (`401`, `403`) перечислены в разделе [Ошибки API](/errors#authentication-errors).
+
+### Если вызов apply завершился ошибкой [#when-an-apply-call-fails]
+
+Оформление полиса не идемпотентно, поэтому никогда не повторяйте `POST /api/insurance/apply` вслепую. Полис в статусе `ISSUED`, `ACTIVE` или `EXPIRED` возвращает `409`. Проверьте код статуса и сообщение, а также состояние полиса через [`GET /api/insurance/policy`](#get-insurance-policy), прежде чем пробовать снова.
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Код статуса}
+    B -->|200| C["Передайте клиенту policy.policyLink"]
+    B -->|400| D[Исправьте данные путешественника и повторите apply]
+    B -->|"409: оформляется"| E["Опрашивайте GET /api/insurance/policy"]
+    E -->|policy заполнен| C
+    B -->|"409: уже оформлен"| F["Получите его через GET /api/insurance/policy"]
+    B -->|502| G["Проверьте GET /api/insurance/policy, затем повторите запрос или обратитесь в поддержку"]
+```
+
+О том, как это сочетается с остальным API, см. [Повторные запросы и идемпотентность](/guides/retries-and-idempotency).
+
+## Получение страхового полиса [#get-insurance-policy]
+
+Получите один полис: его статус, `requirements` и документ полиса после оформления.
+
+`GET /api/insurance/policy`
+
+**Аутентификация:** токен доступа в заголовке `Authorization: Bearer`. См. [Аутентификация](/authentication).
+
+### Параметры [#parameters-1]
+
+| Имя | Тип | Обязательный | Описание |
+| --- | --- | --- | --- |
+| `policyId` | string | Да | ID полиса. |
+
+Используйте этот эндпоинт, чтобы получить `requirements` уже имеющегося полиса и опрашивать готовность документа полиса после ответа `409` о том, что оформление выполняется.
+
+### Пример запроса [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Пример ответа [#sample-response-1]
+
+Этот полис зарезервирован, но ещё не оформлен, поэтому его поля путешественника пусты, а `policy` равен `null`. Поля те же, что и в разделе [Поля ответа](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Ошибки [#errors-1]
+
+| HTTP-статус | Сообщение |
+| --- | --- |
+| `400` | Сообщение о проверке запроса в поле `error`, например `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+Полис, принадлежащий другому партнёру, возвращает `404`, а не `403`.
+</Callout>
+
+## Получение страховых полисов [#get-insurance-policies]
+
+Возвращает список ваших страховых полисов, начиная с самых новых, с возможностью отбора по одному заказу или статусу.
+
+`GET /api/insurance/policies`
+
+**Аутентификация:** токен доступа в заголовке `Authorization: Bearer`. См. [Аутентификация](/authentication).
+
+### Параметры [#parameters-2]
+
+Все параметры являются необязательными параметрами запроса.
+
+| Имя | Тип | Обязательный | Описание |
+| --- | --- | --- | --- |
+| `orderId` | string | Нет | Вернуть только полисы, зарезервированные этим заказом. |
+| `status` | string | Нет | Вернуть только полисы с этим статусом, например `ISSUED`. Точное совпадение с учётом регистра. См. [Статусы полиса](#policy-statuses). |
+| `limit` | number | Нет | Максимальное количество возвращаемых полисов. По умолчанию `50`. |
+
+Полисы отсортированы по `createdAt`, начиная с самых новых.
+
+### Пример запроса [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Пример ответа [#sample-response-2]
+
+`data.policies` — это список полисов с полями из раздела [Поля ответа](#response-fields). Если ничего не найдено, возвращается пустой массив.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Статусы полиса [#policy-statuses]
+
+`status` полиса принимает одно из следующих значений.
+
+| Статус | Значение |
+| --- | --- |
+| `NEW` | Зарезервирован заказом и ещё не оформлен. Готов к `POST /api/insurance/apply`. |
+| `PENDING` | Выполняется оформление. |
+| `ISSUED` | Провайдер оформил полис, объект `policy` заполнен. |
+| `ACTIVE` | Покрытие действует. |
+| `EXPIRED` | Срок покрытия истёк. |
+| `CANCELLED` | Полис аннулирован. |
+| `REQUIRE_ACTION` | Полис требует внимания, прежде чем процесс сможет продолжиться. |
+| `UNKNOWN` | Статус определить не удалось. |
+
+`POST /api/insurance/apply` возвращает `409` для полиса в статусе `ISSUED`, `ACTIVE` или `EXPIRED`.

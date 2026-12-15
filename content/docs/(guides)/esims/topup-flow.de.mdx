@@ -1,0 +1,119 @@
+---
+title: "Ablauf der Aufladung"
+sidebarTitle: "Ablauf der Aufladung"
+description: "Fügen Sie einer bestehenden eSIM Ihres Kunden Daten hinzu: Aufladefähigkeit prüfen, kompatibles Paket wählen, Aufladebestellung aufgeben und bestätigen."
+---
+
+<Callout type="idea">
+Testen Sie diese Anfragen live in der API-Referenz, mit Ihrem eigenen Access Token:
+
+- [Kompatible Aufladungen für eine eSIM abrufen](/api-reference/esims/get-compatible-top-up-packages/)
+- [Aufladebestellung erstellen](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Folgen Sie diesem Ablauf, wenn ein Kunde bereits eine Roamify eSIM hat und mehr Daten oder mehr Tage benötigt. Eine Aufladung fügt der bestehenden eSIM ein Paket hinzu; die eSIM behält ihre ICCID.
+
+## Wann Sie diesen Ablauf verwenden [#when-to-use-this-flow]
+Verwenden Sie ihn, wenn alle folgenden Bedingungen erfüllt sind:
+
+- Das eSIM-Profil wurde generiert. Falls nicht, rufen Sie zuerst [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) auf.
+- Die eSIM unterstützt Aufladungen: `withTopUp` ist `true`. Das sehen Sie vor dem Verkauf am Paket und danach an der eSIM.
+- Sie kennen die `iccid` der eSIM. Sie steht in der Antwort von `/apply` und von [`GET /api/esim`](/esims/esims).
+
+Unterstützt die eSIM keine Aufladungen, verkaufen Sie Ihrem Kunden stattdessen eine neue eSIM.
+
+## Der Ablauf im Überblick [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp ist true?"}
+    B -- Nein --> X["Neue eSIM anbieten"]
+    B -- Ja --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Pakete vorhanden?"}
+    D -- Nein --> X
+    D -- Ja --> E["POST /api/esim/order/topup"]
+    E --> F{"status ist COMPLETED?"}
+    F -- Noch nicht --> G["Warten, dann GET /api/esim/order"]
+    G --> F
+    F -- Ja --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Schritt für Schritt [#step-by-step-flow]
+
+### 1. Prüfen, ob die eSIM Aufladungen unterstützt [#step-1-verify-esim-eligibility]
+Rufen Sie `GET /api/esim?iccid=...` auf und prüfen Sie, ob in der Antwort `withTopUp` auf `true` gesetzt ist. Ist der Wert `false`, brechen Sie hier ab: Eine Aufladebestellung für diese eSIM schlägt fehl.
+
+### 2. Kompatible Aufladepakete finden [#step-2-find-compatible-top-up-packages]
+Rufen Sie `GET /api/esim/topup/packages?iccid=...` auf. Der Endpunkt gibt nur die Pakete zurück, die dieser eSIM hinzugefügt werden können, als Array in `data`. Ein leeres Array bedeutet, dass für sie keine Aufladung verfügbar ist.
+
+| Query-Parameter | Typ | Erforderlich | Beschreibung |
+| --- | --- | --- | --- |
+| `iccid` | string | Ja | Die ICCID der eSIM. |
+| `days` | number | Nein | Nur Pakete, die genau so viele Tage gültig sind. |
+| `gbs` | number | Nein | Nur Pakete mit genau so viel Datenvolumen in GB. |
+| `isUnlimited` | boolean | Nein | Senden Sie `true`, um nur Pakete mit unbegrenztem Datenvolumen zu erhalten. |
+| `packageId` | string | Nein | Nur das Paket mit dieser ID. |
+
+Zeigen Sie Ihrem Kunden die Optionen und merken Sie sich die gewählte `packageId`. Die Antwortfelder sind unter [Kompatible Aufladungen für eine eSIM abrufen](/esims/esims#get-esim-compatible-top-ups) beschrieben.
+
+### 3. Aufladebestellung aufgeben [#step-3-create-top-up-order]
+Rufen Sie `POST /api/esim/order/topup` auf mit:
+
+| Body-Feld | Typ | Erforderlich | Beschreibung |
+| --- | --- | --- | --- |
+| `iccid` | string | Ja | Die ICCID der aufzuladenden eSIM. |
+| `packageId` | string | Ja | Die `packageId`, die Sie in Schritt 2 gewählt haben. |
+| `referenceId` | string | Nein | Ihre eigene eindeutige ID für diese Bestellung. Dringend empfohlen. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Die Bestellung wird aus Ihrem [Kontoguthaben](/esims/balance) bezahlt. Die vollständige Antwort finden Sie unter [Aufladebestellung erstellen](/esims/orders#create-top-up-order).
+
+### 4. Bestellstatus bestätigen [#step-4-confirm-order-status]
+Prüfen Sie `status` in der Bestellantwort. Ist er `COMPLETED`, fahren Sie mit Schritt 5 fort. Andernfalls warten Sie und rufen `GET /api/esim/order?orderId=...` (oder `?referenceId=...`) auf, bis er es ist, mit zunehmenden Pausen zwischen den Aufrufen. Die [Bestellstatus](/esims/orders#order-statuses) sind auf der Seite Bestellungen aufgeführt.
+
+### 5. Neues Kontingent bestätigen [#step-5-confirm-updated-usage]
+Rufen Sie `GET /api/esim/usage?iccid=...` auf, um das Datenvolumen der eSIM nach der Aufladung zu prüfen, und teilen Sie Ihrem Kunden mit, dass sie bereit ist. Überspringen Sie diesen Schritt bei Paketen, bei denen `withUsageCheck` auf `false` steht, da für sie keine Nutzungsdaten verfügbar sind.
+
+## Fehlerbehandlung [#error-handling]
+| HTTP | Wann | Vorgehen |
+| --- | --- | --- |
+| `400` | Ein Pflichtfeld wie `iccid` oder `packageId` fehlt. | Korrigieren Sie die Anfrage. |
+| `401`, `403`, `404` | Das Access Token fehlt, ist deaktiviert, für diesen Aufruf nicht berechtigt oder wird nicht erkannt. | Siehe [Authentifizierung](/authentication#response-and-error-handling). |
+| `404` | In Ihrem Konto gibt es keine eSIM mit dieser ICCID (Meldung: "eSIM not found..."). | Prüfen Sie die ICCID. |
+| `409` | Die `referenceId` wurde bereits verwendet, oder Ihr Guthaben reicht für die Bestellung nicht aus. | Wurde die `referenceId` verwendet, existiert die Bestellung bereits: Schlagen Sie sie nach, statt erneut zu bestellen. Ist das Guthaben zu niedrig, laden Sie es auf. |
+| `500` | Die eSIM unterstützt keine Aufladungen (Meldung: "eSIM topup is unavailable for this eSIM..."). | Nicht wiederholen. Bieten Sie eine neue eSIM an. |
+| `500` | Ein anderer interner Fehler. | Bevor Sie die Bestellung wiederholen, schlagen Sie sie per `referenceId` nach, damit Sie die Aufladung nicht doppelt kaufen. Wiederholen Sie dann mit Backoff. |
+
+Siehe [API-Fehler](/errors) und [Wiederholungen und Idempotenz](/guides/retries-and-idempotency).
+
+## Verwandte Endpunkte [#related-endpoints]
+- [eSIMs verwalten](/esims/esims): eine eSIM nachschlagen, die Nutzung prüfen und kompatible Aufladungen auflisten.
+- [Bestellungen](/esims/orders): Aufladebestellungen aufgeben und nachschlagen.
+- [eSIM API – Überblick](/esims/overview): der vollständige Integrationsablauf.

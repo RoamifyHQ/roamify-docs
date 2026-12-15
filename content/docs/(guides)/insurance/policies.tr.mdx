@@ -1,0 +1,455 @@
+---
+title: "Sigorta poliçeleri"
+sidebarTitle: "Poliçeler"
+description: "Ayrılmış bir sigorta poliçesini adı belirtilen bir gezgin için düzenleyin, ardından bir poliçeyi okuyun veya poliçelerinizi ve durumlarını listeleyin."
+---
+
+Bu uç noktaları bir [sigorta siparişi verdikten](/insurance/orders#create-insurance-order) sonra kullanın. Sipariş, ayrılan her poliçe için size bir `policyId` verir. Düzenlemek için her birini gezginin bilgileriyle uygulayın, ardından müşterinize verilecek poliçe belgesini almak için poliçeyi okuyun.
+
+<Callout type="idea">
+Bu istekleri API referansında kendi erişim token'ınızla canlı olarak deneyin:
+
+- [Sigorta uygulayın](/api-reference/insurance/apply-insurance/)
+- [Sigorta poliçesini alın](/api-reference/insurance/get-insurance-policy/)
+- [Sigorta poliçelerini alın](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Uygunluk: yalnızca Suudi Arabistan vatandaşları ve sakinleri.** Sigorta paketlerini yalnızca Suudi Arabistan vatandaşı veya sakini olan gezginlere satabilirsiniz. Roamify'ın doğrulaması, herhangi bir sağlayıcının kurallarından bilinçli olarak daha esnektir; bu nedenle uygun olmayan bir gezgin buradaki doğrulamayı geçip poliçe düzenlenirken yine de sağlayıcı tarafından reddedilebilir.
+</Callout>
+
+## Sigorta uygulayın [#apply-insurance]
+
+Ayrılmış bir poliçeyi adı belirtilen bir gezgin için düzenleyin. Gerçek sigorta poliçesini oluşturan adım budur.
+
+`POST /api/insurance/apply`
+
+**Kimlik doğrulama:** `Authorization: Bearer` başlığında erişim token'ı. Bkz. [Kimlik doğrulama](/authentication).
+
+### Parametreler [#parameters]
+
+Bir JSON gövdesi gönderin. Tüm tarihler `DD/MM/YYYY` biçimini kullanır.
+
+| Ad | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `policyId` | string | Evet | [`POST /api/insurance/order`](/insurance/orders#create-insurance-order) yanıtındaki `items` içinden ayrılan poliçenin kimliği. |
+| `startDate` | string | Evet | Teminatın ilk günü. |
+| `endDate` | string | Evet | Teminatın son günü. |
+| `mobile` | string | Evet | Gezginin cep telefonu numarası. |
+| `email` | string | Evet | Gezginin e-posta adresi. |
+| `insurer` | object | Evet | Sigortalı gezgin. |
+| `insurer.firstName` | string | Evet | Gezginin adı. |
+| `insurer.lastName` | string | Evet | Gezginin soyadı. |
+| `insurer.nationality` | string | Evet | Gezginin uyruğu. |
+| `insurer.dateOfBirth` | string | Paket gerektiriyorsa | Gezginin doğum tarihi. |
+| `insurer.idNumber` | string | Paket gerektiriyorsa | Gezginin kimlik numarası. |
+| `insurer.passportNumber` | string | Paket gerektiriyorsa | Gezginin pasaport numarası. |
+
+### Hangi gezgin alanları zorunludur [#which-traveller-fields-are-required]
+
+Sipariş ettiğiniz paket, `requirements` bayrakları aracılığıyla `dateOfBirth`, `idNumber`, `passportNumber` ve `mobile` alanlarının zorunlu olup olmadığına karar verir. Bayraklar, siparişi verdiğinizde poliçeye kopyalanır. Ödeme formunuzu oluşturmadan önce bunları [`GET /api/insurance/packages`](/insurance/packages#requirements) yanıtından veya zaten sahip olduğunuz bir poliçe için [`GET /api/insurance/policy`](#get-insurance-policy) yanıtından okuyun.
+
+| `requirements` bayrağı | Yönettiği alan | `true` olduğunda |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | Gönderilmelidir |
+| `idNumber` | `insurer.idNumber` | Gönderilmelidir |
+| `passportNumber` | `insurer.passportNumber` | Gönderilmelidir |
+| `phoneNumber` | `mobile` | Gönderilmelidir |
+
+Paketin istemediği bir alan yok sayılır. Paketin istediği bir alan mevcut ve doğru biçimde olmalıdır.
+
+<Callout type="warn">
+`mobile` ve `email`, `requirements` bayrakları ne derse desin **her** apply çağrısında zorunludur. Sağlayıcının poliçeyi düzenlemek için gezgine ulaşabilmesi gerekir.
+</Callout>
+
+### Doğrulama kuralları [#validation-rules]
+
+| Alan | Kural |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, en az 1 gün sonrası. Teminat bugün başlayamaz. Tarihler UTC olarak karşılaştırılır. |
+| `endDate` | `DD/MM/YYYY`, kesinlikle `startDate` değerinden sonra ve sipariş edilen paketin `day` hakkı dahilinde. |
+| `mobile` | Başında `+` olmadan, uluslararası biçimde 8 ila 15 rakam. Örneğin `966512345678`. |
+| `email` | Geçerli bir e-posta adresi. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, geçmişte ve en fazla 120 yıl önce. |
+| `insurer.idNumber` | 5 ila 20 harf veya rakam. |
+| `insurer.passportNumber` | 5 ila 20 harf veya rakam. |
+
+API bulduğu ilk sorunda durur; bu nedenle birden fazla hata içeren bir istek bunları birer birer bildirir.
+
+<Callout type="info">
+Bu kurallar, herhangi bir sağlayıcının kabul ettiğinden kasıtlı olarak daha geniştir. Örneğin mevcut Suudi Arabistan sağlayıcısı yalnızca 10 haneli bir Suudi kimlik numarasını ve `966` önekli bir cep telefonu numarasını kabul eder ve bunu düzenleme sırasında kendisi kontrol eder. Roamify'ın doğrulamasını geçmek, sağlayıcının poliçeyi düzenleyeceğini garanti etmez.
+</Callout>
+
+### Örnek istek [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Örnek yanıt [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+Poliçe yanıtları gezginin kişisel bilgilerini asla döndürmez. Gönderdiğiniz kimlik numarası, pasaport numarası, doğum tarihi, uyruk, cep telefonu ve e-posta geri yansıtılmaz. Yalnızca `insurerName` ve düzenlenen poliçe belgesini alırsınız.
+</Callout>
+
+### Yanıt alanları [#response-fields]
+
+Bu sayfadaki üç uç noktanın tümü poliçeleri bu yapıda döndürür.
+
+| Alan | Tür | Açıklama |
+| --- | --- | --- |
+| `policyId` | string | Poliçe kimliği. |
+| `orderId` | string | Poliçeyi ayıran siparişin kimliği. |
+| `packageId` | string | Sigorta paketi kimliği. |
+| `package` | string | Paketin görünen adı. |
+| `countryName` | string | Poliçenin geçerli olduğu ülke. |
+| `type` | string | Hizmet türü. Her zaman `insurance`. |
+| `status` | string | Poliçe durumu. Bkz. [Poliçe durumları](#policy-statuses). |
+| `startDate` | string | Teminat başlangıç tarihi, `DD/MM/YYYY`. Uygulayana kadar boştur. |
+| `endDate` | string | Teminat bitiş tarihi, `DD/MM/YYYY`. Uygulayana kadar boştur. |
+| `insurerName` | string | Sigortalı gezginin tam adı. Uygulayana kadar boştur. |
+| `requirements` | object | Bu poliçenin paketinin gerektirdiği gezgin alanları. Bkz. [Hangi gezgin alanları zorunludur](#which-traveller-fields-are-required). |
+| `coverage` | object | Teminat özeti: `insuredType`, `day` ve `benefits`. |
+| `policy` | object veya null | Düzenlenen poliçe belgesi veya sağlayıcı düzenleyene kadar `null`. |
+| `policy.policyNo` | string | Sağlayıcının poliçe numarası. |
+| `policy.policyIssuanceDate` | string | Sağlayıcının poliçeyi düzenlediği tarih. |
+| `policy.policyLink` | string | Poliçe belgesine giden bağlantı. Bunu müşterinize verin. |
+| `createdAt` | number | Poliçenin ayrıldığı zamanın Unix zaman damgası. |
+| `updatedAt` | number | Poliçenin son güncellendiği zamanın Unix zaman damgası. |
+| `expiredAt` | number | Teminatın sona erdiği zamanın Unix zaman damgası veya henüz ayarlanmadıysa `-1`. |
+
+### Hatalar [#errors]
+
+| HTTP durumu | Mesaj |
+| --- | --- |
+| `400` | `error` alanında bir istek doğrulama mesajı; örneğin `"mobile" is required` veya `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Kimlik doğrulama hataları (`401`, `403`) [API hataları](/errors#authentication-errors) sayfasında listelenmiştir.
+
+### Bir apply çağrısı başarısız olduğunda [#when-an-apply-call-fails]
+
+Poliçe düzenleme idempotent değildir; bu nedenle `POST /api/insurance/apply` çağrısını asla körü körüne yeniden denemeyin. Zaten `ISSUED`, `ACTIVE` veya `EXPIRED` durumundaki bir poliçe `409` döndürür. Yeniden denemeden önce durum kodunu ve mesajı okuyun ve poliçeyi [`GET /api/insurance/policy`](#get-insurance-policy) ile kontrol edin.
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Durum kodu}
+    B -->|200| C["Müşterinize policy.policyLink değerini verin"]
+    B -->|400| D[Gezgin bilgilerini düzeltin ve yeniden uygulayın]
+    B -->|"409: düzenleniyor"| E["GET /api/insurance/policy sorgulayın"]
+    E -->|policy ayarlandığında| C
+    B -->|"409: zaten düzenlendi"| F["GET /api/insurance/policy ile okuyun"]
+    B -->|502| G["GET /api/insurance/policy kontrol edin, ardından yeniden deneyin veya destekle iletişime geçin"]
+```
+
+Bunun API'nin geri kalanıyla nasıl uyumlu olduğu için [Yeniden denemeler ve idempotency](/guides/retries-and-idempotency) sayfasına bakın.
+
+## Sigorta poliçesini alın [#get-insurance-policy]
+
+Bir poliçeyi okuyun: durumu, `requirements` değeri ve düzenlendikten sonra poliçe belgesi.
+
+`GET /api/insurance/policy`
+
+**Kimlik doğrulama:** `Authorization: Bearer` başlığında erişim token'ı. Bkz. [Kimlik doğrulama](/authentication).
+
+### Parametreler [#parameters-1]
+
+| Ad | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `policyId` | string | Evet | Poliçe kimliği. |
+
+Zaten sahip olduğunuz bir poliçenin `requirements` değerini okumak ve düzenlemenin sürmekte olduğunu belirten bir `409` sonrasında poliçe belgesini sorgulamak için bu uç noktayı kullanın.
+
+### Örnek istek [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Örnek yanıt [#sample-response-1]
+
+Bu poliçe ayrılmış ancak henüz uygulanmamıştır; bu nedenle gezgin alanları boştur ve `policy` değeri `null` şeklindedir. Alanlar [Yanıt alanları](#response-fields) bölümündekiyle aynıdır.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Hatalar [#errors-1]
+
+| HTTP durumu | Mesaj |
+| --- | --- |
+| `400` | `error` alanında bir istek doğrulama mesajı; örneğin `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+Başka bir partnere ait bir poliçe `403` değil `404` döndürür.
+</Callout>
+
+## Sigorta poliçelerini alın [#get-insurance-policies]
+
+Sigorta poliçelerinizi en yeniden başlayarak, isteğe bağlı olarak bir sipariş veya bir durum için listeleyin.
+
+`GET /api/insurance/policies`
+
+**Kimlik doğrulama:** `Authorization: Bearer` başlığında erişim token'ı. Bkz. [Kimlik doğrulama](/authentication).
+
+### Parametreler [#parameters-2]
+
+Tüm parametreler isteğe bağlı sorgu parametreleridir.
+
+| Ad | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `orderId` | string | Hayır | Yalnızca bu siparişin ayırdığı poliçeleri döndürür. |
+| `status` | string | Hayır | Yalnızca bu duruma sahip poliçeleri döndürür, örneğin `ISSUED`. Birebir eşleşir ve büyük/küçük harfe duyarlıdır. Bkz. [Poliçe durumları](#policy-statuses). |
+| `limit` | number | Hayır | Döndürülecek en fazla poliçe sayısı. Varsayılan `50`. |
+
+Poliçeler `createdAt` değerine göre, en yeniden başlayarak sıralanır.
+
+### Örnek istek [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Örnek yanıt [#sample-response-2]
+
+`data.policies`, [Yanıt alanları](#response-fields) bölümündeki alanlara sahip poliçelerin bir listesidir. Hiçbir şey eşleşmediğinde boş bir dizidir.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Poliçe durumları [#policy-statuses]
+
+Bir poliçenin `status` değeri bu değerlerden biridir.
+
+| Durum | Anlamı |
+| --- | --- |
+| `NEW` | Bir sipariş tarafından ayrıldı ve henüz düzenlenmedi. `POST /api/insurance/apply` için hazır. |
+| `PENDING` | Düzenleme sürüyor. |
+| `ISSUED` | Sağlayıcı poliçeyi düzenledi ve `policy` nesnesi dolduruldu. |
+| `ACTIVE` | Teminat yürürlükte. |
+| `EXPIRED` | Teminat sona erdi. |
+| `CANCELLED` | Poliçe iptal edildi. |
+| `REQUIRE_ACTION` | Poliçenin ilerleyebilmesi için ilgilenilmesi gerekiyor. |
+| `UNKNOWN` | Durum belirlenemedi. |
+
+`POST /api/insurance/apply`, `ISSUED`, `ACTIVE` veya `EXPIRED` durumundaki bir poliçe için `409` döndürür.

@@ -1,0 +1,102 @@
+---
+title: "Provjera webhookova"
+sidebarTitle: "Provjera"
+description: "Provjerite zaglavlje X-Roamify-Signature na svakom Roamify webhooku i ispunite zahtjeve za HTTPS i odgovor unutar 3 sekunde."
+---
+
+Svatko tko zna vaš webhook URL može mu poslati zahtjev. Provjerite zaglavlje `X-Roamify-Signature` na svakom zahtjevu kako biste postupali samo prema događajima koji doista dolaze od Roamifyja i nisu izmijenjeni na putu. Na ovoj stranici navedeno je što vaš endpoint mora raditi i prikazano je kako provjeriti potpis.
+
+## Zahtjevi za endpoint [#pre-requisites]
+
+1. **HTTPS.** Vaš webhook endpoint mora biti dostupan putem HTTPS-a kako bi podaci bili šifrirani u prijenosu.
+2. **Valjan SSL certifikat.** Certifikat mora biti valjan i pouzdan.
+3. **Brz odgovor.** Odgovorite s `200 OK` unutar 3 sekunde kako biste potvrdili primitak webhooka. Ako vaš endpoint ne odgovori u tom roku, Roamify ponavlja webhook do 3 puta u sve duljim razmacima.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Vaš endpoint
+    R->>E: POST događaja
+    alt 200 OK unutar 3 sekunde
+        E-->>R: 200 OK
+        Note over R: Isporučeno, bez ponavljanja
+    else Nema odgovora na vrijeme
+        loop Do 3 ponavljanja, u sve duljim razmacima
+            R->>E: Ponovni POST istog događaja
+        end
+    end
+```
+
+Zbog ponavljanja isti događaj može do vas stići više puta. Obradu učinite idempotentnom.
+
+## Postupak provjere [#verification-process]
+
+`X-Roamify-Signature` je heksadecimalno kodiran HMAC-SHA256 neobrađenog tijela zahtjeva, izračunat vašim tajnim ključem za webhookove. Čim zahtjev stigne na vaš endpoint:
+
+1. Pročitajte neobrađeno tijelo zahtjeva kao bajtove, prije bilo kakvog parsiranja JSON-a.
+2. Pročitajte zaglavlje `X-Roamify-Signature`.
+3. Izračunajte HMAC-SHA256 neobrađenog tijela svojim tajnim ključem za webhookove, kao heksadecimalni niz.
+4. Usporedite ga sa zaglavljem pomoću usporedbe u konstantnom vremenu.
+5. Ako se ne podudaraju, odbijte zahtjev, na primjer s `401`. Ako se podudaraju, vratite `200 OK` i obradite događaj.
+
+<Callout type="warn">
+Potpis izračunajte nad točno onim bajtovima koje ste primili. Parsiranje JSON-a i ponovna serijalizacija mogu promijeniti razmake ili redoslijed ključeva, pa se potpis više neće podudarati.
+</Callout>
+
+### Primjer koda za provjeru [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Za potpuni rukovatelj koji provjerava, potvrđuje primitak i stavlja događaj u red pogledajte [primjer rukovatelja](/webhooks/overview#sample-webhook-flow).

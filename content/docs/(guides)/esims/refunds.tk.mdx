@@ -1,0 +1,338 @@
+---
+title: "Pul gaýtarmalary"
+sidebarTitle: "Pul gaýtarmalary"
+description: "Sargytlaryňyzdaky eSIM-ler üçin pul gaýtarma talaplaryny dörediň, köpçülikleýin dörediň, alyň, sanawyny alyň we ýatyryň. Pul diňe Roamify goldaw topary talaby tassyklandan soň gaýtarylýar."
+---
+
+eSIM üçin Roamify-dan puluňyzy yzyna soramak üçin pul gaýtarma talaplaryny ulanyň, meselem, müşderiňiz ony gurnap bilmedik bolsa ýa-da syýahat ýatyrylan bolsa. Talaby API ýa-da Partner Portal arkaly iberýärsiňiz we Roamify goldaw topary ol boýunça karar çykarýar.
+
+<Callout type="idea">
+Bu talaplary API maglumatnamasynda öz giriş tokeniňiz bilen göni synap görüň:
+
+- [Pul gaýtarma talabyny döretmek](/api-reference/refunds/create-refund-request/)
+- [Pul gaýtarma talaplaryny köpçülikleýin döretmek](/api-reference/refunds/create-bulk-refund-requests/)
+- [Pul gaýtarma talabyny almak](/api-reference/refunds/get-refund-request/)
+- [Pul gaýtarma talaplarynyň sanawy](/api-reference/refunds/list-refund-requests/)
+- [Pul gaýtarma talabyny ýatyrmak](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Pul gaýtarma talaplary nähili işleýär [#how-refund-requests-work]
+Pul gaýtarma talaby Roamify goldaw toparyndan sargytlaryňyzyň biriniň bir eSIM-i üçin puly gaýtarmagy haýyş edýär. **Siz talaby iberýärsiňiz, Roamify goldaw topary ony gözden geçirýär we pul diňe goldaw topary ony tassyklandan soň gaýtarylýar.** Talaby ibermek ýeke özi hiç haçan puly hereketlendirmeýär we eSIM-i yzyna almaýar.
+
+```mermaid
+flowchart LR
+    S["Siz talaby iberýärsiňiz"] --> P[PENDING]
+    P -->|Siz ýatyrýarsyňyz| C[CANCELLED]
+    P -->|Goldaw tassyklaýar| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM öçürildi, pul gaýtaryldy"]
+    P -->|Goldaw ret edýär| RJ["REJECTED, sebäbi bilen"]
+```
+
+- Roamify goldaw topary her bir talap boýunça karar çykarýar. Eýýäm gurnalan ýa-da maglumat ulanylan eSIM üçin talap öňünden ret edilmeýär, gözden geçirmek üçin kabul edilýär.
+- Derrew ret edilýän ýeke-täk talap puly **eýýäm gaýtarylan** eSIM üçin talapdyr (`422`).
+- eSIM-iň **bir wagtda diňe bir açyk talaby** bolup biler. Biri `PENDING` ýa-da `PROCESSING` ýagdaýynda wagtynda ikinji talap `409` we açyk talabyň `refundId` bahasy bilen ret edilýär.
+- Pul sargydyň tölenişi ýaly gaýtarylýar. Balansyňyzdan tölenen sargyt üçin mukdar balansyňyza gaýtarylýar.
+- Partner Portal-da diňe **ADMIN** ýa-da **OPERATION** roly bolan topar agzalary talaplary iberip we ýatyryp bilýär. Beýleki rollar olary diňe yzarlap bilýär.
+
+Aşakdaky her bir endpoint `Authorization: Bearer <token>` header-inde giriş tokeniňizi talap edýär. [Autentifikasiýa](/authentication) bölümine serediň.
+
+<Callout type="info">
+Talaby [Pul gaýtarma talabyny almak](#get-a-refund-request) arkaly yzarlaň ýa-da talap boýunça pul gaýtarylanda ýa-da ol ret edilende [pul gaýtarma wakasyny](/webhooks/types/refund) almak üçin webhook URL-ini sazlaň.
+</Callout>
+
+## Partner Portal-da puly gaýtarmagy soramak [#request-a-refund-in-the-partner-portal]
+Talaplary Roamify Partner Portal-da hem iberip we yzarlap bilersiňiz. Ol API bilen şol bir düzgünleri ulanýar.
+
+- **Inventory** (heniz berilmedik eSIM-ler): eSIM-de **Request refund** saýlaň. eSIM ID-si doldurylan gapdal penjire açylýar. Sebäbi saýlaň, isleseňiz bellik goşuň we iberiň.
+- **eSIMs**: eSIM-de **View eSIM** açyň we **Request refund** saýlaň. ICCID doldurylan penjire açylýar. Sebäbi saýlaň we iberiň.
+- **Refund Requests**: ähli talaplary statusy bilen sanap görkezýär. ICCID boýunça gözläň, garaşýan talaby ýatyryň ýa-da onuň jikme-jikliklerini açyň. **New refund request** bir gezekde 50-ä çenli ICCID-i ýa-da heniz ICCID-i bolmadyk eSIM üçin bir eSIM ID-sini iberýär.
+
+Sebäp hökmany. Sebäp `OTHER` bolanda azyndan 10 nyşanly bellik hem hökmany.
+
+## Pul gaýtarma talabyny döretmek [#create-a-refund-request]
+Bir eSIM üçin puly gaýtarmagy soraň.
+
+`POST /api/refund`
+
+| Ady | Görnüş | Hökmanymy | Düşündiriş |
+| --- | --- | --- | --- |
+| `productType` | string | Hawa | Puly gaýtarylýan zat. Häzirlikçe diňe `esim` goldanylýar; başga islendik baha `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` jogabyny berýär. |
+| `iccid` | string | `iccid` we `esimId` bahalarynyň biri | eSIM-iň ICCID-i. eSIM-iň ICCID-i bolanda ony ulanyň. |
+| `esimId` | string | `iccid` we `esimId` bahalarynyň biri | eSIM-iň ID-si. Heniz ICCID-i bolmadyk eSIM üçin, meselem, hiç haçan berilmedik eSIM üçin ony ulanyň. |
+| `reason` | string | Hawa | Puly gaýtarmagy näme üçin soraýandygyňyz. [Pul gaýtarma sebäpleri](#refund-reasons) bölümine serediň. |
+| `notes` | string | Diňe `reason` `OTHER` bolanda | Goldaw topary üçin 1000 nyşana çenli erkin tekst. `OTHER` bilen azyndan 10 nyşan. |
+
+`iccid` we `esimId` bahalarynyň **diňe birini** iberiň.
+
+### Talap mysaly [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Jogap [#response]
+Täze talap `201` jogabyny berýär. `data` [pul gaýtarma talaby obýekti](#the-refund-request-object) bolup, ony nirede barlamalydygyny görkezýän `tracking` obýekti hem goşulýar.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Pul gaýtarma talaplaryny köpçülikleýin döretmek [#create-refund-requests-in-bulk]
+Bir çagyryşda 20-ä çenli eSIM üçin puly gaýtarmagy soraň.
+
+`POST /api/refund/bulk`
+
+| Ady | Görnüş | Hökmanymy | Düşündiriş |
+| --- | --- | --- | --- |
+| `productType` | string | Hawa | Bir talapdaky ýaly. Ol her bir ýazga degişli. |
+| `refunds` | array | Hawa | `1`-den `20`-ä çenli ýazgy. Her bir ýazgyda [ýeke talapdaky](#create-a-refund-request) ýaly düzgünler bilen `iccid` we `esimId` bahalarynyň diňe biri, şeýle hem `reason` we `notes` bar. |
+
+<Callout type="warn">
+Nädogry ýazgy **tutuş çagyryşy** `400` bilen şowsuz edýär we hiç zat döredilmeýär. Ýazgyny düzediň we çagyryşy täzeden iberiň. Dogry, ýöne aýratynlykda ret edilen ýazgylar (meselem, eýýäm açyk talaby bolan eSIM) onuň ýerine netijelerde görkezilýär.
+</Callout>
+
+### Talap mysaly [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Jogap mysaly [#bulk-response]
+Çagyryş `summary` we her bir ýazgy üçin bir netije bilen, olary iberişiňiz tertibinde `200` jogabyny berýär. Bu ýerde `refund` obýekti gysgaldyldy; ol doly [pul gaýtarma talaby obýektidir](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Her bir netijäniň `status` bahasy şulardan biridir:
+
+| Status | Manysy |
+| --- | --- |
+| `CREATED` | Talap döredildi. `refund` ony saklaýar. |
+| `FAILED` | Talap ret edildi. `error` `code` we `message` bahalaryny, şeýle hem `reasons` (`REFUND_NOT_ELIGIBLE` üçin) ýa-da açyk `refundId` (`REFUND_REQUEST_ALREADY_EXISTS` üçin) saklaýar. |
+| `DUPLICATE` | Şol bir `iccid` ýa-da `esimId` çagyryşda öňräk ýüze çykdy. Diňe birinjisi döredilýär we `duplicateOf` saklanan ýazgynyň indeksidir. |
+
+## Pul gaýtarma talabyny almak [#get-a-refund-request]
+Bir talaby onuň ID-si ýa-da degişli eSIM-i boýunça alyň.
+
+`GET /api/refund`
+
+Bu query parametrleriniň **diňe birini** iberiň:
+
+| Ady | Görnüş | Hökmanymy | Düşündiriş |
+| --- | --- | --- | --- |
+| `refundId` | string | Üçüsiniň biri | Şu talaby gaýtarýar. |
+| `esimId` | string | Üçüsiniň biri | Bu eSIM üçin iň täze talaby gaýtarýar. |
+| `iccid` | string | Üçüsiniň biri | Bu ICCID üçin iň täze talaby gaýtarýar. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Ol `{ "status": "success", "data": { ... } }` bilen `200` jogabyny berýär, bu ýerde `data` [pul gaýtarma talaby obýektidir](#the-refund-request-object). Hiç zat gabat gelmese, ol `404` `REFUND_REQUEST_NOT_FOUND` jogabyny berýär.
+
+## Pul gaýtarma talaplarynyň sanawy [#list-refund-requests]
+Talaplaryňyzyň sanawyny iň täzesinden başlap alyň.
+
+`GET /api/refunds`
+
+Ähli query parametrleri hökmany däl:
+
+| Ady | Görnüş | Hökmanymy | Düşündiriş |
+| --- | --- | --- | --- |
+| `status` | string | Ýok | Diňe şu [statusly](#refund-statuses) talaplar. |
+| `iccid` | string | Ýok | Diňe şu eSIM üçin talaplar. `iccid` we `esimId` bahalarynyň iň köp birini iberiň. |
+| `esimId` | string | Ýok | Diňe şu eSIM üçin talaplar. |
+| `limit` | number | Ýok | Sahypanyň ululygy, `1`-den `100`-e çenli. |
+| `cursor` | string | Ýok | Öňki sahypanyň `nextCursor` bahasy. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` [pul gaýtarma talaby obýektlerini](#the-refund-request-object) saklaýar, bu ýerde gysgaldylan:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+`nextCursor` `null` bolmasa, indiki sahypany almak üçin ony `cursor` hökmünde yzyna iberiň.
+
+## Pul gaýtarma talabyny ýatyrmak [#cancel-a-refund-request]
+Goldaw toparynyň heniz hereket etmedik talabyny yzyna alyň.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Ady | Görnüş | Hökmanymy | Düşündiriş |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Hawa | Ýatyrylmaly talap. |
+
+Diňe `PENDING` ýagdaýdaky talaby ýatyryp bolýar. Goldaw topary ol boýunça hereket edenden soň çagyryş `409` `REFUND_INVALID_STATUS` jogabyny berýär.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Ol `{ "status": "success", "data": { ... } }` bilen `200` jogabyny berýär, bu ýerde `data` `status` bahasy `CANCELLED` bolan ýatyrylan talapdyr. Soňra şol bir eSIM üçin täze talap iberip bilersiňiz.
+
+## Pul gaýtarma talaby obýekti [#the-refund-request-object]
+| Meýdan | Görnüş | Düşündiriş |
+| --- | --- | --- |
+| `refundId` | string | Talabyň ID-si. |
+| `status` | string | [Pul gaýtarma statuslary](#refund-statuses) bölümine serediň. |
+| `productType` | string | Häzirlikçe hemişe `esim`. |
+| `item` | object | eSIM: `esimId` we `orderId`, şeýle hem belli bolanda `iccid` (eSIM-de ol bolanda), `referenceId`, `countryName` we `optionName`. |
+| `reason` | string | [Pul gaýtarma sebäpleri](#refund-reasons) bölümine serediň. |
+| `notes` | string | Siziň bellikleriňiz. |
+| `amount` | number \| null | `currency` walýutasynda gaýtarylan mukdar. Talap `REFUNDED` bolýança `null`. |
+| `currency` | string \| null | `amount` walýutasy. |
+| `balanceCreditUsd` | number \| null | Balansyňyzdan tölenen sargytlar üçin balansyňyza USD-de geçirilen mukdar. |
+| `transaction` | object \| null | Tölegiň pul gaýtarmasy: `id`, `paymentMethod`, `paymentStatus` we `refundedAt`. |
+| `rejectionReason` | string \| null | Goldaw toparynyň ony näme üçin ret edendigi: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` ýa-da `OTHER`. |
+| `rejectionNote` | string \| null | Goldaw toparynyň düşündirişi, berlen bolsa. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Sekuntlarda Unix wagt belgileri. |
+| `history` | array | Talabyň geçen ähli statuslary, `{ status, at }` görnüşinde. |
+
+## Pul gaýtarma sebäpleri [#refund-reasons]
+| Sebäp | Haçan ulanmaly |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM enjama gurnalyp ýa-da işjeňleşdirilip bilinmedi. |
+| `NO_CONNECTIVITY` | eSIM gurnaldy, ýöne barlan ýerinde maglumat aragatnaşygy ýok. |
+| `WRONG_PACKAGE` | Nädogry ugur ýa-da maglumat tarifi satyn alyndy. |
+| `DUPLICATE_PURCHASE` | eSIM ýalňyşlyk bilen birnäçe gezek satyn alyndy. |
+| `TRIP_CANCELLED` | Syýahat ýatyryldy ýa-da üýtgedildi. |
+| `DEVICE_NOT_COMPATIBLE` | Müşderiniň enjamy eSIM-i goldamaýar ýa-da gulplanan. |
+| `CUSTOMER_REQUEST` | Müşderi pikirini üýtgetdi. |
+| `OTHER` | Başga islendik ýagdaý. Azyndan 10 nyşanly `notes` hökmany. |
+
+## Pul gaýtarma statuslary [#refund-statuses]
+| Status | Manysy |
+| --- | --- |
+| `PENDING` | Iberildi. Roamify goldaw topary ol boýunça heniz hereket etmedi. Ony ýatyryp bilersiňiz. |
+| `PROCESSING` | Tassyklandy. Pul gaýtarmasy işlenilýär. |
+| `REFUNDED` | Pul gaýtarmasy tamamlandy we eSIM öçürildi. |
+| `REJECTED` | Goldaw topary talaby ret etdi. `rejectionReason` we `rejectionNote` bahalaryna serediň. |
+| `CANCELLED` | Siz talaby gözden geçirilmezden öň ýatyrdyňyz. |
+
+## Ýalňyşlyklar [#errors]
+Her bir pul gaýtarma ýalňyşlygy `{ "message": "...", "status": "failed", "code": "..." }` görnüşinde bolýar, şonuň üçin `code` boýunça şahalandyryp bilersiňiz.
+
+| HTTP | `code` | Manysy |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parametr ýok ýa-da nädogry, ýa-da beden dogry JSON däl. Meselem, `iccid` we `esimId` ikisi hem bar ýa-da hiç biri ýok, 20-den köp köpçülikleýin ýazgy ýa-da nädogry `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` [goldanylýan sebäpleriň](#refund-reasons) biri däl. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` bahasy `OTHER`, ýöne azyndan 10 nyşanly `notes` ýok. |
+| `404` | `ESIM_NOT_FOUND` | Hasabyňyzdaky hiç bir eSIM-de şol `iccid` ýa-da `esimId` ýok. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Hiç bir talap `refundId`, `esimId` ýa-da `iccid` bilen gabat gelmeýär. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM-iň eýýäm açyk talaby bar. Beden onuň `refundId` bahasyny saklaýar. |
+| `409` | `REFUND_INVALID_STATUS` | Diňe `PENDING` ýagdaýdaky talaby ýatyryp bolýar. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM üçin puly gaýtaryp bolmaýar. `reasons` sebäplerini sanaýar, meselem `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Diňe `esim` goldanylýar. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Wagtlaýyn näsazlyk. Soňrak ýene synanyşyň. |
+
+Autentifikasiýa ýalňyşlyklary hem `code` saklaýar: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` we `429` `API_KEY_USAGE_EXCEEDED`. [Autentifikasiýa](/authentication) bölümine serediň.

@@ -1,0 +1,52 @@
+---
+title: "재시도 및 멱등성"
+description: "Roamify API 요청을 안전하게 재시도하는 방법: 일시적인 오류의 종류, referenceId로 주문 및 바우처 중복을 방지하는 방법, 보험을 무작정 재시도하면 안 되는 이유."
+---
+
+네트워크 호출은 실패할 수 있으며, 시간이 초과된 요청도 실제로는 성공했을 수 있습니다. 이 가이드에서는 주문, 바우처 배치 또는 보험 증권을 중복으로 생성하지 않고 Roamify API 요청을 재시도하는 방법을 설명합니다.
+
+## 일시적인 오류만 재시도하기 [#retry-only-temporary-errors]
+
+`429`, `500`, `503` 응답은 지수 백오프를 적용해 재시도하고, 문제가 계속되면 지원팀에 문의하세요. `400`, `404`, `422`는 요청 자체의 문제를 나타내므로 반복하지 말고 요청을 수정하세요. `409`는 재시도하기 전에 내용을 확인하세요. 리소스가 이미 요청과 충돌하는 상태라는 뜻이며, 이전 시도가 성공했기 때문인 경우가 많습니다. 전체 목록은 [API 오류](/errors#which-errors-to-retry)에 있습니다.
+
+## referenceId 사용하기 [#use-a-referenceid]
+
+주문과 바우처 배치는 선택 사항으로 자체 `referenceId`를 받습니다. 매번 보내세요. API는 같은 `referenceId`로 보낸 두 번째 요청을 `409`로 거부하므로, 재시도로 중복이 생기지 않으며 첫 번째 시도에서 생성된 항목을 조회할 수 있습니다.
+
+생성 요청이 시간 초과되거나 `5xx`로 실패하면, 다시 보내기 전에 `referenceId`로 조회하세요.
+
+```mermaid
+flowchart TD
+    A["생성 요청이 시간 초과되거나 5xx로 실패"] --> B["referenceId로 조회"]
+    B -->|"있음"| C["첫 번째 시도에서 생성된 항목 사용"]
+    B -->|"없음"| D["같은 referenceId로 다시 전송"]
+```
+
+- **eSIM 주문** (`POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup`): `referenceId`는 보험 주문을 포함한 모든 주문에서 고유해야 합니다. 반복된 요청은 `409` "Order with the same referenceId already exists"를 반환합니다. 주문은 `GET /api/esim/order?referenceId=...`로 조회하세요. [주문](/esims/orders)을 참고하세요.
+- **보험 주문** (`POST /api/insurance/order`): 같은 규칙이 적용되며, 반복된 요청은 `409`를 반환합니다. [보험 주문](/insurance/orders)을 참고하세요.
+- **바우처** (`POST /api/esim/vouchers`): `referenceId`가 없는 요청은 멱등성이 없으므로, 재시도하면 배치 전체가 한 번 더 생성됩니다. `referenceId`를 보내면 이미 생성된 배치에 대한 반복 요청은 `409`를 반환하며, 해당 배치는 `GET /api/esim/vouchers?referenceId=...`로 가져올 수 있습니다. [바우처](/esims/vouchers)를 참고하세요.
+
+### 즉시 주문 [#instant-orders]
+
+`POST /api/esim/order/instant`는 주문을 생성한 다음 같은 호출 안에서 eSIM을 생성하므로 시간이 걸릴 수 있습니다. 클라이언트 시간 제한을 60초 이상으로 설정하세요.
+
+호출이 시간 초과되면 재시도하기 전에 `referenceId`로 주문을 조회하세요. 주문이 있으면 다시 주문하지 마세요. 각 항목의 `esimId`를 읽고, `GET /api/esim?esimId=...`로 eSIM을 가져온 다음, 아직 준비되지 않은 eSIM은 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile)로 생성하세요.
+
+즉시 주문이 `recovery` 객체와 함께 `400`으로 응답하는 경우에도 마찬가지입니다. 이는 패키지에 여행 날짜가 필요할 때 발생합니다. 주문은 이미 생성되었으므로 다시 주문하지 마세요. `recovery`의 `referenceId`를 전달하면서 `startDate`와 함께 `POST /api/esim/apply`를 호출해 완료하세요. `referenceId`를 보내지 않았다면 `GET /api/esim/order?orderId=...`로 `esimId`를 가져와 각각 적용하세요.
+
+## 보험 발급은 멱등성이 없습니다 [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply`는 보험 증권을 발급합니다. 이미 `ISSUED`, `ACTIVE` 또는 `EXPIRED` 상태인 보험 증권에 적용하면 `409`가 반환되므로, 무작정 재시도하지 마세요. 대신 메시지를 확인하세요.
+
+- **"currently being issued"**: 보험 증권 문서가 준비될 때까지 `GET /api/insurance/policy?policyId=...`를 폴링하세요.
+- **"already been issued"**: 보험 증권이 이미 있으며 다시 적용할 수 없습니다.
+
+`502`는 발급에 실패했다는 뜻입니다. 다시 적용하기 전에 `GET /api/insurance/policy`로 보험 증권을 확인하고 메시지에 따라 조치하세요. 나중에 다시 시도하거나 여행자 정보를 수정하세요. [보험 증권](/insurance/policies)을 참고하세요.
+
+## 환불 요청 [#refund-requests]
+
+eSIM 하나에는 한 번에 하나의 진행 중인 환불 요청만 있을 수 있습니다. 요청이 `PENDING` 또는 `PROCESSING` 상태일 때 두 번째 요청을 보내면 진행 중인 요청의 `refundId`와 함께 `409`가 반환되므로, 재시도로 중복이 생기지 않습니다. 일괄 요청에서 반복된 `iccid` 또는 `esimId`는 `DUPLICATE`로 반환되며 첫 번째 항목만 유지됩니다. [환불](/esims/refunds)을 참고하세요.
+
+## 웹훅은 반복될 수 있습니다 [#webhooks-can-repeat]
+
+Roamify는 같은 웹훅을 두 번 이상 전송할 수 있으므로, 핸들러가 두 번 실행되어도 안전하도록 만드세요. 엔드포인트가 3초 이내에 `200 OK`로 응답하지 않으면 Roamify는 간격을 늘려 가며 웹훅을 최대 3번 재시도합니다([웹훅 검증](/webhooks/verification) 참고). 환불 이벤트에는 같은 이벤트의 모든 전송에서 동일한 고정 `event_id`가 있으므로, 이미 처리한 이벤트를 걸러낼 수 있습니다. [환불 이벤트](/webhooks/types/refund#handling-duplicates)를 참고하세요.

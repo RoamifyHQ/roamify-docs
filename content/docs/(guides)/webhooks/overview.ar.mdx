@@ -1,0 +1,153 @@
+---
+title: "نظرة عامة على خطافات الويب"
+sidebarTitle: "نظرة عامة"
+description: "استقبل إشعارات أحداث Roamify الخاصة باستهلاك eSIM، وتغيّرات حالة eSIM، ورصيد الشريك، وطلبات التسويق بالعمولة، والمبالغ المستردة."
+---
+
+تتيح خطافات الويب لـ Roamify إبلاغ نظامك عند حدوث شيء ما، فلا تحتاج إلى الاستعلام الدوري من الـ API. ترسل Roamify طلب HTTPS من نوع `POST` يحمل حمولة JSON موقَّعة إلى عنوان URL لخطاف الويب الذي تضبطه في لوحة تحكم Roamify. اقرأ هذه الصفحة لتتعرّف على كيفية عمل التسليم وما يجب أن تفعله نقطة النهاية لديك. لكل حدث صفحته الخاصة ضمن الأنواع.
+
+## الأحداث [#events]
+
+تحتوي كل حمولة على `event_category` و`event_type`. وجّه المعالجة بناءً على كليهما.
+
+| الحدث | `event_category` | `event_type` | يُرسَل عندما |
+| --- | --- | --- | --- |
+| [حالة eSIM](/webhooks/types/esim-status) | `esim` | `status` | تتغيّر حالة شريحة eSIM، على سبيل المثال عند تثبيتها أو تفعيلها. |
+| [استهلاك eSIM](/webhooks/types/esim-usage) | `esim` | `usage` | كل 4 ساعات لكل شريحة eSIM مفعّلة، وعندما يبلغ استهلاك البيانات 25% و50% و75% و90% و100%. |
+| [رصيد الشريك](/webhooks/types/partner-balance) | `partner` | `low_balance`، `insufficient_balance`، `top_up` | ينخفض رصيدك، أو تتجاوز معاملةٌ رصيدك، أو تضيف أموالًا. |
+| [طلبات التسويق بالعمولة](/webhooks/types/affiliate-orders) | `affiliate` | `order` | يُقدَّم طلب عبر روابط التسويق بالعمولة الخاصة بك. |
+| [الاسترداد](/webhooks/types/refund) | `refund` | `refunded`، `rejected` | يبتّ فريق دعم Roamify في أحد طلبات الاسترداد الخاصة بك. |
+
+نضيف أحداثًا جديدة بمرور الوقت. أقرّ باستلام أي `event_category` أو `event_type` لا يتعرّف عليه المعالج لديك وتجاهله، بدلًا من رفضه.
+
+## كيفية عمل التسليم [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as نقطة نهاية خطاف الويب لديك
+    participant W as العامل الخلفي لديك
+    Note over R: يقع حدث
+    R->>E: POST حمولة JSON مع الترويسة X-Roamify-Signature
+    E->>E: أعد حساب HMAC-SHA256 للمحتوى الخام وقارن
+    alt التوقيع مطابق
+        E->>W: ضع الحدث في قائمة الانتظار
+        E-->>R: 200 OK خلال 3 ثوانٍ
+        W->>W: عالجه حسب event_category وevent_type
+    else التوقيع غير مطابق
+        E-->>R: 401 وتجاهل الطلب
+    end
+```
+
+إذا لم تستجب نقطة النهاية لديك خلال 3 ثوانٍ، تعيد Roamify إرسال خطاف الويب حتى 3 مرات على فترات متزايدة. يتناول قسم [التحقق](/webhooks/verification) فحص التوقيع وإعادة المحاولات بالتفصيل.
+
+## المتطلبات الإلزامية [#mandatory-requirements]
+
+يجب أن تستوفي نقطة نهاية خطاف الويب لديك ما يلي:
+
+- **استخدام HTTPS** مع شهادة SSL صالحة.
+- **التحقق من التوقيع.** يحمل كل طلب الترويسة `X-Roamify-Signature`: وهي قيمة HMAC-SHA256 بترميز سداسي عشري لمحتوى الطلب الخام، محسوبة باستخدام المفتاح السري لخطاف الويب الخاص بك. أعد حسابها وارفض الطلب إذا لم تتطابق.
+- **الاستجابة بسرعة.** أعِد `200 OK` خلال 3 ثوانٍ، قبل أي معالجة بطيئة.
+
+## مثال على معالج [#sample-webhook-flow]
+
+تتحقق هذه المعالجات المبسّطة من التوقيع، وتُقرّ باستلام الطلب، وتترك العمل الفعلي لمهمة في الخلفية. اقرأ المحتوى كبايتات خام. إذا حلّلت JSON ثم أعدت تسلسله، فقد تتغيّر البايتات ولن يتطابق التوقيع.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## الممارسات الموصى بها [#recommended-practices]
+
+- **أقرّ بالاستلام أولًا، وعالج لاحقًا.** ضع الحدث في قائمة انتظار وأعِد `200 OK` فورًا. نفّذ عمليات الكتابة في قاعدة البيانات والاستدعاءات إلى الخدمات الأخرى في عامل خلفي.
+- **توقّع التكرار.** تصل عملية التسليم المُعادة بالحمولة نفسها، لذا اجعل معالجتك عديمة التكرار. تحمل أحداث الاسترداد قيمة [`event_id`](/webhooks/types/refund#handling-duplicates) يمكنك استخدامها لتجاهل النسخ المكررة.
+- **سجّل كل طلب** واستجابتك له، لتتمكن من تصحيح عمليات التسليم الفاشلة أو المرفوضة.
+- **عالج الأخطاء في العامل.** التقط حالات فشل المعالجة هناك وسجّلها وأطلق تنبيهات بشأنها، بدلًا من إفشال طلب خطاف الويب.
+- **اختبر الحالات الحدّية:** توقيع غير صحيح، و`event_type` غير معروف، وخدمة لاحقة بطيئة، والحدث نفسه مُسلَّمًا مرتين.
+- **حافظ على سرية المفتاح.** خزّن المفتاح السري لخطاف الويب خارج الشيفرة، على سبيل المثال في متغير بيئة، ولا تسجّله أبدًا.

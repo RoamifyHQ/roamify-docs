@@ -1,0 +1,102 @@
+---
+title: "Webhook verifikācija"
+sidebarTitle: "Verifikācija"
+description: "Pārbaudiet galveni X-Roamify-Signature katrā Roamify webhook un izpildiet HTTPS un 3 sekunžu atbildes laika prasības."
+---
+
+Ikviens, kurš zina jūsu webhook URL, var tam nosūtīt pieprasījumu. Pārbaudiet galveni `X-Roamify-Signature` katrā pieprasījumā, lai rīkotos tikai pēc notikumiem, kas patiešām nāk no Roamify un ceļā nav mainīti. Šajā lapā ir uzskaitīts, kas jādara jūsu galapunktam, un parādīts, kā pārbaudīt parakstu.
+
+## Prasības galapunktam [#pre-requisites]
+
+1. **HTTPS.** Jūsu webhook galapunktam jābūt sasniedzamam, izmantojot HTTPS, lai dati pārsūtīšanas laikā būtu šifrēti.
+2. **Derīgs SSL sertifikāts.** Sertifikātam jābūt derīgam un uzticamam.
+3. **Ātra atbilde.** Atbildiet ar `200 OK` 3 sekunžu laikā, lai apstiprinātu webhook saņemšanu. Ja jūsu galapunkts šajā laikā neatbild, Roamify atkārto webhook līdz 3 reizēm ar pieaugošiem intervāliem.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Jūsu galapunkts
+    R->>E: POST notikums
+    alt 200 OK 3 sekunžu laikā
+        E-->>R: 200 OK
+        Note over R: Piegādāts, bez atkārtojuma
+    else Nav atbildes laikā
+        loop Līdz 3 atkārtojumiem ar pieaugošiem intervāliem
+            R->>E: Tas pats notikums ar POST vēlreiz
+        end
+    end
+```
+
+Atkārtojumu dēļ viens un tas pats notikums var jūs sasniegt vairāk nekā vienu reizi. Padariet apstrādi idempotentu.
+
+## Verifikācijas process [#verification-process]
+
+`X-Roamify-Signature` ir pieprasījuma neapstrādātā pamatteksta HMAC-SHA256 heksadecimālā kodējumā, aprēķināts ar jūsu webhook slepeno atslēgu. Tiklīdz pieprasījums sasniedz jūsu galapunktu:
+
+1. Nolasiet neapstrādāto pieprasījuma pamattekstu kā baitus, pirms jebkādas JSON parsēšanas.
+2. Nolasiet galveni `X-Roamify-Signature`.
+3. Aprēķiniet neapstrādātā pamatteksta HMAC-SHA256 ar savu webhook slepeno atslēgu kā heksadecimālu virkni.
+4. Salīdziniet to ar galveni, izmantojot salīdzināšanu konstantā laikā.
+5. Ja tie neatbilst, noraidiet pieprasījumu, piemēram, ar `401`. Ja tie atbilst, atgrieziet `200 OK` un apstrādājiet notikumu.
+
+<Callout type="warn">
+Aprēķiniet parakstu no tieši tiem baitiem, ko saņēmāt. JSON parsēšana un atkārtota serializēšana var mainīt atstarpes vai atslēgu secību, un paraksts vairs neatbildīs.
+</Callout>
+
+### Verifikācijas koda piemērs [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Pilnu apstrādātāju, kas pārbauda, apstiprina un ievieto notikumu rindā, skatiet sadaļā [apstrādātāja piemērs](/webhooks/overview#sample-webhook-flow).

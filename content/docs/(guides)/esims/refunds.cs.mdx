@@ -1,0 +1,338 @@
+---
+title: "Refundace"
+sidebarTitle: "Refundace"
+description: "Vytvářejte (i hromadně), získávejte, vypisujte a rušte žádosti o refundaci eSIM z vašich objednávek. K refundaci dojde až po schválení žádosti podporou Roamify."
+---
+
+Žádostí o refundaci požádáte Roamify o vrácení peněz za eSIM, například když ji zákazník nemohl nainstalovat nebo byla cesta zrušena. Žádost podáte přes API nebo Partner Portal a rozhoduje o ní podpora Roamify.
+
+<Callout type="idea">
+Vyzkoušejte si tyto požadavky naživo v referenci API s vlastním přístupovým tokenem:
+
+- [Vytvoření žádosti o refundaci](/api-reference/refunds/create-refund-request/)
+- [Hromadné vytvoření žádostí o refundaci](/api-reference/refunds/create-bulk-refund-requests/)
+- [Získání žádosti o refundaci](/api-reference/refunds/get-refund-request/)
+- [Výpis žádostí o refundaci](/api-reference/refunds/list-refund-requests/)
+- [Zrušení žádosti o refundaci](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Jak fungují žádosti o refundaci [#how-refund-requests-work]
+Žádost o refundaci žádá podporu Roamify o refundaci jedné eSIM z některé z vašich objednávek. **Vy podáte žádost, podpora Roamify ji posoudí a k refundaci dojde až po jejím schválení.** Samotné podání žádosti nikdy nepřevádí peníze a nezneplatňuje eSIM.
+
+```mermaid
+flowchart LR
+    S["Podáte žádost"] --> P[PENDING]
+    P -->|Zrušíte ji| C[CANCELLED]
+    P -->|Podpora schválí| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM deaktivována, peníze vráceny"]
+    P -->|Podpora zamítne| RJ["REJECTED, s uvedením důvodu"]
+```
+
+- O každé žádosti rozhoduje podpora Roamify. Žádost o eSIM, která již byla nainstalována nebo spotřebovala data, je přijata k posouzení, nikoli předem odmítnuta.
+- Okamžitě se odmítá pouze žádost o eSIM, která již **byla refundována** (`422`).
+- eSIM může mít současně **jen jednu otevřenou žádost**. Druhá žádost, zatímco je první ve stavu `PENDING` nebo `PROCESSING`, je odmítnuta s kódem `409` a s `refundId` otevřené žádosti.
+- Refundace se vyplácí stejným způsobem, jakým byla objednávka zaplacena. U objednávky zaplacené ze zůstatku se částka připíše zpět na váš zůstatek.
+- V Partner Portal mohou žádosti podávat a rušit pouze členové týmu s rolí **ADMIN** nebo **OPERATION**. Ostatní role je mohou pouze sledovat.
+
+Každý níže uvedený endpoint vyžaduje váš přístupový token v hlavičce `Authorization: Bearer <token>`. Viz [Ověření](/authentication).
+
+<Callout type="info">
+Žádost sledujte pomocí [Získání žádosti o refundaci](#get-a-refund-request), nebo nastavte URL webhooku a dostávejte [událost refundace](/webhooks/types/refund), když je žádost refundována nebo zamítnuta.
+</Callout>
+
+## Žádost o refundaci v Partner Portal [#request-a-refund-in-the-partner-portal]
+Žádosti můžete podávat a sledovat také v Roamify Partner Portal. Platí v něm stejná pravidla jako v API.
+
+- **Inventory** (eSIM, které ještě nebyly přiřazeny): u eSIM zvolte **Request refund**. Otevře se boční panel s vyplněným ID eSIM. Vyberte důvod, případně přidejte poznámky a odešlete.
+- **eSIMs**: u eSIM otevřete **View eSIM** a zvolte **Request refund**. Panel se otevře s vyplněným ICCID. Vyberte důvod a odešlete.
+- **Refund Requests**: seznam všech žádostí s jejich stavem. Vyhledávejte podle ICCID, zrušte čekající žádost nebo otevřete její podrobnosti. **New refund request** odešle až 50 ICCID najednou, nebo jedno ID eSIM pro eSIM, která ještě nemá ICCID.
+
+Důvod je povinný. Když je důvodem `OTHER`, jsou povinné také poznámky o délce alespoň 10 znaků.
+
+## Vytvoření žádosti o refundaci [#create-a-refund-request]
+Požádejte o refundaci jedné eSIM.
+
+`POST /api/refund`
+
+| Název | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `productType` | string | Ano | Co se refunduje. Zatím je podporováno pouze `esim`; jakákoli jiná hodnota vrátí `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | Jeden z `iccid` a `esimId` | ICCID eSIM. Použijte ho, jakmile eSIM ICCID má. |
+| `esimId` | string | Jeden z `iccid` a `esimId` | ID eSIM. Použijte ho u eSIM, která ještě nemá ICCID, například u takové, která nebyla nikdy přiřazena. |
+| `reason` | string | Ano | Proč o refundaci žádáte. Viz [Důvody refundace](#refund-reasons). |
+| `notes` | string | Pouze když je `reason` rovno `OTHER` | Volný text pro tým podpory, až 1000 znaků. S `OTHER` alespoň 10 znaků. |
+
+Pošlete **právě jeden** z parametrů `iccid` a `esimId`.
+
+### Ukázkový požadavek [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Odpověď [#response]
+Nová žádost vrátí `201`. `data` je [objekt žádosti o refundaci](#the-refund-request-object) doplněný o objekt `tracking`, který udává, kde se na žádost dotazovat.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Hromadné vytvoření žádostí o refundaci [#create-refund-requests-in-bulk]
+Požádejte o refundaci až 20 eSIM v jednom volání.
+
+`POST /api/refund/bulk`
+
+| Název | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `productType` | string | Ano | Stejně jako u jednotlivé žádosti. Platí pro všechny položky. |
+| `refunds` | array | Ano | Od `1` do `20` položek. Každá položka má právě jeden z parametrů `iccid` a `esimId` a dále `reason` a `notes`, se stejnými pravidly jako u [jednotlivé žádosti](#create-a-refund-request). |
+
+<Callout type="warn">
+Neplatná položka způsobí selhání **celého volání** s kódem `400` a nic se nevytvoří. Položku opravte a volání pošlete znovu. Položky, které jsou platné, ale jednotlivě odmítnuté (například eSIM, která již má otevřenou žádost), jsou místo toho uvedeny ve výsledcích.
+</Callout>
+
+### Ukázkový požadavek [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Ukázková odpověď [#bulk-response]
+Volání vrátí `200` se `summary` a jedním výsledkem pro každou položku, v pořadí, v jakém jste je poslali. Objekt `refund` je zde zkrácený; jde o úplný [objekt žádosti o refundaci](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Každý výsledek má `status` s jednou z těchto hodnot:
+
+| Stav | Význam |
+| --- | --- |
+| `CREATED` | Žádost byla vytvořena. Obsahuje ji `refund`. |
+| `FAILED` | Žádost byla odmítnuta. `error` obsahuje `code` a `message` a dále `reasons` (pro `REFUND_NOT_ELIGIBLE`) nebo `refundId` otevřené žádosti (pro `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | Stejné `iccid` nebo `esimId` se ve volání objevilo již dříve. Vytvoří se pouze první a `duplicateOf` je index zachované položky. |
+
+## Získání žádosti o refundaci [#get-a-refund-request]
+Získejte jednu žádost podle jejího ID nebo podle eSIM, které se týká.
+
+`GET /api/refund`
+
+Pošlete **právě jeden** z těchto parametrů dotazu:
+
+| Název | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `refundId` | string | Jeden ze tří | Vrátí tuto žádost. |
+| `esimId` | string | Jeden ze tří | Vrátí nejnovější žádost pro tuto eSIM. |
+| `iccid` | string | Jeden ze tří | Vrátí nejnovější žádost pro toto ICCID. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Vrátí `200` s `{ "status": "success", "data": { ... } }`, kde `data` je [objekt žádosti o refundaci](#the-refund-request-object). Pokud nic neodpovídá, vrátí `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Výpis žádostí o refundaci [#list-refund-requests]
+Vypíše vaše žádosti, od nejnovější.
+
+`GET /api/refunds`
+
+Všechny parametry dotazu jsou volitelné:
+
+| Název | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `status` | string | Ne | Pouze žádosti s tímto [stavem](#refund-statuses). |
+| `iccid` | string | Ne | Pouze žádosti pro tuto eSIM. Pošlete nejvýše jeden z parametrů `iccid` a `esimId`. |
+| `esimId` | string | Ne | Pouze žádosti pro tuto eSIM. |
+| `limit` | number | Ne | Velikost stránky, od `1` do `100`. |
+| `cursor` | string | Ne | `nextCursor` předchozí stránky. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` obsahuje [objekty žádostí o refundaci](#the-refund-request-object), zde zkrácené:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Když `nextCursor` není `null`, pošlete ho zpět jako `cursor` a získáte další stránku.
+
+## Zrušení žádosti o refundaci [#cancel-a-refund-request]
+Stáhněte žádost, se kterou podpora zatím nic neudělala.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Název | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Ano | Žádost, kterou chcete zrušit. |
+
+Zrušit lze pouze žádost ve stavu `PENDING`. Jakmile ji podpora začne zpracovávat, volání vrátí `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Vrátí `200` s `{ "status": "success", "data": { ... } }`, kde `data` je zrušená žádost se `status` rovným `CANCELLED`. Pro stejnou eSIM pak můžete podat novou žádost.
+
+## Objekt žádosti o refundaci [#the-refund-request-object]
+| Pole | Typ | Popis |
+| --- | --- | --- |
+| `refundId` | string | ID žádosti. |
+| `status` | string | Viz [Stavy refundace](#refund-statuses). |
+| `productType` | string | Zatím vždy `esim`. |
+| `item` | object | eSIM: `esimId` a `orderId` a dále, pokud jsou známy, `iccid` (jakmile ho eSIM má), `referenceId`, `countryName` a `optionName`. |
+| `reason` | string | Viz [Důvody refundace](#refund-reasons). |
+| `notes` | string | Vaše poznámky. |
+| `amount` | number \| null | Refundovaná částka v měně `currency`. `null`, dokud žádost není ve stavu `REFUNDED`. |
+| `currency` | string \| null | Měna hodnoty `amount`. |
+| `balanceCreditUsd` | number \| null | Částka připsaná na váš zůstatek v USD, u objednávek zaplacených ze zůstatku. |
+| `transaction` | object \| null | Refundace platby: `id`, `paymentMethod`, `paymentStatus` a `refundedAt`. |
+| `rejectionReason` | string \| null | Proč ji podpora zamítla: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` nebo `OTHER`. |
+| `rejectionNote` | string \| null | Vysvětlení podpory, pokud bylo uvedeno. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Unixová časová razítka v sekundách. |
+| `history` | array | Všechny stavy, kterými žádost prošla, ve tvaru `{ status, at }`. |
+
+## Důvody refundace [#refund-reasons]
+| Důvod | Kdy ho použít |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM nebylo možné v zařízení nainstalovat nebo aktivovat. |
+| `NO_CONNECTIVITY` | eSIM je nainstalovaná, ale v destinaci nemá datové připojení. |
+| `WRONG_PACKAGE` | Byla zakoupena špatná destinace nebo datový tarif. |
+| `DUPLICATE_PURCHASE` | eSIM byla omylem zakoupena vícekrát. |
+| `TRIP_CANCELLED` | Cesta byla zrušena nebo změněna. |
+| `DEVICE_NOT_COMPATIBLE` | Zařízení zákazníka nepodporuje eSIM nebo je zamčené. |
+| `CUSTOMER_REQUEST` | Zákazník si to rozmyslel. |
+| `OTHER` | Cokoli jiného. Jsou povinné `notes` o délce alespoň 10 znaků. |
+
+## Stavy refundace [#refund-statuses]
+| Stav | Význam |
+| --- | --- |
+| `PENDING` | Podáno. Podpora Roamify ji zatím nezačala zpracovávat. Můžete ji zrušit. |
+| `PROCESSING` | Schváleno. Refundace se zpracovává. |
+| `REFUNDED` | Refundace je dokončena a eSIM byla deaktivována. |
+| `REJECTED` | Podpora žádost zamítla. Viz `rejectionReason` a `rejectionNote`. |
+| `CANCELLED` | Žádost jste zrušili před posouzením. |
+
+## Chyby [#errors]
+Každá chyba refundace má tvar `{ "message": "...", "status": "failed", "code": "..." }`, takže se můžete rozhodovat podle `code`.
+
+| HTTP | `code` | Význam |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parametr chybí nebo je neplatný, případně tělo není platný JSON. Například jsou zadány oba parametry `iccid` a `esimId` nebo ani jeden, hromadný požadavek má více než 20 položek nebo je `limit` neplatný. |
+| `400` | `REFUND_INVALID_REASON` | `reason` není jedním z [podporovaných důvodů](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` je `OTHER` bez `notes` o délce alespoň 10 znaků. |
+| `404` | `ESIM_NOT_FOUND` | Žádná eSIM vašeho účtu nemá toto `iccid` nebo `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Hodnotě `refundId`, `esimId` nebo `iccid` neodpovídá žádná žádost. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM již má otevřenou žádost. Tělo obsahuje její `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Zrušit lze pouze žádost ve stavu `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM nelze refundovat. `reasons` uvádí důvody, například `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Podporováno je pouze `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Dočasné selhání. Zkuste to později. |
+
+Chyby ověření rovněž obsahují `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` a `429` `API_KEY_USAGE_EXCEEDED`. Viz [Ověření](/authentication).

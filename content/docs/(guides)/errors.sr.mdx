@@ -1,0 +1,153 @@
+---
+title: "Грешке API-ја"
+description: "Грешке Roamify API-ја по HTTP статусу и модулу: формати одговора, грешке аутентификације, eSIM поруџбина, повраћаја новца, ваучера и осигурања, и које треба поновити."
+---
+
+Ова страница окупља грешке Roamify API-ја на једном месту, груписане по модулу. Користите је да пронађете грешку коју сте добили и одлучите шта даље. Страница сваког модула такође наводи своје грешке поред крајњих тачака.
+
+## Читање грешке [#reading-an-error]
+
+Свака грешка има HTTP статусни код у опсегу `4xx` или `5xx`. Прво се гранајте по статусу, а поруку третирајте као текст намењен људима. Тело има један од три облика:
+
+| Облик | Када | Пример |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Већина грешака. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Свака грешка на [крајњим тачкама за повраћај новца](/esims/refunds#errors). Гранајте се по `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Параметар упита или поље тела не прође валидацију пре покретања крајње тачке (`400`), или неочекивана грешка сервера (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Поруке у табелама испод наведене су тачно онако како их API шаље, укључујући и њихове словне грешке.
+
+## Које грешке треба поновити [#which-errors-to-retry]
+
+| HTTP | Шта значи | Шта урадити |
+| --- | --- | --- |
+| `400`, `404`, `422` | Нешто није у реду са самим захтевом. | Исправите захтев. Поновно слање без измена враћа исту грешку. |
+| `401`, `403` | Токен недостаје, неважећи је или нема дозволу за ову радњу. | Исправите токен или затражите од подршке да омогући функцију. Погледајте [Грешке аутентификације](#authentication-errors). |
+| `409` | Ресурс је у стању које је у сукобу са захтевом, на пример `referenceId` који је већ искоришћен. | Прочитајте поруку пре него што поновите захтев. Често значи да је ранији покушај већ успео. |
+| `429` | Достигли сте ограничење коришћења или броја захтева. | Сачекајте, па поновите са постепеним одлагањем. |
+| `500`, `503` | Привремени квар на страни Roamify-ја. | Поновите са постепеним одлагањем и обратите се подршци ако се проблем настави. |
+| `502` | Само на `POST /api/insurance/apply`: издавање полисе није успело. | Порука каже да ли треба покушати касније или проверити податке о путнику. Проверите полису пре него што поновите захтев. |
+
+Понављање захтева који нешто креира може то креирати двапут. Прочитајте [Понављање захтева и идемпотентност](/guides/retries-and-idempotency) пре него што поновите поруџбину, серију ваучера или полису осигурања.
+
+## Грешке аутентификације [#authentication-errors]
+
+Могу доћи са било које крајње тачке која захтева аутентификацију. Погледајте [Аутентификација](/authentication#response-and-error-handling).
+
+| HTTP | Порука | Шта урадити |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Пошаљите `Authorization: Bearer <token>`. Заглавље недостаје или је неисправно, или је токен онемогућен. |
+| `404` | API key not found, please make sure you have provided a valid API key | Токен није препознат. Проверите да ли има словних грешака и користите актуелни токен: ротирани токен одмах престаје да ради. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Токен је важећи, али нема дозволу да користи ову крајњу тачку. Обратите се подршци ако би требало да је има. |
+| `429` | API key usage exceeded or rate limited, please try again later | Сачекајте, па поновите са постепеним одлагањем. |
+
+## Грешке eSIM поруџбина [#esim-order-errors]
+
+Из [Поруџбина](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` и `GET /api/esim/order`.
+
+| HTTP | Порука |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Грешка о датуму почетка путовања долази од тренутне поруџбине, која не може да прими `startDate`. Поруџбина је у том тренутку већ креирана, па одговор садржи и објекат `recovery` са `orderId`, `referenceId` и саветом. Уместо поновног поручивања, генеришите eSIM помоћу [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) и `startDate`.
+
+## Грешке повраћаја новца [#refund-errors]
+
+Из [Повраћаја новца](/esims/refunds#errors). Гранајте се по `code`.
+
+| HTTP | `code` | Значење |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Параметар недостаје или је неважећи. На пример, послата су оба или ниједан од `iccid` и `esimId`, више од 20 групних уноса или неважећи `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` није један од подржаних разлога. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` је `OTHER` без `notes` од најмање 10 знакова. |
+| `404` | `ESIM_NOT_FOUND` | Ниједна eSIM картица вашег налога нема тај `iccid` или `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Ниједан захтев не одговара `refundId`, `esimId` или `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM већ има отворен захтев. Тело садржи његов `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Само захтев са статусом `PENDING` може да се откаже. |
+| `422` | `REFUND_NOT_ELIGIBLE` | За eSIM не може да се изврши повраћај новца. `reasons` наводи зашто, на пример `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Подржан је само `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Привремени квар. Покушајте поново касније. |
+
+Грешке аутентификације на крајњим тачкама за повраћај новца такође садрже `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` или `API_KEY_USAGE_EXCEEDED`.
+
+## Грешке ваучера [#voucher-errors]
+
+Из [Ваучера](/esims/vouchers). Крајње тачке за ваучере омогућавају се по приступном токену за одабране партнере.
+
+| HTTP | Порука | Крајње тачке |
+| --- | --- | --- |
+| `400` | "packageId" is required | Креирање ваучера |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Креирање ваучера |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Креирање ваучера |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Листање ваучера |
+| `400` | "limit" must be greater than or equal to 1 | Листање ваучера |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Све крајње тачке за ваучере |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Све крајње тачке за ваучере |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Креирање ваучера |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Преузимање, преузимање по коду, опозивање |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Креирање ваучера |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Опозивање |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Опозивање |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Све крајње тачке за ваучере |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Креирање ваучера |
+
+Поруке `400` под наводницима су грешке валидације, па стижу у пољу `error`. Ваучер који припада другом партнеру враћа `404`, а не `403`.
+
+## Грешке осигурања [#insurance-errors]
+
+Из [Поруџбина осигурања](/insurance/orders#errors), [полиса](/insurance/policies#errors) и [пакета](/insurance/packages#errors). Осигурање је доступно путницима који су држављани или резиденти Саудијске Арабије.
+
+### Поруџбине [#orders]
+
+| HTTP | Порука |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+ID eSIM поруџбине враћа `404` на крајњој тачки за поруџбине осигурања, иако поруџбина постоји.
+
+### Примена и читање полиса [#applying-and-reading-policies]
+
+| HTTP | Порука |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Полиса која припада другом партнеру враћа `404`, а не `403`.
+
+### Пакети [#packages]
+
+| HTTP | Порука |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

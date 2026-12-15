@@ -1,0 +1,455 @@
+---
+title: "Vakuutukset"
+sidebarTitle: "Vakuutukset"
+description: "Myönnä varattu vakuutus nimetylle matkustajalle ja lue sitten yksittäinen vakuutus tai listaa vakuutuksesi ja niiden tilat."
+---
+
+Käytä näitä päätepisteitä, kun olet [tehnyt vakuutustilauksen](/insurance/orders#create-insurance-order). Tilaus antaa sinulle yhden `policyId`-arvon kutakin varattua vakuutusta kohden. Myönnä kukin niistä lähettämällä matkustajan tiedot, ja lue sitten vakuutus saadaksesi asiakkaallesi vakuutusasiakirjan.
+
+<Callout type="idea">
+Kokeile näitä pyyntöjä suoraan API-viitteessä omalla käyttöoikeustunnuksellasi:
+
+- [Myönnä vakuutus](/api-reference/insurance/apply-insurance/)
+- [Hae vakuutus](/api-reference/insurance/get-insurance-policy/)
+- [Hae vakuutukset](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Kelpoisuus: vain Saudi-Arabian kansalaiset ja asukkaat.** Saat myydä vakuutuspaketteja vain matkustajille, jotka ovat Saudi-Arabian kansalaisia tai asukkaita. Roamifyn validointi on tarkoituksella väljempi kuin minkään yksittäisen vakuutuksenantajan säännöt, joten kelpaamaton matkustaja voi läpäistä validoinnin täällä ja silti tulla vakuutuksenantajan hylkäämäksi, kun vakuutus myönnetään.
+</Callout>
+
+## Myönnä vakuutus [#apply-insurance]
+
+Myöntää varatun vakuutuksen nimetylle matkustajalle. Tämä on vaihe, joka luo varsinaisen vakuutuksen.
+
+`POST /api/insurance/apply`
+
+**Todennus:** käyttöoikeustunnus `Authorization: Bearer` -otsakkeessa. Katso [Todennus](/authentication).
+
+### Parametrit [#parameters]
+
+Lähetä JSON-runko. Kaikki päivämäärät käyttävät muotoa `DD/MM/YYYY`.
+
+| Nimi | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `policyId` | string | Kyllä | Varatun vakuutuksen tunniste [`POST /api/insurance/order`](/insurance/orders#create-insurance-order) -vastauksen `items`-kohteista. |
+| `startDate` | string | Kyllä | Vakuutusturvan ensimmäinen päivä. |
+| `endDate` | string | Kyllä | Vakuutusturvan viimeinen päivä. |
+| `mobile` | string | Kyllä | Matkustajan matkapuhelinnumero. |
+| `email` | string | Kyllä | Matkustajan sähköpostiosoite. |
+| `insurer` | object | Kyllä | Vakuutettu matkustaja. |
+| `insurer.firstName` | string | Kyllä | Matkustajan etunimi. |
+| `insurer.lastName` | string | Kyllä | Matkustajan sukunimi. |
+| `insurer.nationality` | string | Kyllä | Matkustajan kansalaisuus. |
+| `insurer.dateOfBirth` | string | Jos paketti edellyttää | Matkustajan syntymäaika. |
+| `insurer.idNumber` | string | Jos paketti edellyttää | Matkustajan henkilötunnus. |
+| `insurer.passportNumber` | string | Jos paketti edellyttää | Matkustajan passin numero. |
+
+### Mitkä matkustajan kentät ovat pakollisia [#which-traveller-fields-are-required]
+
+Tilaamasi paketti määrää `requirements`-lippujensa kautta, ovatko `dateOfBirth`, `idNumber`, `passportNumber` ja `mobile` pakollisia. Liput kopioidaan vakuutukseen, kun teet tilauksen. Lue ne päätepisteestä [`GET /api/insurance/packages`](/insurance/packages#requirements) ennen kuin rakennat kassalomakkeesi, tai päätepisteestä [`GET /api/insurance/policy`](#get-insurance-policy) jo hallussasi olevalle vakuutukselle.
+
+| `requirements`-lippu | Kenttä, jota se koskee | Kun arvo on `true` |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | On lähetettävä |
+| `idNumber` | `insurer.idNumber` | On lähetettävä |
+| `passportNumber` | `insurer.passportNumber` | On lähetettävä |
+| `phoneNumber` | `mobile` | On lähetettävä |
+
+Kenttä, jota paketti ei pyydä, ohitetaan. Kentän, jota se pyytää, on oltava mukana ja oikeassa muodossa.
+
+<Callout type="warn">
+`mobile` ja `email` ovat pakollisia **jokaisessa** apply-kutsussa `requirements`-lipuista riippumatta. Vakuutuksenantaja tarvitsee keinon tavoittaa matkustaja vakuutuksen myöntämiseksi.
+</Callout>
+
+### Validointisäännöt [#validation-rules]
+
+| Kenttä | Sääntö |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, vähintään 1 päivän päässä tulevaisuudessa. Vakuutusturva ei voi alkaa tänään. Päivämääriä verrataan UTC-ajassa. |
+| `endDate` | `DD/MM/YYYY`, ehdottomasti `startDate`-arvon jälkeen ja tilatun paketin `day`-rajan sisällä. |
+| `mobile` | 8–15 numeroa kansainvälisessä muodossa ilman alun `+`-merkkiä. Esimerkiksi `966512345678`. |
+| `email` | Kelvollinen sähköpostiosoite. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, menneisyydessä ja enintään 120 vuotta sitten. |
+| `insurer.idNumber` | 5–20 kirjainta tai numeroa. |
+| `insurer.passportNumber` | 5–20 kirjainta tai numeroa. |
+
+API pysähtyy ensimmäiseen löytämäänsä ongelmaan, joten pyyntö, jossa on useita virheitä, raportoi ne yksi kerrallaan.
+
+<Callout type="info">
+Nämä säännöt ovat tarkoituksella laajemmat kuin minkään yksittäisen vakuutuksenantajan hyväksymät. Nykyinen Saudi-Arabian vakuutuksenantaja hyväksyy esimerkiksi vain 10-numeroisen saudiarabialaisen henkilötunnuksen ja `966`-alkuisen matkapuhelinnumeron, ja se tarkistaa nämä itse myöntämisen yhteydessä. Roamifyn validoinnin läpäiseminen ei takaa, että vakuutuksenantaja myöntää vakuutuksen.
+</Callout>
+
+### Esimerkkipyyntö [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Esimerkkivastaus [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+Vakuutusvastaukset eivät koskaan palauta matkustajan henkilötietoja. Lähettämiäsi henkilötunnusta, passin numeroa, syntymäaikaa, kansalaisuutta, matkapuhelinnumeroa ja sähköpostiosoitetta ei palauteta. Saat vain `insurerName`-arvon ja myönnetyn vakuutusasiakirjan.
+</Callout>
+
+### Vastauksen kentät [#response-fields]
+
+Kaikki kolme tämän sivun päätepistettä palauttavat vakuutukset tässä muodossa.
+
+| Kenttä | Tyyppi | Kuvaus |
+| --- | --- | --- |
+| `policyId` | string | Vakuutuksen tunniste. |
+| `orderId` | string | Vakuutuksen varanneen tilauksen tunniste. |
+| `packageId` | string | Vakuutuspaketin tunniste. |
+| `package` | string | Paketin näyttönimi. |
+| `countryName` | string | Maa, jota vakuutus koskee. |
+| `type` | string | Palvelun tyyppi. Aina `insurance`. |
+| `status` | string | Vakuutuksen tila. Katso [Vakuutusten tilat](#policy-statuses). |
+| `startDate` | string | Vakuutusturvan alkamispäivä, `DD/MM/YYYY`. Tyhjä, kunnes myönnät vakuutuksen. |
+| `endDate` | string | Vakuutusturvan päättymispäivä, `DD/MM/YYYY`. Tyhjä, kunnes myönnät vakuutuksen. |
+| `insurerName` | string | Vakuutetun matkustajan koko nimi. Tyhjä, kunnes myönnät vakuutuksen. |
+| `requirements` | object | Matkustajan kentät, joita tämän vakuutuksen paketti edellyttää. Katso [Mitkä matkustajan kentät ovat pakollisia](#which-traveller-fields-are-required). |
+| `coverage` | object | Vakuutusturvan yhteenveto: `insuredType`, `day` ja `benefits`. |
+| `policy` | object tai null | Myönnetty vakuutusasiakirja tai `null`, kunnes vakuutuksenantaja on myöntänyt sen. |
+| `policy.policyNo` | string | Vakuutuksenantajan vakuutusnumero. |
+| `policy.policyIssuanceDate` | string | Päivä, jona vakuutuksenantaja myönsi vakuutuksen. |
+| `policy.policyLink` | string | Linkki vakuutusasiakirjaan. Anna tämä asiakkaallesi. |
+| `createdAt` | number | Vakuutuksen varaushetken Unix-aikaleima. |
+| `updatedAt` | number | Vakuutuksen viimeisimmän päivityksen Unix-aikaleima. |
+| `expiredAt` | number | Vakuutusturvan päättymishetken Unix-aikaleima tai `-1`, jos sitä ei ole vielä asetettu. |
+
+### Virheet [#errors]
+
+| HTTP-tila | Viesti |
+| --- | --- |
+| `400` | Pyynnön validointiviesti `error`-kentässä, esimerkiksi `"mobile" is required` tai `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Todennusvirheet (`401`, `403`) on lueteltu kohdassa [API-virheet](/errors#authentication-errors).
+
+### Kun apply-kutsu epäonnistuu [#when-an-apply-call-fails]
+
+Vakuutuksen myöntäminen ei ole idempotenttia, joten älä koskaan yritä `POST /api/insurance/apply` -kutsua uudelleen sokeasti. Vakuutus, joka on jo tilassa `ISSUED`, `ACTIVE` tai `EXPIRED`, palauttaa `409`. Lue tilakoodi ja viesti ja tarkista vakuutus päätepisteellä [`GET /api/insurance/policy`](#get-insurance-policy) ennen kuin yrität uudelleen.
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Tilakoodi}
+    B -->|200| C["Anna asiakkaallesi policy.policyLink"]
+    B -->|400| D[Korjaa matkustajan tiedot ja myönnä uudelleen]
+    B -->|"409: myöntäminen kesken"| E["Kysele GET /api/insurance/policy"]
+    E -->|policy on asetettu| C
+    B -->|"409: jo myönnetty"| F["Lue se GET /api/insurance/policy -kutsulla"]
+    B -->|502| G["Tarkista GET /api/insurance/policy, yritä sitten uudelleen tai ota yhteyttä tukeen"]
+```
+
+Katso kohdasta [Uudelleenyritykset ja idempotenssi](/guides/retries-and-idempotency), miten tämä sopii muuhun API:in.
+
+## Hae vakuutus [#get-insurance-policy]
+
+Lue yksi vakuutus: sen tila, sen `requirements` ja vakuutusasiakirja, kun se on myönnetty.
+
+`GET /api/insurance/policy`
+
+**Todennus:** käyttöoikeustunnus `Authorization: Bearer` -otsakkeessa. Katso [Todennus](/authentication).
+
+### Parametrit [#parameters-1]
+
+| Nimi | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `policyId` | string | Kyllä | Vakuutuksen tunniste. |
+
+Käytä tätä päätepistettä lukeaksesi jo hallussasi olevan vakuutuksen `requirements`-objektin ja kysellessäsi vakuutusasiakirjaa `409`-vastauksen jälkeen, joka kertoo myöntämisen olevan kesken.
+
+### Esimerkkipyyntö [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Esimerkkivastaus [#sample-response-1]
+
+Tämä vakuutus on varattu mutta sitä ei ole vielä myönnetty, joten sen matkustajakentät ovat tyhjiä ja `policy` on `null`. Kentät ovat samat kuin kohdassa [Vastauksen kentät](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Virheet [#errors-1]
+
+| HTTP-tila | Viesti |
+| --- | --- |
+| `400` | Pyynnön validointiviesti `error`-kentässä, esimerkiksi `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+Toiselle kumppanille kuuluva vakuutus palauttaa `404`, ei `403`.
+</Callout>
+
+## Hae vakuutukset [#get-insurance-policies]
+
+Listaa vakuutuksesi uusimmasta alkaen, valinnaisesti yhden tilauksen tai yhden tilan osalta.
+
+`GET /api/insurance/policies`
+
+**Todennus:** käyttöoikeustunnus `Authorization: Bearer` -otsakkeessa. Katso [Todennus](/authentication).
+
+### Parametrit [#parameters-2]
+
+Kaikki parametrit ovat valinnaisia kyselyparametreja.
+
+| Nimi | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `orderId` | string | Ei | Palauttaa vain tämän tilauksen varaamat vakuutukset. |
+| `status` | string | Ei | Palauttaa vain vakuutukset, joilla on tämä tila, esimerkiksi `ISSUED`. Täsmällinen ja kirjainkoon huomioiva. Katso [Vakuutusten tilat](#policy-statuses). |
+| `limit` | number | Ei | Palautettavien vakuutusten enimmäismäärä. Oletus on `50`. |
+
+Vakuutukset lajitellaan `createdAt`-arvon mukaan uusimmasta alkaen.
+
+### Esimerkkipyyntö [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Esimerkkivastaus [#sample-response-2]
+
+`data.policies` on luettelo vakuutuksista, joilla on kohdan [Vastauksen kentät](#response-fields) kentät. Se on tyhjä taulukko, kun mikään ei vastaa hakua.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Vakuutusten tilat [#policy-statuses]
+
+Vakuutuksen `status` on jokin näistä arvoista.
+
+| Tila | Merkitys |
+| --- | --- |
+| `NEW` | Tilauksella varattu eikä vielä myönnetty. Valmis `POST /api/insurance/apply` -kutsulle. |
+| `PENDING` | Myöntäminen on kesken. |
+| `ISSUED` | Vakuutuksenantaja on myöntänyt vakuutuksen, ja `policy`-objekti on täytetty. |
+| `ACTIVE` | Vakuutusturva on voimassa. |
+| `EXPIRED` | Vakuutusturva on päättynyt. |
+| `CANCELLED` | Vakuutus peruttiin. |
+| `REQUIRE_ACTION` | Vakuutus vaatii toimenpiteitä ennen kuin se voi edetä. |
+| `UNKNOWN` | Tilaa ei voitu määrittää. |
+
+`POST /api/insurance/apply` palauttaa `409` vakuutukselle, jonka tila on `ISSUED`, `ACTIVE` tai `EXPIRED`.

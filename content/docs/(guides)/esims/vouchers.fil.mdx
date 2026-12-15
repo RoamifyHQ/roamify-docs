@@ -1,0 +1,520 @@
+---
+title: "eSIM API: mga voucher"
+sidebarTitle: "Mga Voucher"
+description: "Gumawa ng mga batch ng voucher code na maaaring i-redeem, kung saan ang bawat isa ay nagbibigay ng isang eSIM sa sinumang mag-redeem nito. Available sa mga piling partner, ina-enable kada access token."
+---
+
+Gumamit ng mga voucher kapag gusto mong mamigay ng mga eSIM nang hindi alam kung sino ang gagamit ng mga ito. Gagawa ka ng isang batch ng mga code, ipamimigay mo ang mga ito sa anumang paraang gusto mo, at magiging isang eSIM ang bawat code para sa taong magre-redeem nito.
+
+<Callout type="idea">
+Subukan nang live ang mga request na ito sa sanggunian ng API, gamit ang sarili mong access token:
+
+- [Gumawa ng mga voucher](/api-reference/vouchers/create-vouchers/)
+- [Kunin ang mga voucher](/api-reference/vouchers/list-vouchers/)
+- [Kunin ang voucher](/api-reference/vouchers/get-voucher/)
+- [Kunin ang voucher ayon sa code](/api-reference/vouchers/get-voucher-by-code/)
+- [Bawiin ang voucher](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Para sa mga piling partner lang.** Hindi bahagi ng karaniwang partner API ang mga voucher endpoint. Ina-enable ng Roamify ang mga ito kada access token (API Key ang tawag dito ng Partner Portal), kasama ang isang allow-list ng eksaktong mga package na maaaring gawan ng voucher ng token na iyon. Kung hindi naka-enable ang feature sa iyong token, nagbabalik ng `403` ang bawat endpoint sa pahinang ito. Makipag-ugnayan sa [support@getroamify.com](mailto:support@getroamify.com) para ma-enable ito.
+</Callout>
+
+## Paano gumagana ang mga voucher [#how-vouchers-work]
+Ang voucher ay isang code na maaaring i-redeem na katumbas ng isang eSIM. Hindi tulad ng isang [order](/esims/orders), hindi nakatali ang voucher sa isang manlalakbay kapag ginawa mo ito. Gagawa ka ng isang batch, ipamamahagi ang mga code (mga gift card, kampanya, hotel check-in, goodwill mula sa support), at ang taong magre-redeem ng code ang kukuha ng eSIM.
+
+Nililikha ng Roamify ang eSIM sa likod ng bawat voucher kapag ginawa mo ito, kaya hanggang 10 voucher lang ang isang batch. Bawat voucher ay may `code` at `redeemUrl` na may anyong `https://www.getroamify.com/voucher/{code}`. Ibigay sa iyong customer ang code kung ita-type nila ito, o ang URL kung magpapadala ka ng link.
+
+```mermaid
+sequenceDiagram
+    participant App as Ang iyong app
+    participant R as Roamify
+    participant C as Customer
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Mga voucher na may code at redeemUrl
+    App->>C: Ipadala ang code o redeemUrl
+    C->>R: I-redeem sa website ng Roamify
+    Note over R: Nagiging REDEEMED ang status ng voucher
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Voucher kasama ang kasalukuyang status nito
+```
+
+## Mga kinakailangan sa access [#access-requirements]
+Dalawang pagsusuri ang tumatakbo sa mga voucher request, at parehong nakatali sa iyong access token:
+
+| Pagsusuri | Nalalapat sa | Error kapag pumalya ito |
+| --- | --- | --- |
+| Naka-enable ang voucher feature sa iyong token | Bawat voucher endpoint | `403` Voucher creation is not enabled for this API key |
+| Nasa allow-list ng iyong token ang `packageId` | [Gumawa ng mga voucher](#create-vouchers) lang | `403` This packageId is not allowed for voucher creation with this API key |
+
+Nagbibigay ng access ang allow-list; hindi ito nagfi-filter. Walang magagawang voucher ang token na walang package sa listahan nito. Napagkakasunduan ninyo ng Roamify ang mga pinapayagang package kapag binuksan ang feature. Hindi ibinabalik ng API ang listahan, kaya magtago ng kopya sa iyong panig.
+
+## Gumawa ng mga voucher [#create-vouchers]
+Gumagawa ng isang batch ng mga voucher para sa isang package.
+
+`POST /api/esim/vouchers`. Kailangan ang iyong access token.
+
+| Body field | Uri | Kailangan | Paglalarawan |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Oo | Ang eSIM package na gagawan ng mga voucher. Dapat nasa allow-list ng iyong token. |
+| `quantity` | `integer` | Hindi | Ilang voucher ang gagawin, mula `1` hanggang `10`. Default na `1`. |
+| `referenceId` | `string` | Hindi | Ang sarili mong identifier para sa batch. Hindi dapat walang laman, at hindi dapat tumugma sa isang naunang batch. |
+| `notes` | `string` | Hindi | Isang malayang talang naka-store sa bawat voucher sa batch. Maaaring walang lamang string. |
+
+<Callout type="warn">
+**Palaging magpadala ng `referenceId`.** Hindi idempotent nang mag-isa ang paggawa ng mga voucher: ang inulit na request na walang `referenceId` ay gagawa ng ikalawang batch. Kapag may `referenceId`, ang pag-ulit ng batch na natuloy na ay nagbabalik ng `409`, at makukuha mo ang mga voucher na nagawa nito gamit ang [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Halimbawang request [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Halimbawang response [#sample-response]
+Nagbabalik ng `201 Created` ang matagumpay na request.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Mga field ng response [#response-fields]
+
+| Field | Uri | Paglalarawan |
+| --- | --- | --- |
+| `referenceId` | `string` | Ang `referenceId` na ipinadala mo, o walang lamang string kung wala kang ipinadala. |
+| `requestedQuantity` | `integer` | Ilang voucher ang hiniling mo. |
+| `quantity` | `integer` | Ilang voucher ang talagang nagawa. |
+| `vouchers` | `array` | Ang mga voucher na nagawa. Tingnan ang [ang voucher object](#the-voucher-object). |
+
+<Callout type="warn">
+Sumasaklaw ang isang batch sa ilang eSIM order, kaya maaaring mas mababa ang `quantity` kaysa sa `requestedQuantity` kung huminto ang batch sa kalagitnaan. Ihambing ang dalawa sa bawat response. Huwag i-retry ang parehong request para punan ang kulang: sa iyo na ang mga voucher na nagawa, at makukuha mo ang mga ito gamit ang `referenceId`. Gawin ang kulang bilang bagong batch na may bagong `referenceId`.
+</Callout>
+
+### Mga error [#errors]
+
+| HTTP status | Mensahe |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Kunin ang mga voucher [#get-vouchers]
+Inililista ang iyong mga voucher, simula sa pinakabago, na may mga opsyonal na filter.
+
+`GET /api/esim/vouchers`. Kailangan ang iyong access token.
+
+| Query parameter | Uri | Kailangan | Paglalarawan |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Hindi | Ibalik lang ang mga voucher na ginawa sa ilalim ng `referenceId` na ito. |
+| `status` | `string` | Hindi | Ibalik lang ang mga voucher na nasa status na ito: `ACTIVE`, `REDEEMED` o `CANCELLED`, sa malalaking titik. Tingnan ang [mga status ng voucher](#voucher-statuses). |
+| `packageId` | `string` | Hindi | Ibalik lang ang mga voucher para sa package na ito. |
+| `limit` | `integer` | Hindi | Ang pinakamaraming bilang ng voucher na ibabalik, hindi bababa sa `1`. |
+
+Nakaayos ang mga resulta ayon sa `createdAt`, simula sa pinakabago. Inilalapat ang `limit` pagkatapos ayusin, kaya ibinabalik nito ang pinakabagong mga voucher. Kapag walang `limit`, makukuha mo ang bawat tumutugmang voucher.
+
+<Callout type="info">
+Hindi naka-paginate ang endpoint na ito. Kung gumagawa ka ng malalaking dami, mag-filter ayon sa `referenceId` para basahin ang isang batch sa bawat pagkakataon.
+</Callout>
+
+### Halimbawang request [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Halimbawang response [#sample-response-1]
+Inuulit ng `data.referenceId` ang `referenceId` na ginamit mo sa pag-filter, o walang lamang string ito kung hindi ka nag-filter gamit nito.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Mga error [#errors-1]
+
+| HTTP status | Mensahe |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Kunin ang voucher [#get-voucher]
+Nagbabalik ng isang voucher ayon sa ID nito.
+
+`GET /api/esim/voucher/{voucherId}`. Kailangan ang iyong access token.
+
+| Path parameter | Uri | Kailangan | Paglalarawan |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Oo | Ang `id` ng voucher. |
+
+### Halimbawang request [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Halimbawang response [#sample-response-2]
+Na-redeem na ang voucher na ito, kaya may value ang `redeemedAt`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Mga error [#errors-2]
+Ang voucher na pag-aari ng ibang partner ay nagbabalik ng `404`, hindi `403`.
+
+| HTTP status | Message |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Kunin ang voucher ayon sa code [#get-voucher-by-code]
+Nagbabalik ng isang voucher ayon sa code na ipinamigay mo. Gamitin ito kapag nakipag-ugnayan sa iyo ang isang customer na code lang ang hawak.
+
+`GET /api/esim/voucher/code/{code}`. Kailangan ang iyong access token.
+
+| Path parameter | Uri | Kailangan | Paglalarawan |
+| --- | --- | --- | --- |
+| `code` | `string` | Oo | Ang voucher code. |
+
+Ino-normalize ng Roamify ang code bago ito itugma: inaalis nito ang whitespace sa magkabilang dulo, ginagawa itong malalaking titik at inaalis ang bawat character na hindi letra o digit. Kaya parehong voucher ang mahahanap ng `r7k2-m9qx-4b1d` at `R7K2M9QX4B1D`. Pagkatapos i-normalize, dapat eksaktong **12 letra at digit** ang code; anumang iba ay nagbabalik ng `404`.
+
+### Halimbawang request [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Halimbawang response [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Mga error [#errors-3]
+
+| HTTP status | Mensahe |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Bawiin ang voucher [#revoke-voucher]
+Kinakansela ang isang voucher at ang eSIM sa likod nito. Gamitin ito para sa code na naipadala nang hindi sinasadya, nag-leak, o hindi na kailangan.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Kailangan ang iyong access token. Walang request body.
+
+| Path parameter | Uri | Kailangan | Paglalarawan |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Oo | Ang `id` ng voucher na babawiin. |
+
+<Callout type="warn">
+Permanente ang pagbawi: kinakansela nito ang code at ang eSIM sa likod nito. Mga `ACTIVE` na voucher lang ang maaari mong bawiin. Hindi na maaaring bawiin ang voucher na na-redeem na ng isang customer at nagbabalik ito ng `409`.
+</Callout>
+
+### Halimbawang request [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Halimbawang response [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Mga error [#errors-4]
+
+| HTTP status | Mensahe |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Ang voucher object [#the-voucher-object]
+Ang gumawa ng mga voucher, kunin ang mga voucher, kunin ang voucher at kunin ang voucher ayon sa code ay pawang nagbabalik ng mga voucher sa ganitong hugis.
+
+| Field | Uri | Paglalarawan |
+| --- | --- | --- |
+| `id` | `string` | Ang voucher ID. Gamitin ito sa [kunin ang voucher](#get-voucher) at [bawiin ang voucher](#revoke-voucher). |
+| `code` | `string` | Ang 12-character na code na ibibigay mo sa iyong customer. |
+| `redeemUrl` | `string` | Ang link para sa pag-redeem, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Ang status ng voucher. Tingnan ang [mga status ng voucher](#voucher-statuses). |
+| `referenceId` | `string` | Ang `referenceId` ng batch, o walang lamang string. |
+| `packageId` | `string` | Ang eSIM package na katumbas ng voucher. |
+| `package` | `string` | Ang display name ng package, halimbawa `1 GB - 365 Days`. |
+| `destination` | `string` | Ang bansa o rehiyong saklaw ng package. |
+| `price` | `number` | Ang presyo ng package. |
+| `currency` | `string` | Ang currency ng `price`. Palaging `USD`. |
+| `esimId` | `string` | Ang ID ng eSIM sa likod ng voucher. |
+| `orderId` | `string` | Ang ID ng order kung saan nilikha ang eSIM. |
+| `notes` | `string` | Ang talang inilagay mo sa batch, o walang lamang string. |
+| `redeemedAt` | `number \| null` | Unix timestamp ng pag-redeem, o `null` kung hindi pa na-redeem. |
+| `createdAt` | `number` | Unix timestamp ng paggawa ng voucher. |
+| `updatedAt` | `number` | Unix timestamp ng huling pagbabago sa voucher. |
+
+## Mga status ng voucher [#voucher-statuses]
+
+| Status | Kahulugan |
+| --- | --- |
+| `ACTIVE` | Nagawa na at hindi pa kinukuha. Maaaring i-redeem ang code, at maaari mong bawiin ang voucher. |
+| `REDEEMED` | Nakuha na ng isang customer ang voucher. May value ang `redeemedAt`, at hindi mo na ito maaaring bawiin. |
+| `CANCELLED` | Binawi mo ang voucher. Hindi na gumagana ang code at ang eSIM sa likod nito. |

@@ -1,0 +1,87 @@
+---
+title: "Cara menjual eSIM di aplikasi Anda"
+sidebarTitle: "Menjual eSIM di aplikasi Anda"
+description: "Panduan langkah demi langkah untuk menjual eSIM perjalanan di aplikasi Anda dengan Roamify API: cari paket, pesan, buat profil, bagikan, dan pantau penggunaan."
+---
+
+Panduan ini memandu Anda melalui jalur terpendek dari token akses hingga eSIM yang dapat dipasang pelanggan Anda. Panduan ini menggunakan endpoint yang sama dengan halaman referensi, jadi ikuti tautannya untuk detail setiap field dan respons.
+
+```mermaid
+sequenceDiagram
+    participant App as Aplikasi Anda
+    participant API as Roamify API
+    participant C as Pelanggan
+    App->>API: GET /api/esim/packages
+    API-->>App: Paket
+    App->>API: POST /api/esim/order
+    API-->>App: Pesanan dengan esimId per eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Profil eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: Tautan pemasangan dan kode akses
+    App->>C: Kirim tautan pemasangan
+    API--)App: Webhook untuk status dan penggunaan
+```
+
+## Sebelum Anda mulai [#before-you-start]
+
+1. Daftar di [Roamify Partner Portal](https://partner.getroamify.com/sign-up) dan salin token akses Anda dari **API Keys** (Partner Portal menyebutnya API Key).
+2. Bangun integrasi di lingkungan development, `https://api-dev.getroamify.com`. Beralih ke `https://api.getroamify.com` saat Anda go-live.
+3. Kirim `Authorization: Bearer <token>` di setiap permintaan. Lihat [Autentikasi](/authentication).
+
+## 1. Cari paket [#1-find-the-package]
+
+Panggil [`GET /api/esim/countries`](/esims/countries) untuk mencantumkan destinasi yang dapat Anda jual. Lalu kueri [`GET /api/esim/packages`](/esims/packages), dengan mengirim `name` yang dikembalikan sebagai `country` atau `code` yang dikembalikan sebagai `countryCode`.
+
+Paket dipaginasi: kirim `page` dan `pageSize`, lalu lakukan iterasi jika Anda membutuhkan katalog lengkap. Anda juga dapat memfilter berdasarkan `geography`, `days`, `gbs`, dan `isUnlimited`. Simpan `packageId` dari paket yang dipilih pelanggan Anda.
+
+Untuk menampilkan harga dalam mata uang pelanggan Anda, gunakan [API kurs mata uang](/exchange-rates/overview).
+
+## 2. Buat pesanan [#2-place-the-order]
+
+Anda dapat memesan dengan dua cara. Keduanya menerima array `items` berisi `{ packageId, quantity }` dan `referenceId` opsional milik Anda sendiri.
+
+| | Pesan, lalu apply | Pesanan instan |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, lalu `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Panggilan | Dua | Satu: respons sudah berisi eSIM |
+| Gunakan saat | Anda ingin membuat eSIM nanti, atau paket memerlukan tanggal perjalanan | Anda ingin eSIM langsung tersedia |
+| Catatan | Mengembalikan `esimId` setiap eSIM, yang Anda kirim ke `/apply` | Tetapkan timeout klien minimal 60 detik, karena waktu pemenuhan bervariasi tergantung pesanan Anda |
+
+Pesanan dibayar dari saldo partner Anda. Periksa saldo dengan [`GET /api/balance`](/esims/balance), atau berlangganan [webhook saldo partner](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Kirim `referenceId` di setiap pesanan. Nilainya harus unik di seluruh pesanan Anda (pengulangan mengembalikan `409`), dan Anda dapat mencari pesanan dengan `GET /api/esim/order?referenceId=...`. Jika permintaan mengalami timeout, cari pesanan tersebut sebelum mengirimnya lagi. Lihat [Retry dan idempotensi](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Buat profil eSIM [#3-generate-the-esim-profile]
+
+Lewati langkah ini jika Anda menggunakan pesanan instan.
+
+Jika tidak, panggil [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) dengan `esimId` dari item pesanan, atau dengan `referenceId` pesanan untuk membuat semua eSIM-nya sekaligus. Respons berisi profil eSIM.
+
+Jika paket memerlukan tanggal perjalanan (`requirements.travelDate` bernilai `true`), kirim juga `startDate` dalam format `YYYY-MM-DD`. Pesanan instan tidak dapat menerima `startDate`, jadi gunakan alur pesan-lalu-apply untuk paket seperti ini. Jika Anda tetap memesannya secara instan, pesanan tetap dibuat: respons `400` membawa objek `recovery` berisi `orderId` dan `referenceId`, lalu Anda menyelesaikannya dengan `POST /api/esim/apply`.
+
+## 4. Berikan eSIM kepada pelanggan [#4-give-the-customer-the-esim]
+
+Buat tautan pemasangan dengan [`POST /api/esim/link`](/esims/esims-link) dan kirimkan ke pelanggan Anda. Respons menyertakan tautan, kode akses, dan URL berbagi WhatsApp yang siap pakai.
+
+Untuk memeriksa apakah ponsel pelanggan Anda mendukung eSIM, gunakan [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Pantau penggunaan dan top-up [#5-track-usage-and-top-up]
+
+Baca sisa data dengan `GET /api/esim/usage?iccid=...`, dan rincian harian dengan `GET /api/esim/usage/details?iccid=...`. Lihat [eSIM](/esims/esims).
+
+Saat pelanggan Anda membutuhkan data tambahan, ikuti [alur top-up](/esims/topup-flow). Top-up hanya berfungsi untuk eSIM yang mendukungnya (`withTopUp` bernilai `true`).
+
+## 6. Dengarkan event [#6-listen-for-events]
+
+Alih-alih melakukan polling, konfigurasikan URL webhook dan biarkan Roamify mengirimi Anda notifikasi. Roamify mengirim event bertanda tangan untuk [status eSIM](/webhooks/types/esim-status), [penggunaan eSIM](/webhooks/types/esim-usage), [saldo partner](/webhooks/types/partner-balance), [pesanan afiliasi](/webhooks/types/affiliate-orders), dan [pengembalian dana](/webhooks/types/refund). Lihat [Webhook](/webhooks/overview).
+
+Verifikasi setiap permintaan dengan header `X-Roamify-Signature` (HMAC-SHA256), dan respons `200 OK` dalam 3 detik. Lihat [Verifikasi webhook](/webhooks/verification).
+
+## Jika terjadi masalah [#if-something-goes-wrong]
+
+- Cari status dan pesannya di [Error API](/errors).
+- Jika pelanggan Anda tidak dapat menggunakan eSIM, ajukan [permintaan pengembalian dana](/esims/refunds). Tim dukungan Roamify meninjaunya, dan pengembalian dana baru terjadi setelah disetujui.
+- Untuk hal lainnya, kirim email ke [support@getroamify.com](mailto:support@getroamify.com) atau lihat [FAQ](/faq).

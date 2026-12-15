@@ -1,0 +1,119 @@
+---
+title: "Optankningsflow"
+sidebarTitle: "Optankningsflow"
+description: "Tilføj data til et eSIM, som din kunde allerede har: tjek, at det understøtter optankning, vælg en kompatibel pakke, afgiv optankningsordren, og bekræft den."
+---
+
+<Callout type="idea">
+Prøv disse anmodninger live i API-referencen med dit eget adgangstoken:
+
+- [Hent kompatible optankninger til eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Opret optankningsordre](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Følg dette flow, når en kunde allerede har et Roamify-eSIM og har brug for mere data eller flere dage. En optankning tilføjer en pakke til det eksisterende eSIM, som beholder sit ICCID.
+
+## Hvornår du skal bruge dette flow [#when-to-use-this-flow]
+Brug det, når alle disse betingelser er opfyldt:
+
+- eSIM-profilen er genereret. Hvis ikke, skal du først kalde [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM'et understøtter optankning: `withTopUp` er `true`. Du kan se det på pakken, før du sælger den, og på eSIM'et bagefter.
+- Du kender eSIM'ets `iccid`. Det står i svaret fra `/apply` og fra [`GET /api/esim`](/esims/esims).
+
+Hvis eSIM'et ikke understøtter optankning, skal du i stedet sælge din kunde et nyt eSIM.
+
+## Flowet i overblik [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"Er withTopUp true?"}
+    B -- Nej --> X["Tilbyd et nyt eSIM"]
+    B -- Ja --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Er der pakker?"}
+    D -- Nej --> X
+    D -- Ja --> E["POST /api/esim/order/topup"]
+    E --> F{"Er status COMPLETED?"}
+    F -- Ikke endnu --> G["Vent, og kald derefter GET /api/esim/order"]
+    G --> F
+    F -- Ja --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Trin for trin [#step-by-step-flow]
+
+### 1. Tjek, at eSIM'et understøtter optankning [#step-1-verify-esim-eligibility]
+Kald `GET /api/esim?iccid=...`, og tjek, at svaret har `withTopUp` sat til `true`. Hvis det er `false`, skal du stoppe her: en optankningsordre for dette eSIM mislykkes.
+
+### 2. Find kompatible optankningspakker [#step-2-find-compatible-top-up-packages]
+Kald `GET /api/esim/topup/packages?iccid=...`. Det returnerer kun de pakker, der kan tilføjes til dette eSIM, som et array i `data`. Et tomt array betyder, at der ikke er nogen optankning tilgængelig for det.
+
+| Query-parameter | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `iccid` | string | Ja | eSIM'ets ICCID. |
+| `days` | number | Nej | Kun pakker, der er gyldige i præcis dette antal dage. |
+| `gbs` | number | Nej | Kun pakker med præcis denne mængde data i GB. |
+| `isUnlimited` | boolean | Nej | Send `true` for kun at returnere pakker med ubegrænset data. |
+| `packageId` | string | Nej | Kun pakken med dette ID. |
+
+Vis mulighederne for din kunde, og gem det `packageId`, vedkommende vælger. Felterne i svaret er beskrevet under [Hent kompatible optankninger til eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Afgiv optankningsordren [#step-3-create-top-up-order]
+Kald `POST /api/esim/order/topup` med:
+
+| Body-felt | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `iccid` | string | Ja | ICCID'et for det eSIM, der skal fyldes op. |
+| `packageId` | string | Ja | Det `packageId`, du valgte i trin 2. |
+| `referenceId` | string | Nej | Dit eget unikke ID for denne ordre. Anbefales kraftigt. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Ordren betales fra din [kontosaldo](/esims/balance). Se [Opret optankningsordre](/esims/orders#create-top-up-order) for det fulde svar.
+
+### 4. Bekræft ordrens status [#step-4-confirm-order-status]
+Tjek `status` i ordresvaret. Hvis den er `COMPLETED`, skal du gå til trin 5. Ellers skal du vente og kalde `GET /api/esim/order?orderId=...` (eller `?referenceId=...`), indtil den er det, med backoff mellem kaldene. [Ordrestatusserne](/esims/orders#order-statuses) er beskrevet på siden Ordrer.
+
+### 5. Bekræft den nye tildeling [#step-5-confirm-updated-usage]
+Kald `GET /api/esim/usage?iccid=...` for at tjekke eSIM'ets data efter optankningen, og fortæl din kunde, at den er klar. Spring dette trin over for pakker, hvor `withUsageCheck` er `false`, fordi forbruget ikke er tilgængeligt for dem.
+
+## Fejlhåndtering [#error-handling]
+| HTTP | Hvornår | Det skal du gøre |
+| --- | --- | --- |
+| `400` | Et påkrævet felt som `iccid` eller `packageId` mangler. | Ret anmodningen. |
+| `401`, `403`, `404` | Adgangstokenet mangler, er deaktiveret, har ikke tilladelse til dette kald eller genkendes ikke. | Se [Godkendelse](/authentication#response-and-error-handling). |
+| `404` | Der findes intet eSIM med dette ICCID på din konto (meddelelse: "eSIM not found..."). | Tjek ICCID'et. |
+| `409` | `referenceId` er allerede brugt, eller din saldo kan ikke dække ordren. | Hvis `referenceId` er brugt, findes ordren allerede: slå den op i stedet for at bestille igen. Hvis saldoen er lav, skal du indsætte midler. |
+| `500` | eSIM'et understøtter ikke optankning (meddelelse: "eSIM topup is unavailable for this eSIM..."). | Prøv ikke igen. Tilbyd et nyt eSIM. |
+| `500` | Enhver anden intern fejl. | Før du prøver ordren igen, skal du slå den op med `referenceId`, så du ikke køber optankningen to gange. Prøv derefter igen med backoff. |
+
+Se [API-fejl](/errors) og [Nye forsøg og idempotens](/guides/retries-and-idempotency).
+
+## Relaterede endpoints [#related-endpoints]
+- [Administrer eSIM'er](/esims/esims): slå et eSIM op, tjek forbruget, og vis kompatible optankninger.
+- [Ordrer](/esims/orders): afgiv og slå optankningsordrer op.
+- [Oversigt over eSIM API'et](/esims/overview): det fulde integrationsflow.

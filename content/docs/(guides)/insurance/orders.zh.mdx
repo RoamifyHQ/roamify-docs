@@ -1,0 +1,343 @@
+---
+title: "保险订单"
+sidebarTitle: "订单"
+description: "下保险订单以使用合作伙伴余额预留保单，然后查询单个订单或列出您的保险订单。"
+---
+
+使用这些端点购买保险并查询您购买的内容。订单会预留保单并从您的合作伙伴余额中扣费。之后，您需要在[保单](/insurance/policies)页面中为指定旅客逐一签发预留的保单。
+
+<Callout type="idea">
+使用您自己的访问令牌，在 API 参考中实时试用这些请求：
+
+- [创建保险订单](/api-reference/insurance/create-insurance-order/)
+- [获取保险订单](/api-reference/insurance/get-insurance-order/)
+- [获取保险订单列表](/api-reference/insurance/list-insurance-orders/)
+</Callout>
+
+<Callout type="warn">
+**购买资格：仅限沙特阿拉伯公民和居民。** 您只能向沙特阿拉伯公民或居民身份的旅客销售保险套餐。
+</Callout>
+
+## 保险订单的工作方式 [#how-an-insurance-order-works]
+
+下单和签发是两个独立的步骤。订单会按 `quantity` 的每个单位预留一份保单，并为每份保单返回一个 `policyId`。在您为该 `policyId` 发送旅客信息之前，不会签发任何保单。
+
+```mermaid
+sequenceDiagram
+    participant App as 您的应用
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: 从您的合作伙伴余额中扣费，并按每个单位预留一份保单
+    R-->>App: 订单，每份预留保单对应一个 policyId
+    loop 针对每个 policyId
+        App->>R: POST /api/insurance/apply，附带旅客信息
+        R-->>App: 已签发的保单，附带保单文件链接
+    end
+```
+
+## 创建保险订单 [#create-insurance-order]
+
+预留一份或多份保险保单，并从您的合作伙伴余额中扣费。
+
+`POST /api/insurance/order`
+
+**身份验证：** 在 `Authorization: Bearer` 请求头中携带访问令牌。参见[身份验证](/authentication)。
+
+### 参数 [#parameters]
+
+发送 JSON 请求体。
+
+| 名称 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `items` | object[] | 是 | 要订购的套餐。至少一个条目。 |
+| `items[].packageId` | string | 是 | 来自 [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages) 的套餐 ID。必须以 `insurance-` 开头。 |
+| `items[].quantity` | integer | 是 | 为该套餐预留的保单数量。至少为 `1`。 |
+| `referenceId` | string | 否 | 您自己为订单指定的参考号。在您的所有订单（包括 eSIM 订单）中必须唯一。 |
+
+限制：
+
+- 一个订单中所有条目的 `quantity` 总和不能超过 `5`。
+- 每个 `packageId` 都必须以 `insurance-` 开头。eSIM 套餐请改用 `POST /api/esim/order` 订购。反之亦然：eSIM 订单端点会拒绝保险套餐。
+
+<Callout type="info">
+每个订单都发送一个 `referenceId`。重复使用会返回 `409`，因此重试的请求会被拒绝，而不会创建第二个订单。如果请求超时，请在重新发送之前先按 `referenceId` 查询订单。参见[重试与幂等性](/guides/retries-and-idempotency)。
+</Callout>
+
+### 请求示例 [#usage---create-an-insurance-order]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+        {
+            "packageId": "insurance-saudi-arabia-individual-7days",
+            "quantity": 1
+        }
+    ],
+    "referenceId": "ref-123456"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'insurance-saudi-arabia-individual-7days',
+            quantity: 1
+        }
+    ],
+    referenceId: 'ref-123456'
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### 响应示例 [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### 响应字段 [#response-fields]
+
+本页的三个端点都以此结构返回订单。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 订单 ID。 |
+| `referenceId` | string | 您发送的参考号，或空字符串。 |
+| `orderType` | string | 下单方式。通过此端点创建的订单始终为 `api`。 |
+| `status` | string | 订单状态，例如 `COMPLETED`。 |
+| `total` | number | 订单的扣费总额。 |
+| `currency` | string | `total` 的货币。 |
+| `createdAt` | number | 订单创建时间的 Unix 时间戳。 |
+| `updatedAt` | number | 订单最后更新时间的 Unix 时间戳。 |
+| `items` | object[] | 每份预留保单对应一个条目。 |
+| `items[].policyId` | string | 预留保单的 ID。将其发送给 [`POST /api/insurance/apply`](/insurance/policies#apply-insurance)。 |
+| `items[].packageId` | string | 所订购套餐的 ID。 |
+| `items[].package` | string | 套餐的显示名称。 |
+| `items[].type` | string | 服务类型。始终为 `insurance`。 |
+| `items[].price` | number | 套餐价格。 |
+| `items[].currency` | string | `price` 的货币。始终为 `USD`。 |
+| `items[].createdAt` | number | 订单创建时间的 Unix 时间戳。 |
+| `items[].updatedAt` | number | 订单最后更新时间的 Unix 时间戳。 |
+
+<Callout type="info">
+`items` 中每份保单对应一个条目，而不是每个套餐对应一个条目。`quantity` 为 `2` 时会返回两个具有相同 `packageId` 的条目，每个条目都有各自的 `policyId`。请分别签发每一份保单。
+</Callout>
+
+### 错误 [#errors]
+| HTTP 状态码 | 消息 |
+| --- | --- |
+| `400` | `error` 字段中的请求校验消息，例如 `"items" is required` 或 `"quantity" must be greater than or equal to 1` |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+身份验证错误（`401`、`403`）列在 [API 错误](/errors#authentication-errors)中。
+
+## 获取保险订单 [#get-insurance-order]
+
+按订单 ID 或您的 `referenceId` 获取单个保险订单，例如用于在超时后找回 `policyId` 值。
+
+`GET /api/insurance/order`
+
+**身份验证：** 在 `Authorization: Bearer` 请求头中携带访问令牌。参见[身份验证](/authentication)。
+
+### 参数 [#parameters-1]
+
+这两个查询参数必须且只能发送其中一个。同时发送或都不发送都会返回 `400`。
+
+| 名称 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `orderId` | string | 二选一 | 创建订单时返回的订单 ID。 |
+| `referenceId` | string | 二选一 | 创建订单时您发送的 `referenceId`。 |
+
+### 请求示例 [#usage---fetch-an-insurance-order]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### 响应示例 [#sample-response-1]
+
+字段与[响应字段](#response-fields)中的相同。
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### 错误 [#errors-1]
+
+| HTTP 状态码 | 消息 |
+| --- | --- |
+| `400` | `error` 字段中的请求校验消息，例如同时发送了 `orderId` 和 `referenceId` 时 |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+<Callout type="info">
+此端点只能查找保险订单。即使订单存在，在这里使用 eSIM 订单 ID 也会返回 `404`。eSIM 订单请使用 `GET /api/esim/order`。
+</Callout>
+
+## 获取保险订单列表 [#get-insurance-orders]
+
+列出您的保险订单，最新的排在最前。
+
+`GET /api/insurance/orders`
+
+**身份验证：** 在 `Authorization: Bearer` 请求头中携带访问令牌。参见[身份验证](/authentication)。
+
+### 参数 [#parameters-2]
+
+所有参数均为可选的查询参数。
+
+| 名称 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `status` | string | 否 | 只返回具有此状态的订单，例如 `COMPLETED`。需完全匹配，区分大小写。 |
+| `limit` | number | 否 | 返回订单的最大数量。默认为 `50`。 |
+
+订单按 `createdAt` 排序，最新的排在最前。列表只包含您通过 API 下的订单。
+
+### 请求示例 [#usage---fetch-a-list-of-insurance-orders]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### 响应示例 [#sample-response-2]
+
+`data.orders` 是一个订单列表，其字段与[响应字段](#response-fields)中的相同。没有匹配项时为空数组。
+
+```json
+{
+	"status": "success",
+	"data": {
+		"orders": [
+			{
+				"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"referenceId": "ref-123456",
+				"orderType": "api",
+				"status": "COMPLETED",
+				"total": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539,
+				"items": [
+					{
+						"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+						"packageId": "insurance-saudi-arabia-individual-7days",
+						"package": "Individual - 7 Days",
+						"type": "insurance",
+						"price": 12,
+						"currency": "USD",
+						"createdAt": 1731837535,
+						"updatedAt": 1731837539
+					}
+				]
+			}
+		]
+	}
+}
+```

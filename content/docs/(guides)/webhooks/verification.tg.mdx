@@ -1,0 +1,102 @@
+---
+title: "Тасдиқи вебҳук"
+sidebarTitle: "Тасдиқ"
+description: "Сарлавҳаи X-Roamify-Signature-ро дар ҳар вебҳуки Roamify санҷед ва талаботи HTTPS ва ҷавоби 3-сонияро иҷро кунед."
+---
+
+Ҳар касе, ки URL-и вебҳуки шуморо медонад, метавонад ба он дархост фиристад. Сарлавҳаи `X-Roamify-Signature`-ро дар ҳар дархост тасдиқ кунед, то танҳо ба рӯйдодҳое амал кунед, ки воқеан аз Roamify омадаанд ва дар роҳ тағйир дода нашудаанд. Дар ин саҳифа оварда шудааст, ки endpoint-и шумо бояд чӣ кор кунад ва чӣ тавр имзоро санҷидан мумкин аст.
+
+## Талабот ба endpoint [#pre-requisites]
+
+1. **HTTPS.** Endpoint-и вебҳуки шумо бояд тавассути HTTPS дастрас бошад, то маълумот ҳангоми интиқол рамзгузорӣ шавад.
+2. **Сертификати SSL-и эътибордор.** Сертификат бояд эътибордор ва боэътимод бошад.
+3. **Ҷавоби зуд.** Барои қабули вебҳук дар давоми 3 сония бо `200 OK` ҷавоб диҳед. Агар endpoint-и шумо дар ин муддат ҷавоб надиҳад, Roamify вебҳукро то 3 маротиба бо фосилаҳои афзоянда такрор мекунад.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Endpoint-и шумо
+    R->>E: POST рӯйдод
+    alt 200 OK дар давоми 3 сония
+        E-->>R: 200 OK
+        Note over R: Расонида шуд, такрор нест
+    else Дар вақташ ҷавоб нест
+        loop То 3 такрор, бо фосилаҳои афзоянда
+            R->>E: Ҳамон рӯйдодро дубора POST мекунад
+        end
+    end
+```
+
+Аз сабаби такрорҳо ҳамон рӯйдод метавонад зиёда аз як маротиба ба шумо расад. Коркарди худро идемпотентӣ созед.
+
+## Раванди тасдиқ [#verification-process]
+
+`X-Roamify-Signature` HMAC-SHA256-и бадани хоми дархост аст, ки бо калиди махфии вебҳуки шумо ҳисоб шуда ва дар шакли hex рамзгузорӣ шудааст. Ҳамин ки дархост ба endpoint-и шумо мерасад:
+
+1. Бадани хоми дархостро ҳамчун байтҳо, пеш аз ҳар гуна таҳлили JSON, хонед.
+2. Сарлавҳаи `X-Roamify-Signature`-ро хонед.
+3. HMAC-SHA256-и бадани хомро бо калиди махфии вебҳуки худ ҳамчун сатри hex ҳисоб кунед.
+4. Онро бо сарлавҳа бо истифода аз муқоисаи вақти доимӣ муқоиса кунед.
+5. Агар онҳо мувофиқ набошанд, дархостро рад кунед, масалан бо `401`. Агар мувофиқ бошанд, `200 OK` баргардонед ва рӯйдодро коркард кунед.
+
+<Callout type="warn">
+Имзоро аз рӯи худи ҳамон байтҳое, ки гирифтед, ҳисоб кунед. Таҳлил ва аз нав сериализатсия кардани JSON метавонад фосилаҳо ё тартиби калидҳоро тағйир диҳад ва имзо дигар мувофиқ намеояд.
+</Callout>
+
+### Намунаи коди тасдиқ [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Барои коркардкунандаи пурра, ки рӯйдодро тасдиқ, қабул ва ба навбат мегузорад, [намунаи коркардкунанда](/webhooks/overview#sample-webhook-flow)-ро бинед.

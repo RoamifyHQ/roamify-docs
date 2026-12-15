@@ -1,0 +1,344 @@
+---
+title: "इंश्योरेंस ऑर्डर"
+sidebarTitle: "ऑर्डर"
+description: "अपने पार्टनर बैलेंस से पॉलिसी रिज़र्व करने के लिए इंश्योरेंस ऑर्डर दें, फिर एक ऑर्डर देखें या अपने इंश्योरेंस ऑर्डर की सूची देखें।"
+---
+
+इंश्योरेंस खरीदने और जो आपने खरीदा है उसे देखने के लिए इन एंडपॉइंट का उपयोग करें। ऑर्डर पॉलिसी रिज़र्व करता है और आपके पार्टनर बैलेंस से शुल्क लेता है। इसके बाद आप [पॉलिसी](/insurance/policies) पेज पर हर रिज़र्व की गई पॉलिसी किसी नामित यात्री के लिए जारी करते हैं।
+
+<Callout type="idea">
+इन अनुरोधों को अपने एक्सेस टोकन के साथ API संदर्भ में लाइव आज़माएँ:
+
+- [इंश्योरेंस ऑर्डर बनाएँ](/api-reference/insurance/create-insurance-order/)
+- [इंश्योरेंस ऑर्डर प्राप्त करें](/api-reference/insurance/get-insurance-order/)
+- [इंश्योरेंस ऑर्डर की सूची प्राप्त करें](/api-reference/insurance/list-insurance-orders/)
+</Callout>
+
+<Callout type="warn">
+**पात्रता: केवल सऊदी अरब के नागरिक और निवासी।** आप इंश्योरेंस पैकेज केवल उन यात्रियों को बेच सकते हैं जो सऊदी अरब के नागरिक या निवासी हैं।
+</Callout>
+
+## इंश्योरेंस ऑर्डर कैसे काम करता है [#how-an-insurance-order-works]
+
+ऑर्डर करना और जारी करना दो अलग-अलग चरण हैं। ऑर्डर हर `quantity` यूनिट के लिए एक पॉलिसी रिज़र्व करता है और हर एक के लिए एक `policyId` लौटाता है। जब तक आप उस `policyId` के लिए यात्री के विवरण नहीं भेजते, तब तक कुछ भी जारी नहीं होता।
+
+```mermaid
+sequenceDiagram
+    participant App as आपका ऐप
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: आपके पार्टनर बैलेंस से शुल्क लेता है और हर यूनिट के लिए एक पॉलिसी रिज़र्व करता है
+    R-->>App: हर रिज़र्व पॉलिसी के लिए एक policyId वाला ऑर्डर
+    loop हर policyId के लिए
+        App->>R: यात्री के विवरण के साथ POST /api/insurance/apply
+        R-->>App: पॉलिसी दस्तावेज़ के लिंक के साथ जारी पॉलिसी
+    end
+```
+
+## इंश्योरेंस ऑर्डर बनाएँ [#create-insurance-order]
+
+एक या अधिक इंश्योरेंस पॉलिसी रिज़र्व करें और उनका शुल्क अपने पार्टनर बैलेंस से दें।
+
+`POST /api/insurance/order`
+
+**ऑथेंटिकेशन:** `Authorization: Bearer` हेडर में एक्सेस टोकन। [ऑथेंटिकेशन](/authentication) देखें।
+
+### पैरामीटर [#parameters]
+
+JSON बॉडी भेजें।
+
+| नाम | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `items` | object[] | हाँ | ऑर्डर किए जाने वाले पैकेज। कम से कम एक आइटम। |
+| `items[].packageId` | string | हाँ | [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages) से मिली पैकेज ID। यह `insurance-` से शुरू होनी चाहिए। |
+| `items[].quantity` | integer | हाँ | इस पैकेज के लिए रिज़र्व की जाने वाली पॉलिसी की संख्या। कम से कम `1`। |
+| `referenceId` | string | नहीं | ऑर्डर के लिए आपका अपना रेफ़रेंस। यह आपके सभी ऑर्डर में, eSIM ऑर्डर सहित, अद्वितीय होना चाहिए। |
+
+सीमाएँ:
+
+- एक ऑर्डर के सभी आइटम की कुल `quantity` `5` से अधिक नहीं हो सकती।
+- हर `packageId` `insurance-` से शुरू होनी चाहिए। eSIM पैकेज इसके बजाय `POST /api/esim/order` से ऑर्डर करें। उल्टा भी सही है: eSIM ऑर्डर एंडपॉइंट इंश्योरेंस पैकेज को अस्वीकार करते हैं।
+
+<Callout type="info">
+हर ऑर्डर के साथ एक `referenceId` भेजें। किसी को दोबारा उपयोग करने पर `409` मिलता है, इसलिए दोबारा भेजा गया अनुरोध दूसरा ऑर्डर बनाने के बजाय अस्वीकार हो जाता है। अगर किसी अनुरोध का टाइमआउट हो जाए, तो उसे दोबारा भेजने से पहले ऑर्डर को उसके `referenceId` से देखें। [रीट्राई और आइडेम्पोटेंसी](/guides/retries-and-idempotency) देखें।
+</Callout>
+
+### अनुरोध का उदाहरण [#usage---create-an-insurance-order]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+        {
+            "packageId": "insurance-saudi-arabia-individual-7days",
+            "quantity": 1
+        }
+    ],
+    "referenceId": "ref-123456"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'insurance-saudi-arabia-individual-7days',
+            quantity: 1
+        }
+    ],
+    referenceId: 'ref-123456'
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### रिस्पॉन्स का उदाहरण [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### रिस्पॉन्स फ़ील्ड [#response-fields]
+
+इस पेज के तीनों एंडपॉइंट इसी आकार में ऑर्डर लौटाते हैं।
+
+| फ़ील्ड | टाइप | विवरण |
+| --- | --- | --- |
+| `id` | string | ऑर्डर ID। |
+| `referenceId` | string | आपके द्वारा भेजा गया रेफ़रेंस, या खाली स्ट्रिंग। |
+| `orderType` | string | ऑर्डर कैसे दिया गया। इस एंडपॉइंट से बनाए गए ऑर्डर के लिए हमेशा `api`। |
+| `status` | string | ऑर्डर की स्थिति, उदाहरण के लिए `COMPLETED`। |
+| `total` | number | ऑर्डर के लिए लिया गया कुल शुल्क। |
+| `currency` | string | `total` की मुद्रा। |
+| `createdAt` | number | ऑर्डर बनने का Unix टाइमस्टैम्प। |
+| `updatedAt` | number | ऑर्डर के आखिरी अपडेट का Unix टाइमस्टैम्प। |
+| `items` | object[] | हर रिज़र्व पॉलिसी के लिए एक एंट्री। |
+| `items[].policyId` | string | रिज़र्व की गई पॉलिसी की ID। इसे [`POST /api/insurance/apply`](/insurance/policies#apply-insurance) को भेजें। |
+| `items[].packageId` | string | ऑर्डर किए गए पैकेज की ID। |
+| `items[].package` | string | पैकेज का दिखाया जाने वाला नाम। |
+| `items[].type` | string | सेवा का प्रकार। हमेशा `insurance`। |
+| `items[].price` | number | पैकेज की कीमत। |
+| `items[].currency` | string | `price` की मुद्रा। हमेशा `USD`। |
+| `items[].createdAt` | number | ऑर्डर बनने का Unix टाइमस्टैम्प। |
+| `items[].updatedAt` | number | ऑर्डर के आखिरी अपडेट का Unix टाइमस्टैम्प। |
+
+<Callout type="info">
+`items` में हर पॉलिसी के लिए एक एंट्री होती है, हर पैकेज के लिए नहीं। `2` की `quantity` एक ही `packageId` वाली दो एंट्री देती है, हर एक की अपनी `policyId` के साथ। हर एक को अलग से जारी करें।
+</Callout>
+
+### त्रुटियाँ [#errors]
+
+| HTTP स्टेटस | मैसेज |
+| --- | --- |
+| `400` | `error` फ़ील्ड में अनुरोध वैलिडेशन का मैसेज, उदाहरण के लिए `"items" is required` या `"quantity" must be greater than or equal to 1` |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+ऑथेंटिकेशन त्रुटियाँ (`401`, `403`) [API त्रुटियाँ](/errors#authentication-errors) में सूचीबद्ध हैं।
+
+## इंश्योरेंस ऑर्डर प्राप्त करें [#get-insurance-order]
+
+किसी एक इंश्योरेंस ऑर्डर को उसकी ID से या आपके `referenceId` से प्राप्त करें, उदाहरण के लिए टाइमआउट के बाद `policyId` मान वापस पाने के लिए।
+
+`GET /api/insurance/order`
+
+**ऑथेंटिकेशन:** `Authorization: Bearer` हेडर में एक्सेस टोकन। [ऑथेंटिकेशन](/authentication) देखें।
+
+### पैरामीटर [#parameters-1]
+
+इन क्वेरी पैरामीटर में से ठीक एक भेजें। दोनों भेजने, या कोई भी न भेजने पर `400` मिलता है।
+
+| नाम | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `orderId` | string | दोनों में से एक | ऑर्डर बनाते समय लौटाई गई ऑर्डर ID। |
+| `referenceId` | string | दोनों में से एक | ऑर्डर बनाते समय आपके द्वारा भेजा गया `referenceId`। |
+
+### अनुरोध का उदाहरण [#usage---fetch-an-insurance-order]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### रिस्पॉन्स का उदाहरण [#sample-response-1]
+
+फ़ील्ड वही हैं जो [रिस्पॉन्स फ़ील्ड](#response-fields) में हैं।
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### त्रुटियाँ [#errors-1]
+
+| HTTP स्टेटस | मैसेज |
+| --- | --- |
+| `400` | `error` फ़ील्ड में अनुरोध वैलिडेशन का मैसेज, उदाहरण के लिए जब आप `orderId` और `referenceId` दोनों भेजते हैं |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+<Callout type="info">
+यह एंडपॉइंट केवल इंश्योरेंस ऑर्डर खोजता है। eSIM ऑर्डर ID यहाँ `404` लौटाती है, भले ही ऑर्डर मौजूद हो। eSIM ऑर्डर के लिए `GET /api/esim/order` का उपयोग करें।
+</Callout>
+
+## इंश्योरेंस ऑर्डर की सूची प्राप्त करें [#get-insurance-orders]
+
+अपने इंश्योरेंस ऑर्डर की सूची देखें, सबसे नए पहले।
+
+`GET /api/insurance/orders`
+
+**ऑथेंटिकेशन:** `Authorization: Bearer` हेडर में एक्सेस टोकन। [ऑथेंटिकेशन](/authentication) देखें।
+
+### पैरामीटर [#parameters-2]
+
+सभी पैरामीटर वैकल्पिक क्वेरी पैरामीटर हैं।
+
+| नाम | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `status` | string | नहीं | केवल इस स्थिति वाले ऑर्डर लौटाएँ, उदाहरण के लिए `COMPLETED`। सटीक और केस-सेंसिटिव। |
+| `limit` | number | नहीं | लौटाए जाने वाले ऑर्डर की अधिकतम संख्या। डिफ़ॉल्ट `50` है। |
+
+ऑर्डर `createdAt` के अनुसार, सबसे नए पहले क्रमबद्ध होते हैं। सूची में केवल वे ऑर्डर शामिल हैं जो आपने API के ज़रिए दिए हैं।
+
+### अनुरोध का उदाहरण [#usage---fetch-a-list-of-insurance-orders]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### रिस्पॉन्स का उदाहरण [#sample-response-2]
+
+`data.orders` ऑर्डर की एक सूची है जिनमें [रिस्पॉन्स फ़ील्ड](#response-fields) वाले फ़ील्ड होते हैं। कुछ भी मेल न खाने पर यह खाली array होता है।
+
+```json
+{
+	"status": "success",
+	"data": {
+		"orders": [
+			{
+				"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"referenceId": "ref-123456",
+				"orderType": "api",
+				"status": "COMPLETED",
+				"total": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539,
+				"items": [
+					{
+						"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+						"packageId": "insurance-saudi-arabia-individual-7days",
+						"package": "Individual - 7 Days",
+						"type": "insurance",
+						"price": 12,
+						"currency": "USD",
+						"createdAt": 1731837535,
+						"updatedAt": 1731837539
+					}
+				]
+			}
+		]
+	}
+}
+```

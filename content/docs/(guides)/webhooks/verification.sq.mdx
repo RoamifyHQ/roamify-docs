@@ -1,0 +1,102 @@
+---
+title: "Verifikimi i webhook-eve"
+sidebarTitle: "Verifikimi"
+description: "Kontrolloni header-in X-Roamify-Signature në çdo webhook të Roamify dhe plotësoni kërkesat për HTTPS dhe për përgjigje brenda 3 sekondash."
+---
+
+Kushdo që e njeh URL-në e webhook-ut tuaj mund t'i dërgojë një kërkesë. Verifikoni header-in `X-Roamify-Signature` në çdo kërkesë, që të veproni vetëm për ngjarjet që vijnë vërtet nga Roamify dhe që nuk janë ndryshuar gjatë rrugës. Kjo faqe rendit çfarë duhet të bëjë endpoint-i juaj dhe tregon si ta kontrolloni nënshkrimin.
+
+## Kërkesat për endpoint-in [#pre-requisites]
+
+1. **HTTPS.** Endpoint-i juaj i webhook-ut duhet të jetë i arritshëm përmes HTTPS, në mënyrë që të dhënat të jenë të enkriptuara gjatë transmetimit.
+2. **Certifikatë e vlefshme SSL.** Certifikata duhet të jetë e vlefshme dhe e besuar.
+3. **Përgjigje e shpejtë.** Përgjigjuni me `200 OK` brenda 3 sekondash për të konfirmuar marrjen e webhook-ut. Nëse endpoint-i juaj nuk përgjigjet brenda kësaj kohe, Roamify e riprovon webhook-un deri në 3 herë me intervale në rritje.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Endpoint-i juaj
+    R->>E: POST ngjarjen
+    alt 200 OK brenda 3 sekondash
+        E-->>R: 200 OK
+        Note over R: U dërgua, pa ripërpjekje
+    else Asnjë përgjigje në kohë
+        loop Deri në 3 ripërpjekje, me intervale në rritje
+            R->>E: POST përsëri të njëjtën ngjarje
+        end
+    end
+```
+
+Për shkak të ripërpjekjeve, e njëjta ngjarje mund t'ju mbërrijë më shumë se një herë. Bëjeni përpunimin tuaj idempotent.
+
+## Procesi i verifikimit [#verification-process]
+
+`X-Roamify-Signature` është HMAC-SHA256 i koduar në hex i trupit të papërpunuar të kërkesës, i llogaritur me çelësin tuaj sekret të webhook-ut. Sapo një kërkesë mbërrin në endpoint-in tuaj:
+
+1. Lexoni trupin e papërpunuar të kërkesës si bajte, përpara çdo parse-imi të JSON-it.
+2. Lexoni header-in `X-Roamify-Signature`.
+3. Llogaritni HMAC-SHA256 të trupit të papërpunuar me çelësin tuaj sekret të webhook-ut, si string hex.
+4. Krahasojeni me header-in duke përdorur një krahasim me kohë konstante.
+5. Nëse nuk përputhen, refuzojeni kërkesën, për shembull me `401`. Nëse përputhen, kthejeni `200 OK` dhe përpunojeni ngjarjen.
+
+<Callout type="warn">
+Llogariteni nënshkrimin mbi bajtet e sakta që morët. Parse-imi i JSON-it dhe serializimi i tij përsëri mund të ndryshojë hapësirat ose rendin e çelësave, dhe nënshkrimi nuk do të përputhet më.
+</Callout>
+
+### Shembull kodi për verifikimin [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Për një handler të plotë që verifikon, konfirmon marrjen dhe e vendos ngjarjen në radhë, shihni [shembullin e handler-it](/webhooks/overview#sample-webhook-flow).

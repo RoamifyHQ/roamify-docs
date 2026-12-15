@@ -1,0 +1,153 @@
+---
+title: "Webhooklara umumy syn"
+sidebarTitle: "Umumy syn"
+description: "eSIM ulanylyşy, eSIM statusynyň üýtgemegi, hyzmatdaş balansy, affiliat sargytlary we pul gaýtarmalary barada Roamify waka habarnamalaryny alyň."
+---
+
+Webhooklar Roamify-a bir zat bolanda siziň ulgamyňyza habar bermäge mümkinçilik berýär, şeýdip API-ni yzygiderli soramagyňyz gerek bolmaýar. Roamify Roamify dolandyryş panelinde sazlan webhook URL-iňize gol çekilen JSON payload-y bilen HTTPS `POST` iberýär. Gowşurmanyň nähili işleýändigini we endpointiňiziň näme etmelidigini bilmek üçin bu sahypany okaň. Her bir wakanyň Görnüşler bölüminde öz sahypasy bar.
+
+## Wakalar [#events]
+
+Her bir payload-da `event_category` we `event_type` bar. Ikisi boýunça hem ugrukdyryň.
+
+| Waka | `event_category` | `event_type` | Haçan iberilýär |
+| --- | --- | --- | --- |
+| [eSIM statusy](/webhooks/types/esim-status) | `esim` | `status` | eSIM-iň statusy üýtgände, meselem, ol gurnalanda ýa-da işjeňleşdirilende. |
+| [eSIM ulanylyşy](/webhooks/types/esim-usage) | `esim` | `usage` | Her bir işjeňleşdirilen eSIM üçin her 4 sagatdan we maglumat ulanylyşy 25%, 50%, 75%, 90% we 100%-e ýetende. |
+| [Hyzmatdaş balansy](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | Balansyňyz azalanda, amal balansyňyzdan ýokary bolanda ýa-da serişde goşanyňyzda. |
+| [Affiliat sargytlary](/webhooks/types/affiliate-orders) | `affiliate` | `order` | Siziň affiliat salgylaryňyz arkaly sargyt edilende. |
+| [Pul gaýtarma](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | Roamify goldaw topary pul gaýtarma talaplaryňyzyň biri boýunça karar çykaranda. |
+
+Biz wagtyň geçmegi bilen wakalary goşýarys. Işleýjiňiziň tanamaýan islendik `event_category` ýa-da `event_type` bahasyny ret etmegiň ýerine, onuň alnandygyny tassyklaň we ony äsgermezlik ediň.
+
+## Gowşurma nähili işleýär [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as Siziň webhook endpointiňiz
+    participant W as Siziň fon işçiňiz
+    Note over R: Waka bolup geçýär
+    R->>E: X-Roamify-Signature header-i bilen JSON payload-y POST edýär
+    E->>E: Çig bedeniň HMAC-SHA256 bahasyny täzeden hasaplaýar we deňeşdirýär
+    alt Gol gabat gelýär
+        E->>W: Wakany nobata goýýar
+        E-->>R: 3 sekundyň içinde 200 OK
+        W->>W: Ony event_category we event_type boýunça işleýär
+    else Gol gabat gelmeýär
+        E-->>R: 401 we talaby taşlaýar
+    end
+```
+
+Eger endpointiňiz 3 sekundyň içinde jogap bermese, Roamify webhook-y artýan aralyklar bilen 3 gezege çenli gaýtadan iberýär. [Barlag](/webhooks/verification) sahypasy gol barlagyny we gaýtadan iberişleri jikme-jik beýan edýär.
+
+## Hökmany talaplar [#mandatory-requirements]
+
+Siziň webhook endpointiňiz:
+
+- Hereketdäki SSL sertifikaty bilen **HTTPS ulanmaly**.
+- **Goly barlamaly.** Her bir talap `X-Roamify-Signature` header-ini saklaýar: webhook gizlin açaryňyz bilen hasaplanan, talabyň çig bedeniniň hex görnüşinde kodlanan HMAC-SHA256 bahasy. Ony täzeden hasaplaň we gabat gelmese, talaby ret ediň.
+- **Çalt jogap bermeli.** Islendik haýal işlemeden öň, 3 sekundyň içinde `200 OK` gaýtaryň.
+
+## Işleýji mysaly [#sample-webhook-flow]
+
+Bu iň ýönekeý işleýjiler goly barlaýar, talabyň alnandygyny tassyklaýar we hakyky işi fon meselesine galdyrýar. Bedeni çig baýtlar hökmünde okaň. Eger JSON-y derňäp, ony gaýtadan serializasiýa etseňiz, baýtlar üýtgäp biler we gol gabat gelmez.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## Maslahat berilýän tejribeler [#recommended-practices]
+
+- **Ilki tassyklaň, soňra işläň.** Wakany nobata goýuň we derrew `200 OK` gaýtaryň. Maglumatlar bazasyna ýazmagy we beýleki hyzmatlara çagyryşlary fon işçisinde ýerine ýetiriň.
+- **Gaýtalanmalara garaşyň.** Gaýtadan iberilen gowşurma şol bir payload bilen gelýär, şonuň üçin işlemegiňizi idempotent ediň. Pul gaýtarma wakalarynda dublikatlary taşlamak üçin ulanyp bolýan [`event_id`](/webhooks/types/refund#handling-duplicates) bar.
+- Şowsuz ýa-da ret edilen gowşurmalary derňäp bilmek üçin **her bir talaby** we oňa beren jogabyňyzy **ýazga geçiriň**.
+- **Ýalňyşlyklary işçide dolandyryň.** Webhook talabyny şowsuz etmegiň ýerine, işleme näsazlyklaryny şol ýerde tutuň, ýazga geçiriň we olar barada duýduryş beriň.
+- **Çäk ýagdaýlaryny synaň:** nädogry gol, näbelli `event_type`, haýal işleýän daşky hyzmat we iki gezek gowşurylan şol bir waka.
+- **Gizlin açary gizlin saklaň.** Webhook gizlin açaryňyzy koduňyzdan daşarda, meselem, gurşaw üýtgeýäninde saklaň we ony hiç haçan ýazga geçirmäň.

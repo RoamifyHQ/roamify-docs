@@ -1,0 +1,338 @@
+---
+title: "Hyvitykset"
+sidebarTitle: "Hyvitykset"
+description: "Luo, joukkoluo, hae, listaa ja peruuta tilaustesi eSIMejä koskevia hyvityspyyntöjä. Hyvitys tehdään vasta, kun Roamifyn tuki hyväksyy pyynnön."
+---
+
+Hyvityspyynnöillä pyydät Roamifylta rahojasi takaisin eSIMistä, esimerkiksi kun asiakkaasi ei voinut asentaa sitä tai matka peruttiin. Lähetät pyynnön API:n tai Partner Portalin kautta, ja Roamifyn tuki tekee siitä päätöksen.
+
+<Callout type="idea">
+Kokeile näitä pyyntöjä suoraan API-viitteessä omalla käyttöoikeustunnuksellasi:
+
+- [Luo hyvityspyyntö](/api-reference/refunds/create-refund-request/)
+- [Luo hyvityspyyntöjä joukkona](/api-reference/refunds/create-bulk-refund-requests/)
+- [Hae hyvityspyyntö](/api-reference/refunds/get-refund-request/)
+- [Listaa hyvityspyynnöt](/api-reference/refunds/list-refund-requests/)
+- [Peruuta hyvityspyyntö](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Miten hyvityspyynnöt toimivat [#how-refund-requests-work]
+Hyvityspyynnöllä pyydetään Roamifyn tukea hyvittämään yksi eSIM jostakin tilauksestasi. **Lähetät pyynnön, Roamifyn tuki tarkistaa sen, ja hyvitys tehdään vasta, kun tuki hyväksyy sen.** Pyynnön lähettäminen ei koskaan itsessään siirrä rahaa, eikä se peruuta eSIMiä.
+
+```mermaid
+flowchart LR
+    S["Lähetät pyynnön"] --> P[PENDING]
+    P -->|Peruutat| C[CANCELLED]
+    P -->|Tuki hyväksyy| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM deaktivoitu, rahat palautettu"]
+    P -->|Tuki hylkää| RJ["REJECTED, syy mukana"]
+```
+
+- Roamifyn tuki tekee päätöksen jokaisesta pyynnöstä. Pyyntö eSIMistä, joka on jo asennettu tai jolla on käytetty dataa, otetaan käsiteltäväksi eikä sitä hylätä suoraan.
+- Ainoa heti hylättävä pyyntö on pyyntö eSIMistä, joka on **jo hyvitetty** (`422`).
+- eSIMillä voi olla **kerrallaan yksi avoin pyyntö**. Toinen pyyntö, kun edellinen on tilassa `PENDING` tai `PROCESSING`, hylätään koodilla `409`, ja vastauksessa on avoimen pyynnön `refundId`.
+- Hyvitys maksetaan takaisin samalla tavalla kuin tilaus maksettiin. Saldolla maksetun tilauksen summa hyvitetään takaisin saldollesi.
+- Partner Portalissa vain tiimin jäsenet, joilla on rooli **ADMIN** tai **OPERATION**, voivat lähettää ja peruuttaa pyyntöjä. Muut roolit voivat vain seurata niitä.
+
+Jokainen alla oleva päätepiste vaatii käyttöoikeustunnuksesi `Authorization: Bearer <token>` -otsakkeessa. Katso [Todennus](/authentication).
+
+<Callout type="info">
+Seuraa pyyntöä kohdan [Hae hyvityspyyntö](#get-a-refund-request) avulla tai määritä webhook-URL, jotta saat [hyvitystapahtuman](/webhooks/types/refund), kun pyyntö hyvitetään tai hylätään.
+</Callout>
+
+## Pyydä hyvitystä Partner Portalissa [#request-a-refund-in-the-partner-portal]
+Voit myös lähettää ja seurata pyyntöjä Roamify Partner Portalissa. Se soveltaa samoja sääntöjä kuin API.
+
+- **Inventory** (eSIMit, joita ei ole vielä määritetty): valitse eSIMin kohdalla **Request refund**. Sivupaneeli avautuu, ja eSIM-tunniste on valmiiksi täytetty. Valitse syy, lisää halutessasi muistiinpanoja ja lähetä.
+- **eSIMs**: avaa eSIMin kohdalla **View eSIM** ja valitse **Request refund**. Paneeli avautuu, ja ICCID on valmiiksi täytetty. Valitse syy ja lähetä.
+- **Refund Requests**: luettelee kaikki pyynnöt tiloineen. Hae ICCID:n perusteella, peruuta odottava pyyntö tai avaa sen tiedot. **New refund request** lähettää kerralla enintään 50 ICCID:tä tai yhden eSIM-tunnisteen eSIMille, jolla ei ole vielä ICCID:tä.
+
+Syy on pakollinen. Kun syy on `OTHER`, myös vähintään 10 merkin muistiinpanot ovat pakollisia.
+
+## Luo hyvityspyyntö [#create-a-refund-request]
+Pyydä hyvitystä yhdestä eSIMistä.
+
+`POST /api/refund`
+
+| Nimi | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `productType` | string | Kyllä | Mitä hyvitetään. Toistaiseksi vain `esim` on tuettu; mikä tahansa muu arvo vastaa `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | Toinen arvoista `iccid` ja `esimId` | eSIMin ICCID. Käytä sitä, kun eSIMillä on ICCID. |
+| `esimId` | string | Toinen arvoista `iccid` ja `esimId` | eSIMin tunniste. Käytä sitä eSIMille, jolla ei ole vielä ICCID:tä, kuten eSIMille, jota ei ole koskaan määritetty. |
+| `reason` | string | Kyllä | Miksi pyydät hyvitystä. Katso [Hyvityksen syyt](#refund-reasons). |
+| `notes` | string | Vain kun `reason` on `OTHER` | Vapaa teksti tukitiimille, enintään 1000 merkkiä. Syyllä `OTHER` vähintään 10 merkkiä. |
+
+Lähetä **täsmälleen toinen** arvoista `iccid` ja `esimId`.
+
+### Esimerkkipyyntö [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Vastaus [#response]
+Uusi pyyntö vastaa `201`. `data` on [hyvityspyyntöobjekti](#the-refund-request-object) sekä `tracking`-objekti, joka kertoo, mistä sen tilaa voi kysellä.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Luo hyvityspyyntöjä joukkona [#create-refund-requests-in-bulk]
+Pyydä hyvitystä enintään 20 eSIMistä yhdellä kutsulla.
+
+`POST /api/refund/bulk`
+
+| Nimi | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `productType` | string | Kyllä | Kuten yksittäisessä pyynnössä. Koskee jokaista merkintää. |
+| `refunds` | array | Kyllä | `1`–`20` merkintää. Jokaisessa merkinnässä on täsmälleen toinen arvoista `iccid` ja `esimId` sekä `reason` ja `notes` samoin säännöin kuin [yksittäisessä pyynnössä](#create-a-refund-request). |
+
+<Callout type="warn">
+Virheellinen merkintä kaataa **koko kutsun** koodilla `400`, eikä mitään luoda. Korjaa merkintä ja lähetä kutsu uudelleen. Merkinnät, jotka ovat kelvollisia mutta hylätään yksitellen (esimerkiksi eSIM, jolla on jo avoin pyyntö), raportoidaan sen sijaan tuloksissa.
+</Callout>
+
+### Esimerkkipyyntö [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Esimerkkivastaus [#bulk-response]
+Kutsu vastaa `200`, ja vastauksessa on `summary` sekä yksi tulos kutakin merkintää kohden siinä järjestyksessä, jossa lähetit ne. `refund`-objekti on tässä lyhennetty; se on täydellinen [hyvityspyyntöobjekti](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Jokaisen tuloksen `status` on jokin seuraavista:
+
+| Tila | Merkitys |
+| --- | --- |
+| `CREATED` | Pyyntö luotiin. `refund` sisältää sen. |
+| `FAILED` | Pyyntö hylättiin. `error` sisältää `code`- ja `message`-arvot sekä `reasons`-luettelon (kun koodi on `REFUND_NOT_ELIGIBLE`) tai avoimen pyynnön `refundId`-arvon (kun koodi on `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | Sama `iccid` tai `esimId` esiintyi aiemmin kutsussa. Vain ensimmäinen luodaan, ja `duplicateOf` on säilytetyn merkinnän indeksi. |
+
+## Hae hyvityspyyntö [#get-a-refund-request]
+Hae yksi pyyntö sen tunnisteen tai sen eSIMin perusteella, jota se koskee.
+
+`GET /api/refund`
+
+Lähetä **täsmälleen yksi** näistä kyselyparametreista:
+
+| Nimi | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `refundId` | string | Yksi kolmesta | Palauttaa tämän pyynnön. |
+| `esimId` | string | Yksi kolmesta | Palauttaa tämän eSIMin uusimman pyynnön. |
+| `iccid` | string | Yksi kolmesta | Palauttaa tämän ICCID:n uusimman pyynnön. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Se vastaa `200` ja `{ "status": "success", "data": { ... } }`, jossa `data` on [hyvityspyyntöobjekti](#the-refund-request-object). Jos mikään ei vastaa hakua, se vastaa `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Listaa hyvityspyynnöt [#list-refund-requests]
+Listaa pyyntösi uusimmasta alkaen.
+
+`GET /api/refunds`
+
+Kaikki kyselyparametrit ovat valinnaisia:
+
+| Nimi | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `status` | string | Ei | Vain pyynnöt, joilla on tämä [tila](#refund-statuses). |
+| `iccid` | string | Ei | Vain tätä eSIMiä koskevat pyynnöt. Lähetä enintään toinen arvoista `iccid` ja `esimId`. |
+| `esimId` | string | Ei | Vain tätä eSIMiä koskevat pyynnöt. |
+| `limit` | number | Ei | Sivun koko väliltä `1`–`100`. |
+| `cursor` | string | Ei | Edellisen sivun `nextCursor`. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` sisältää [hyvityspyyntöobjekteja](#the-refund-request-object), tässä lyhennettyinä:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Kun `nextCursor` ei ole `null`, lähetä se takaisin `cursor`-arvona saadaksesi seuraavan sivun.
+
+## Peruuta hyvityspyyntö [#cancel-a-refund-request]
+Peru pyyntö, jota tuki ei ole vielä käsitellyt.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Nimi | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Kyllä | Peruutettava pyyntö. |
+
+Vain `PENDING`-tilassa olevan pyynnön voi peruuttaa. Kun tuki on käsitellyt sen, kutsu vastaa `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Se vastaa `200` ja `{ "status": "success", "data": { ... } }`, jossa `data` on peruutettu pyyntö, jonka `status` on `CANCELLED`. Voit lähettää samasta eSIMistä uuden pyynnön sen jälkeen.
+
+## Hyvityspyyntöobjekti [#the-refund-request-object]
+| Kenttä | Tyyppi | Kuvaus |
+| --- | --- | --- |
+| `refundId` | string | Pyynnön tunniste. |
+| `status` | string | Katso [Hyvitysten tilat](#refund-statuses). |
+| `productType` | string | Toistaiseksi aina `esim`. |
+| `item` | object | eSIM: `esimId` ja `orderId` sekä, kun tiedossa, `iccid` (kun eSIMillä on sellainen), `referenceId`, `countryName` ja `optionName`. |
+| `reason` | string | Katso [Hyvityksen syyt](#refund-reasons). |
+| `notes` | string | Muistiinpanosi. |
+| `amount` | number \| null | Hyvitetty summa `currency`-valuutassa. `null`, kunnes pyyntö on tilassa `REFUNDED`. |
+| `currency` | string \| null | `amount`-summan valuutta. |
+| `balanceCreditUsd` | number \| null | Saldollesi hyvitetty summa USD:nä saldolla maksetuista tilauksista. |
+| `transaction` | object \| null | Maksun hyvitys: `id`, `paymentMethod`, `paymentStatus` ja `refundedAt`. |
+| `rejectionReason` | string \| null | Miksi tuki hylkäsi pyynnön: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` tai `OTHER`. |
+| `rejectionNote` | string \| null | Tuen selitys, jos se on annettu. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Unix-aikaleimat sekunteina. |
+| `history` | array | Kaikki tilat, joiden kautta pyyntö on kulkenut, muodossa `{ status, at }`. |
+
+## Hyvityksen syyt [#refund-reasons]
+| Syy | Käytä, kun |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIMiä ei voitu asentaa tai aktivoida laitteessa. |
+| `NO_CONNECTIVITY` | eSIM on asennettu, mutta sillä ei ole datayhteyttä kohteessa. |
+| `WRONG_PACKAGE` | Ostettiin väärä kohde tai datapaketti. |
+| `DUPLICATE_PURCHASE` | eSIM ostettiin vahingossa useammin kuin kerran. |
+| `TRIP_CANCELLED` | Matka peruttiin tai muuttui. |
+| `DEVICE_NOT_COMPATIBLE` | Asiakkaan laite ei tue eSIMiä tai on lukittu. |
+| `CUSTOMER_REQUEST` | Asiakas muutti mielensä. |
+| `OTHER` | Mikä tahansa muu. Vähintään 10 merkin `notes` on pakollinen. |
+
+## Hyvitysten tilat [#refund-statuses]
+| Tila | Merkitys |
+| --- | --- |
+| `PENDING` | Lähetetty. Roamifyn tuki ei ole vielä käsitellyt sitä. Voit peruuttaa sen. |
+| `PROCESSING` | Hyväksytty. Hyvitystä käsitellään. |
+| `REFUNDED` | Hyvitys on valmis, ja eSIM on deaktivoitu. |
+| `REJECTED` | Tuki hylkäsi pyynnön. Katso `rejectionReason` ja `rejectionNote`. |
+| `CANCELLED` | Peruutit pyynnön ennen käsittelyä. |
+
+## Virheet [#errors]
+Jokainen hyvitysvirhe on muotoa `{ "message": "...", "status": "failed", "code": "..." }`, joten voit haaroittaa käsittelyn `code`-kentän perusteella.
+
+| HTTP | `code` | Merkitys |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parametri puuttuu tai on virheellinen, tai runko ei ole kelvollista JSONia. Esimerkiksi sekä `iccid` että `esimId` tai ei kumpaakaan, yli 20 joukkopyynnön merkintää tai virheellinen `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` ei ole mikään [tuetuista syistä](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` on `OTHER` ilman vähintään 10 merkin `notes`-kenttää. |
+| `404` | `ESIM_NOT_FOUND` | Tililläsi ei ole eSIMiä, jolla olisi kyseinen `iccid` tai `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Mikään pyyntö ei vastaa annettua `refundId`-, `esimId`- tai `iccid`-arvoa. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIMillä on jo avoin pyyntö. Rungossa on sen `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Vain `PENDING`-tilassa olevan pyynnön voi peruuttaa. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIMiä ei voi hyvittää. `reasons` luettelee syyt, esimerkiksi `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Vain `esim` on tuettu. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Tilapäinen vika. Yritä myöhemmin uudelleen. |
+
+Myös todennusvirheissä on `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` ja `429` `API_KEY_USAGE_EXCEEDED`. Katso [Todennus](/authentication).

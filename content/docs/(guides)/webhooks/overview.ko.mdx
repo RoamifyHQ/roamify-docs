@@ -1,0 +1,153 @@
+---
+title: "웹훅 개요"
+sidebarTitle: "개요"
+description: "eSIM 사용량, eSIM 상태 변경, 파트너 잔액, 제휴 주문, 환불에 대한 Roamify 이벤트 알림을 받습니다."
+---
+
+웹훅을 사용하면 무언가 발생했을 때 Roamify가 시스템에 알려 주므로 API를 폴링할 필요가 없습니다. Roamify는 Roamify 대시보드에서 설정한 웹훅 URL로 서명된 JSON 페이로드를 담은 HTTPS `POST`를 보냅니다. 이 페이지에서 전송이 어떻게 이루어지는지, 엔드포인트가 무엇을 해야 하는지 알아보세요. 각 이벤트는 유형 아래에 자체 페이지가 있습니다.
+
+## 이벤트 [#events]
+
+모든 페이로드에는 `event_category`와 `event_type`이 있습니다. 두 값을 모두 기준으로 라우팅하세요.
+
+| 이벤트 | `event_category` | `event_type` | 전송 시점 |
+| --- | --- | --- | --- |
+| [eSIM 상태](/webhooks/types/esim-status) | `esim` | `status` | eSIM의 상태가 바뀔 때(예: 설치 또는 활성화될 때). |
+| [eSIM 사용량](/webhooks/types/esim-usage) | `esim` | `usage` | 활성화된 각 eSIM에 대해 4시간마다, 그리고 데이터 사용량이 25%, 50%, 75%, 90%, 100%에 도달할 때. |
+| [파트너 잔액](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | 잔액이 부족해지거나, 거래 금액이 잔액을 초과하거나, 잔액을 충전할 때. |
+| [제휴 주문](/webhooks/types/affiliate-orders) | `affiliate` | `order` | 제휴 링크를 통해 주문이 이루어질 때. |
+| [환불](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | Roamify 지원팀이 환불 요청 중 하나를 결정할 때. |
+
+이벤트는 계속 추가됩니다. 핸들러가 인식하지 못하는 `event_category` 또는 `event_type`은 거부하지 말고, 수신 확인 후 무시하세요.
+
+## 전송 방식 [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as 웹훅 엔드포인트
+    participant W as 백그라운드 워커
+    Note over R: 이벤트 발생
+    R->>E: X-Roamify-Signature 헤더와 함께 JSON 페이로드 POST
+    E->>E: 원본 본문의 HMAC-SHA256을 다시 계산해 비교
+    alt 서명 일치
+        E->>W: 이벤트를 큐에 추가
+        E-->>R: 3초 이내에 200 OK
+        W->>W: event_category와 event_type에 따라 처리
+    else 서명 불일치
+        E-->>R: 401 반환 후 요청 폐기
+    end
+```
+
+엔드포인트가 3초 이내에 응답하지 않으면 Roamify는 간격을 늘려 가며 웹훅을 최대 3번 재시도합니다. 서명 확인과 재시도에 대한 자세한 내용은 [검증](/webhooks/verification)을 참고하세요.
+
+## 필수 요구 사항 [#mandatory-requirements]
+
+웹훅 엔드포인트는 다음 조건을 충족해야 합니다.
+
+- **HTTPS 사용**: 유효한 SSL 인증서를 갖춰야 합니다.
+- **서명 검증.** 각 요청에는 `X-Roamify-Signature` 헤더가 있습니다. 이 값은 웹훅 비밀 키로 계산한 원본 요청 본문의 HMAC-SHA256을 16진수로 인코딩한 것입니다. 이 값을 다시 계산하고, 일치하지 않으면 요청을 거부하세요.
+- **빠른 응답.** 시간이 오래 걸리는 처리를 하기 전에 3초 이내에 `200 OK`를 반환하세요.
+
+## 핸들러 예시 [#sample-webhook-flow]
+
+다음 최소 핸들러는 서명을 검증하고, 요청을 수신 확인한 다음, 실제 작업은 백그라운드 작업에 맡깁니다. 본문은 원본 바이트로 읽으세요. JSON을 파싱한 후 다시 직렬화하면 바이트가 바뀌어 서명이 일치하지 않을 수 있습니다.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## 권장 사항 [#recommended-practices]
+
+- **먼저 수신 확인하고 나중에 처리하세요.** 이벤트를 큐에 넣고 바로 `200 OK`를 반환하세요. 데이터베이스 쓰기와 다른 서비스 호출은 백그라운드 워커에서 처리하세요.
+- **반복 전송에 대비하세요.** 재시도된 전송은 같은 페이로드로 도착하므로 처리를 멱등하게 만드세요. 환불 이벤트에는 중복을 걸러내는 데 사용할 수 있는 [`event_id`](/webhooks/types/refund#handling-duplicates)가 있습니다.
+- **모든 요청과 응답을 기록하세요.** 실패하거나 거부된 전송을 디버깅할 수 있습니다.
+- **오류는 워커에서 처리하세요.** 웹훅 요청을 실패 처리하지 말고, 워커에서 처리 실패를 포착하고 기록하고 알림을 보내세요.
+- **예외 상황을 테스트하세요:** 잘못된 서명, 알 수 없는 `event_type`, 느린 다운스트림 서비스, 두 번 전송된 같은 이벤트.
+- **비밀 키를 안전하게 보관하세요.** 웹훅 비밀 키는 코드 외부(예: 환경 변수)에 저장하고 절대 로그에 남기지 마세요.

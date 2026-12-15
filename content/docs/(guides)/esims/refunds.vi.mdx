@@ -1,0 +1,338 @@
+---
+title: "Hoàn tiền"
+sidebarTitle: "Hoàn tiền"
+description: "Tạo, tạo hàng loạt, lấy, liệt kê và hủy yêu cầu hoàn tiền cho các eSIM trong đơn hàng của bạn. Việc hoàn tiền chỉ diễn ra sau khi bộ phận hỗ trợ của Roamify phê duyệt yêu cầu."
+---
+
+Dùng yêu cầu hoàn tiền để đề nghị Roamify hoàn lại tiền cho một eSIM, ví dụ khi khách hàng không thể cài đặt eSIM hoặc chuyến đi bị hủy. Bạn gửi yêu cầu qua API hoặc Partner Portal, và bộ phận hỗ trợ của Roamify sẽ quyết định.
+
+<Callout type="idea">
+Thử các request này trực tiếp trong tài liệu tham chiếu API, với access token của riêng bạn:
+
+- [Tạo yêu cầu hoàn tiền](/api-reference/refunds/create-refund-request/)
+- [Tạo yêu cầu hoàn tiền hàng loạt](/api-reference/refunds/create-bulk-refund-requests/)
+- [Lấy một yêu cầu hoàn tiền](/api-reference/refunds/get-refund-request/)
+- [Liệt kê yêu cầu hoàn tiền](/api-reference/refunds/list-refund-requests/)
+- [Hủy yêu cầu hoàn tiền](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Cách hoạt động của yêu cầu hoàn tiền [#how-refund-requests-work]
+Yêu cầu hoàn tiền là đề nghị bộ phận hỗ trợ của Roamify hoàn tiền cho một eSIM trong một đơn hàng của bạn. **Bạn gửi yêu cầu, bộ phận hỗ trợ của Roamify xem xét, và việc hoàn tiền chỉ diễn ra sau khi bộ phận hỗ trợ phê duyệt.** Bản thân việc gửi yêu cầu không bao giờ chuyển tiền, và cũng không thu hồi eSIM.
+
+```mermaid
+flowchart LR
+    S["Bạn gửi yêu cầu"] --> P[PENDING]
+    P -->|Bạn hủy| C[CANCELLED]
+    P -->|Bộ phận hỗ trợ phê duyệt| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM bị vô hiệu hóa, tiền được hoàn lại"]
+    P -->|Bộ phận hỗ trợ từ chối| RJ["REJECTED, kèm lý do"]
+```
+
+- Bộ phận hỗ trợ của Roamify quyết định mọi yêu cầu. Yêu cầu cho một eSIM đã được cài đặt hoặc đã dùng dữ liệu vẫn được chấp nhận để xem xét, không bị từ chối ngay.
+- Yêu cầu duy nhất bị từ chối ngay lập tức là yêu cầu cho một eSIM **đã được hoàn tiền** (`422`).
+- Mỗi eSIM chỉ có thể có **một yêu cầu đang mở tại một thời điểm**. Yêu cầu thứ hai trong khi một yêu cầu đang ở trạng thái `PENDING` hoặc `PROCESSING` sẽ bị từ chối với `409` kèm `refundId` của yêu cầu đang mở.
+- Tiền được hoàn lại theo phương thức đã dùng để thanh toán đơn hàng. Với đơn hàng thanh toán bằng số dư, số tiền được cộng lại vào số dư của bạn.
+- Trong Partner Portal, chỉ thành viên có vai trò **ADMIN** hoặc **OPERATION** mới có thể gửi và hủy yêu cầu. Các vai trò khác chỉ có thể theo dõi.
+
+Mọi endpoint bên dưới đều cần access token của bạn trong header `Authorization: Bearer <token>`. Xem [Xác thực](/authentication).
+
+<Callout type="info">
+Theo dõi yêu cầu bằng [Lấy một yêu cầu hoàn tiền](#get-a-refund-request), hoặc cấu hình URL webhook để nhận [sự kiện hoàn tiền](/webhooks/types/refund) khi một yêu cầu được hoàn tiền hoặc bị từ chối.
+</Callout>
+
+## Yêu cầu hoàn tiền trong Partner Portal [#request-a-refund-in-the-partner-portal]
+Bạn cũng có thể gửi và theo dõi yêu cầu trong Roamify Partner Portal. Portal áp dụng cùng các quy tắc như API.
+
+- **Inventory** (các eSIM chưa được gán): chọn **Request refund** trên một eSIM. Một bảng bên sẽ mở ra với eSIM ID được điền sẵn. Chọn lý do, thêm ghi chú nếu muốn, rồi gửi.
+- **eSIMs**: mở **View eSIM** trên một eSIM và chọn **Request refund**. Bảng sẽ mở ra với ICCID được điền sẵn. Chọn lý do rồi gửi.
+- **Refund Requests**: liệt kê mọi yêu cầu kèm trạng thái. Tìm kiếm theo ICCID, hủy yêu cầu đang chờ hoặc mở chi tiết. **New refund request** gửi tối đa 50 ICCID cùng lúc, hoặc một eSIM ID cho eSIM chưa có ICCID.
+
+Lý do là bắt buộc. Khi lý do là `OTHER`, ghi chú dài ít nhất 10 ký tự cũng là bắt buộc.
+
+## Tạo yêu cầu hoàn tiền [#create-a-refund-request]
+Yêu cầu hoàn tiền cho một eSIM.
+
+`POST /api/refund`
+
+| Tên | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `productType` | string | Có | Đối tượng được hoàn tiền. Hiện tại chỉ hỗ trợ `esim`; mọi giá trị khác sẽ trả về `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | Một trong `iccid` và `esimId` | ICCID của eSIM. Dùng khi eSIM đã có ICCID. |
+| `esimId` | string | Một trong `iccid` và `esimId` | ID của eSIM. Dùng cho eSIM chưa có ICCID, chẳng hạn eSIM chưa từng được gán. |
+| `reason` | string | Có | Lý do bạn yêu cầu hoàn tiền. Xem [Lý do hoàn tiền](#refund-reasons). |
+| `notes` | string | Chỉ khi `reason` là `OTHER` | Văn bản tự do gửi bộ phận hỗ trợ, tối đa 1000 ký tự. Với `OTHER`, tối thiểu 10 ký tự. |
+
+Gửi **chính xác một** trong hai trường `iccid` và `esimId`.
+
+### Ví dụ request [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Response [#response]
+Một yêu cầu mới trả về `201`. `data` là [object yêu cầu hoàn tiền](#the-refund-request-object), kèm một object `tracking` cho biết nơi để poll yêu cầu đó.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Tạo yêu cầu hoàn tiền hàng loạt [#create-refund-requests-in-bulk]
+Yêu cầu hoàn tiền cho tối đa 20 eSIM trong một lời gọi.
+
+`POST /api/refund/bulk`
+
+| Tên | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `productType` | string | Có | Như với một yêu cầu đơn lẻ. Áp dụng cho mọi phần tử. |
+| `refunds` | array | Có | Từ `1` đến `20` phần tử. Mỗi phần tử có chính xác một trong `iccid` và `esimId`, cùng với `reason` và `notes`, theo cùng quy tắc như một [yêu cầu đơn lẻ](#create-a-refund-request). |
+
+<Callout type="warn">
+Một phần tử không hợp lệ sẽ làm **toàn bộ lời gọi** thất bại với `400`, và không có gì được tạo. Hãy sửa phần tử đó và gửi lại lời gọi. Các phần tử hợp lệ nhưng bị từ chối riêng lẻ (ví dụ eSIM đã có yêu cầu đang mở) sẽ được báo cáo trong kết quả.
+</Callout>
+
+### Ví dụ request [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Ví dụ response [#bulk-response]
+Lời gọi trả về `200` với một `summary` và một kết quả cho mỗi phần tử, theo thứ tự bạn đã gửi. Object `refund` được rút gọn ở đây; đó là [object yêu cầu hoàn tiền](#the-refund-request-object) đầy đủ.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Mỗi kết quả có `status` là:
+
+| Trạng thái | Ý nghĩa |
+| --- | --- |
+| `CREATED` | Yêu cầu đã được tạo. `refund` chứa yêu cầu đó. |
+| `FAILED` | Yêu cầu bị từ chối. `error` chứa `code` và `message`, cùng với `reasons` (đối với `REFUND_NOT_ELIGIBLE`) hoặc `refundId` đang mở (đối với `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | Cùng `iccid` hoặc `esimId` đã xuất hiện trước đó trong lời gọi. Chỉ phần tử đầu tiên được tạo, và `duplicateOf` là chỉ số của phần tử được giữ lại. |
+
+## Lấy một yêu cầu hoàn tiền [#get-a-refund-request]
+Lấy một yêu cầu, theo ID hoặc theo eSIM mà yêu cầu dành cho.
+
+`GET /api/refund`
+
+Gửi **chính xác một** trong các tham số query sau:
+
+| Tên | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `refundId` | string | Một trong ba | Trả về yêu cầu này. |
+| `esimId` | string | Một trong ba | Trả về yêu cầu mới nhất cho eSIM này. |
+| `iccid` | string | Một trong ba | Trả về yêu cầu mới nhất cho ICCID này. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Endpoint trả về `200` với `{ "status": "success", "data": { ... } }`, trong đó `data` là [object yêu cầu hoàn tiền](#the-refund-request-object). Nếu không có gì khớp, endpoint trả về `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Liệt kê yêu cầu hoàn tiền [#list-refund-requests]
+Liệt kê các yêu cầu của bạn, mới nhất trước.
+
+`GET /api/refunds`
+
+Tất cả tham số query đều là tùy chọn:
+
+| Tên | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `status` | string | Không | Chỉ các yêu cầu có [trạng thái](#refund-statuses) này. |
+| `iccid` | string | Không | Chỉ các yêu cầu cho eSIM này. Gửi tối đa một trong `iccid` và `esimId`. |
+| `esimId` | string | Không | Chỉ các yêu cầu cho eSIM này. |
+| `limit` | number | Không | Kích thước trang, từ `1` đến `100`. |
+| `cursor` | string | Không | `nextCursor` của trang trước. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` chứa các [object yêu cầu hoàn tiền](#the-refund-request-object), được rút gọn ở đây:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Khi `nextCursor` khác `null`, hãy gửi lại giá trị này làm `cursor` để lấy trang kế tiếp.
+
+## Hủy yêu cầu hoàn tiền [#cancel-a-refund-request]
+Rút lại một yêu cầu mà bộ phận hỗ trợ chưa xử lý.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Tên | Kiểu | Bắt buộc | Mô tả |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Có | Yêu cầu cần hủy. |
+
+Chỉ có thể hủy yêu cầu ở trạng thái `PENDING`. Khi bộ phận hỗ trợ đã xử lý, lời gọi sẽ trả về `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Endpoint trả về `200` với `{ "status": "success", "data": { ... } }`, trong đó `data` là yêu cầu đã hủy với `status` là `CANCELLED`. Sau đó bạn có thể gửi yêu cầu mới cho cùng eSIM.
+
+## Object yêu cầu hoàn tiền [#the-refund-request-object]
+| Trường | Kiểu | Mô tả |
+| --- | --- | --- |
+| `refundId` | string | ID của yêu cầu. |
+| `status` | string | Xem [Trạng thái hoàn tiền](#refund-statuses). |
+| `productType` | string | Hiện tại luôn là `esim`. |
+| `item` | object | eSIM: `esimId` và `orderId`, cùng với, khi có, `iccid` (khi eSIM đã có), `referenceId`, `countryName` và `optionName`. |
+| `reason` | string | Xem [Lý do hoàn tiền](#refund-reasons). |
+| `notes` | string | Ghi chú của bạn. |
+| `amount` | number \| null | Số tiền được hoàn, tính theo `currency`. `null` cho đến khi yêu cầu ở trạng thái `REFUNDED`. |
+| `currency` | string \| null | Đơn vị tiền tệ của `amount`. |
+| `balanceCreditUsd` | number \| null | Số tiền được cộng vào số dư của bạn tính bằng USD, đối với đơn hàng thanh toán bằng số dư. |
+| `transaction` | object \| null | Giao dịch hoàn tiền thanh toán: `id`, `paymentMethod`, `paymentStatus` và `refundedAt`. |
+| `rejectionReason` | string \| null | Lý do bộ phận hỗ trợ từ chối: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` hoặc `OTHER`. |
+| `rejectionNote` | string \| null | Giải thích của bộ phận hỗ trợ, khi được cung cấp. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Unix timestamp tính bằng giây. |
+| `history` | array | Mọi trạng thái mà yêu cầu đã trải qua, dưới dạng `{ status, at }`. |
+
+## Lý do hoàn tiền [#refund-reasons]
+| Lý do | Dùng khi |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | Không thể cài đặt hoặc kích hoạt eSIM trên thiết bị. |
+| `NO_CONNECTIVITY` | eSIM đã được cài đặt nhưng không có kết nối dữ liệu tại điểm đến. |
+| `WRONG_PACKAGE` | Đã mua sai điểm đến hoặc sai gói dữ liệu. |
+| `DUPLICATE_PURCHASE` | eSIM bị mua nhiều hơn một lần do nhầm lẫn. |
+| `TRIP_CANCELLED` | Chuyến đi bị hủy hoặc thay đổi. |
+| `DEVICE_NOT_COMPATIBLE` | Thiết bị của khách hàng không hỗ trợ eSIM hoặc bị khóa mạng. |
+| `CUSTOMER_REQUEST` | Khách hàng đổi ý. |
+| `OTHER` | Bất kỳ lý do nào khác. Bắt buộc có `notes` dài ít nhất 10 ký tự. |
+
+## Trạng thái hoàn tiền [#refund-statuses]
+| Trạng thái | Ý nghĩa |
+| --- | --- |
+| `PENDING` | Đã gửi. Bộ phận hỗ trợ của Roamify chưa xử lý. Bạn có thể hủy yêu cầu. |
+| `PROCESSING` | Đã phê duyệt. Việc hoàn tiền đang được xử lý. |
+| `REFUNDED` | Việc hoàn tiền đã hoàn tất và eSIM đã bị vô hiệu hóa. |
+| `REJECTED` | Bộ phận hỗ trợ đã từ chối yêu cầu. Xem `rejectionReason` và `rejectionNote`. |
+| `CANCELLED` | Bạn đã hủy yêu cầu trước khi được xem xét. |
+
+## Lỗi [#errors]
+Mọi lỗi hoàn tiền đều có dạng `{ "message": "...", "status": "failed", "code": "..." }`, vì vậy bạn có thể phân nhánh xử lý theo `code`.
+
+| HTTP | `code` | Ý nghĩa |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Một tham số bị thiếu hoặc không hợp lệ, hoặc body không phải JSON hợp lệ. Ví dụ gửi cả hai hoặc không gửi `iccid` và `esimId`, quá 20 phần tử trong request hàng loạt, hoặc `limit` không hợp lệ. |
+| `400` | `REFUND_INVALID_REASON` | `reason` không thuộc các [lý do được hỗ trợ](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` là `OTHER` nhưng không có `notes` dài ít nhất 10 ký tự. |
+| `404` | `ESIM_NOT_FOUND` | Không có eSIM nào trong tài khoản của bạn có `iccid` hoặc `esimId` đó. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Không có yêu cầu nào khớp với `refundId`, `esimId` hoặc `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM đã có một yêu cầu đang mở. Body chứa `refundId` của yêu cầu đó. |
+| `409` | `REFUND_INVALID_STATUS` | Chỉ có thể hủy yêu cầu ở trạng thái `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM không thể được hoàn tiền. `reasons` liệt kê lý do, ví dụ `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Chỉ hỗ trợ `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Lỗi tạm thời. Hãy thử lại sau. |
+
+Lỗi xác thực cũng mang `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` và `429` `API_KEY_USAGE_EXCEEDED`. Xem [Xác thực](/authentication).

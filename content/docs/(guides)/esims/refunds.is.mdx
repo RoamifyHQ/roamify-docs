@@ -1,0 +1,338 @@
+---
+title: "Endurgreiðslur"
+sidebarTitle: "Endurgreiðslur"
+description: "Stofnaðu, stofnaðu í magni, sæktu, birtu lista yfir og hættu við endurgreiðslubeiðnir fyrir eSIM í pöntunum þínum. Endurgreiðsla fer aðeins fram eftir að þjónustuver Roamify samþykkir beiðnina."
+---
+
+Notaðu endurgreiðslubeiðnir til að biðja Roamify um að fá féð endurgreitt fyrir eSIM, til dæmis þegar viðskiptavinurinn gat ekki sett það upp eða ferðinni var aflýst. Þú sendir beiðnina í gegnum API eða Partner Portal og þjónustuver Roamify tekur ákvörðun um hana.
+
+<Callout type="idea">
+Prófaðu þessar beiðnir í rauntíma í API-tilvísuninni með þínum eigin aðgangslykli:
+
+- [Stofna endurgreiðslubeiðni](/api-reference/refunds/create-refund-request/)
+- [Stofna endurgreiðslubeiðnir í magni](/api-reference/refunds/create-bulk-refund-requests/)
+- [Sækja endurgreiðslubeiðni](/api-reference/refunds/get-refund-request/)
+- [Birta lista yfir endurgreiðslubeiðnir](/api-reference/refunds/list-refund-requests/)
+- [Hætta við endurgreiðslubeiðni](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Hvernig endurgreiðslubeiðnir virka [#how-refund-requests-work]
+Endurgreiðslubeiðni biður þjónustuver Roamify um að endurgreiða eitt eSIM úr einni af pöntunum þínum. **Þú sendir beiðni, þjónustuver Roamify fer yfir hana og endurgreiðslan fer aðeins fram eftir að þjónustuverið samþykkir hana.** Að senda beiðni færir aldrei fjármuni af sjálfu sér og afturkallar ekki eSIM.
+
+```mermaid
+flowchart LR
+    S["Þú sendir beiðni"] --> P[PENDING]
+    P -->|Þú hættir við| C[CANCELLED]
+    P -->|Þjónustuver samþykkir| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM gert óvirkt, fé endurgreitt"]
+    P -->|Þjónustuver hafnar| RJ["REJECTED, með ástæðu"]
+```
+
+- Þjónustuver Roamify tekur ákvörðun um hverja beiðni. Beiðni fyrir eSIM sem hefur þegar verið sett upp eða notað gögn er tekin til skoðunar, ekki hafnað fyrirfram.
+- Eina beiðnin sem er hafnað strax er beiðni fyrir eSIM sem hefur **þegar verið endurgreitt** (`422`).
+- eSIM getur haft **eina opna beiðni í einu**. Annarri beiðni á meðan ein er `PENDING` eða `PROCESSING` er hafnað með `409` og `refundId` opnu beiðninnar.
+- Endurgreiðslan er greidd til baka með sama hætti og pöntunin var greidd. Fyrir pöntun sem var greidd með inneigninni er upphæðin lögð aftur inn á inneignina.
+- Í Partner Portal geta aðeins teymismeðlimir með hlutverkið **ADMIN** eða **OPERATION** sent og hætt við beiðnir. Önnur hlutverk geta aðeins fylgst með þeim.
+
+Allir endapunktarnir hér að neðan krefjast aðgangslykilsins þíns í hausnum `Authorization: Bearer <token>`. Sjá [Auðkenning](/authentication).
+
+<Callout type="info">
+Fylgstu með beiðni með [Sækja endurgreiðslubeiðni](#get-a-refund-request), eða stilltu webhook-slóð til að taka á móti [endurgreiðsluatburði](/webhooks/types/refund) þegar beiðni er endurgreidd eða hafnað.
+</Callout>
+
+## Biðja um endurgreiðslu í Partner Portal [#request-a-refund-in-the-partner-portal]
+Þú getur einnig sent og fylgst með beiðnum í Roamify Partner Portal. Þar gilda sömu reglur og í API.
+
+- **Inventory** (eSIM sem hefur ekki enn verið úthlutað): veldu **Request refund** á eSIM. Hliðarspjald opnast með auðkenni eSIM útfylltu. Veldu ástæðu, bættu við athugasemdum ef þú vilt og sendu.
+- **eSIMs**: opnaðu **View eSIM** á eSIM og veldu **Request refund**. Spjaldið opnast með ICCID útfylltu. Veldu ástæðu og sendu.
+- **Refund Requests**: telur upp allar beiðnir með stöðu þeirra. Leitaðu eftir ICCID, hættu við beiðni í bið eða opnaðu upplýsingar hennar. **New refund request** sendir allt að 50 ICCID í einu, eða eitt eSIM-auðkenni fyrir eSIM sem hefur ekki enn ICCID.
+
+Ástæðan er skyldureitur. Þegar ástæðan er `OTHER` eru athugasemdir upp á að minnsta kosti 10 stafi einnig skylda.
+
+## Stofna endurgreiðslubeiðni [#create-a-refund-request]
+Biddu um endurgreiðslu fyrir eitt eSIM.
+
+`POST /api/refund`
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `productType` | string | Já | Hvað er endurgreitt. Aðeins `esim` er stutt enn sem komið er; öll önnur gildi svara `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | Annað af `iccid` og `esimId` | ICCID eSIM. Notaðu það þegar eSIM hefur fengið ICCID. |
+| `esimId` | string | Annað af `iccid` og `esimId` | Auðkenni eSIM. Notaðu það fyrir eSIM sem hefur ekki enn ICCID, til dæmis eitt sem var aldrei úthlutað. |
+| `reason` | string | Já | Hvers vegna þú biður um endurgreiðsluna. Sjá [Ástæður endurgreiðslu](#refund-reasons). |
+| `notes` | string | Aðeins þegar `reason` er `OTHER` | Frjáls texti fyrir þjónustuteymið, allt að 1000 stafir. Með `OTHER`, að minnsta kosti 10 stafir. |
+
+Sendu **nákvæmlega annað** af `iccid` og `esimId`.
+
+### Dæmi um beiðni [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Svar [#response]
+Ný beiðni svarar `201`. `data` er [endurgreiðslubeiðnihluturinn](#the-refund-request-object), auk `tracking`-hlutar sem segir þér hvar þú getur fylgst með henni.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Stofna endurgreiðslubeiðnir í magni [#create-refund-requests-in-bulk]
+Biddu um endurgreiðslu fyrir allt að 20 eSIM í einu kalli.
+
+`POST /api/refund/bulk`
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `productType` | string | Já | Eins og fyrir staka beiðni. Gildir um allar færslur. |
+| `refunds` | array | Já | Á milli `1` og `20` færslur. Hver færsla hefur nákvæmlega annað af `iccid` og `esimId`, auk `reason` og `notes`, með sömu reglum og [stök beiðni](#create-a-refund-request). |
+
+<Callout type="warn">
+Ógild færsla lætur **allt kallið** mistakast með `400` og ekkert er stofnað. Lagaðu færsluna og sendu kallið aftur. Færslur sem eru gildar en hafnað hver fyrir sig (til dæmis eSIM sem hefur þegar opna beiðni) eru tilkynntar í niðurstöðunum í staðinn.
+</Callout>
+
+### Dæmi um beiðni [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Dæmi um svar [#bulk-response]
+Kallið svarar `200` með `summary` og einni niðurstöðu fyrir hverja færslu, í þeirri röð sem þú sendir þær. `refund`-hluturinn er styttur hér; hann er allur [endurgreiðslubeiðnihluturinn](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Hver niðurstaða hefur `status` sem er:
+
+| Staða | Merking |
+| --- | --- |
+| `CREATED` | Beiðnin var stofnuð. `refund` inniheldur hana. |
+| `FAILED` | Beiðninni var hafnað. `error` inniheldur `code` og `message`, auk `reasons` (fyrir `REFUND_NOT_ELIGIBLE`) eða `refundId` opnu beiðninnar (fyrir `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | Sama `iccid` eða `esimId` kom fyrir fyrr í kallinu. Aðeins sú fyrsta er stofnuð og `duplicateOf` er vísir færslunnar sem var haldið. |
+
+## Sækja endurgreiðslubeiðni [#get-a-refund-request]
+Sæktu eina beiðni, eftir auðkenni hennar eða eftir eSIM sem hún er fyrir.
+
+`GET /api/refund`
+
+Sendu **nákvæmlega eina** af þessum fyrirspurnarfæribreytum:
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `refundId` | string | Ein af þremur | Skilar þessari beiðni. |
+| `esimId` | string | Ein af þremur | Skilar nýjustu beiðninni fyrir þetta eSIM. |
+| `iccid` | string | Ein af þremur | Skilar nýjustu beiðninni fyrir þetta ICCID. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Hann svarar `200` með `{ "status": "success", "data": { ... } }`, þar sem `data` er [endurgreiðslubeiðnihluturinn](#the-refund-request-object). Ef ekkert passar svarar hann `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Birta lista yfir endurgreiðslubeiðnir [#list-refund-requests]
+Fáðu lista yfir beiðnirnar þínar, nýjustu fyrst.
+
+`GET /api/refunds`
+
+Allar fyrirspurnarfæribreytur eru valfrjálsar:
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `status` | string | Nei | Aðeins beiðnir með þessa [stöðu](#refund-statuses). |
+| `iccid` | string | Nei | Aðeins beiðnir fyrir þetta eSIM. Sendu í mesta lagi annað af `iccid` og `esimId`. |
+| `esimId` | string | Nei | Aðeins beiðnir fyrir þetta eSIM. |
+| `limit` | number | Nei | Síðustærð, frá `1` til `100`. |
+| `cursor` | string | Nei | `nextCursor` fyrri síðu. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` inniheldur [endurgreiðslubeiðnihluti](#the-refund-request-object), stytta hér:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Þegar `nextCursor` er ekki `null` skaltu senda það til baka sem `cursor` til að fá næstu síðu.
+
+## Hætta við endurgreiðslubeiðni [#cancel-a-refund-request]
+Dragðu til baka beiðni sem þjónustuverið hefur ekki enn afgreitt.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Heiti | Tegund | Skylda | Lýsing |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | Já | Beiðnin sem á að hætta við. |
+
+Aðeins er hægt að hætta við beiðni sem er `PENDING`. Þegar þjónustuverið hefur afgreitt hana svarar kallið `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Hann svarar `200` með `{ "status": "success", "data": { ... } }`, þar sem `data` er beiðnin sem hætt var við, með `status` `CANCELLED`. Þú getur sent nýja beiðni fyrir sama eSIM eftir það.
+
+## Endurgreiðslubeiðnihluturinn [#the-refund-request-object]
+| Reitur | Tegund | Lýsing |
+| --- | --- | --- |
+| `refundId` | string | Auðkenni beiðninnar. |
+| `status` | string | Sjá [Stöður endurgreiðslu](#refund-statuses). |
+| `productType` | string | Alltaf `esim` enn sem komið er. |
+| `item` | object | eSIM: `esimId` og `orderId`, auk, þegar það er þekkt, `iccid` (þegar eSIM hefur fengið það), `referenceId`, `countryName` og `optionName`. |
+| `reason` | string | Sjá [Ástæður endurgreiðslu](#refund-reasons). |
+| `notes` | string | Athugasemdirnar þínar. |
+| `amount` | number \| null | Endurgreidda upphæðin, í `currency`. `null` þar til beiðnin er `REFUNDED`. |
+| `currency` | string \| null | Gjaldmiðill `amount`. |
+| `balanceCreditUsd` | number \| null | Upphæðin sem var lögð inn á inneignina þína í USD, fyrir pantanir sem greiddar voru með inneigninni. |
+| `transaction` | object \| null | Endurgreiðsla greiðslunnar: `id`, `paymentMethod`, `paymentStatus` og `refundedAt`. |
+| `rejectionReason` | string \| null | Hvers vegna þjónustuverið hafnaði henni: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` eða `OTHER`. |
+| `rejectionNote` | string \| null | Skýring þjónustuversins, þegar hún er gefin. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Unix-tímastimplar í sekúndum. |
+| `history` | array | Allar stöður sem beiðnin hefur farið í gegnum, sem `{ status, at }`. |
+
+## Ástæður endurgreiðslu [#refund-reasons]
+| Ástæða | Notaðu hana þegar |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | Ekki var hægt að setja eSIM upp eða virkja það á tækinu. |
+| `NO_CONNECTIVITY` | eSIM er uppsett en hefur enga gagnatengingu á áfangastaðnum. |
+| `WRONG_PACKAGE` | Rangur áfangastaður eða röng gagnaáskrift var keypt. |
+| `DUPLICATE_PURCHASE` | eSIM var keypt oftar en einu sinni fyrir mistök. |
+| `TRIP_CANCELLED` | Ferðinni var aflýst eða henni breytt. |
+| `DEVICE_NOT_COMPATIBLE` | Tæki viðskiptavinarins styður ekki eSIM eða er læst. |
+| `CUSTOMER_REQUEST` | Viðskiptavinurinn skipti um skoðun. |
+| `OTHER` | Allt annað. `notes` upp á að minnsta kosti 10 stafi eru skylda. |
+
+## Stöður endurgreiðslu [#refund-statuses]
+| Staða | Merking |
+| --- | --- |
+| `PENDING` | Send inn. Þjónustuver Roamify hefur ekki enn afgreitt hana. Þú getur hætt við hana. |
+| `PROCESSING` | Samþykkt. Verið er að vinna úr endurgreiðslunni. |
+| `REFUNDED` | Endurgreiðslunni er lokið og eSIM var gert óvirkt. |
+| `REJECTED` | Þjónustuverið hafnaði beiðninni. Sjá `rejectionReason` og `rejectionNote`. |
+| `CANCELLED` | Þú hættir við beiðnina fyrir yfirferð. |
+
+## Villur [#errors]
+Allar endurgreiðsluvillur eru á forminu `{ "message": "...", "status": "failed", "code": "..." }`, svo þú getur greint eftir `code`.
+
+| HTTP | `code` | Merking |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Færibreytu vantar eða hún er ógild, eða meginmálið er ekki gilt JSON. Til dæmis bæði eða hvorugt af `iccid` og `esimId`, fleiri en 20 færslur í magnbeiðni eða ógilt `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` er ekki ein af [studdu ástæðunum](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` er `OTHER` án `notes` sem er að minnsta kosti 10 stafir. |
+| `404` | `ESIM_NOT_FOUND` | Ekkert eSIM á reikningnum þínum hefur þetta `iccid` eða `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Engin beiðni passar við `refundId`, `esimId` eða `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM hefur þegar opna beiðni. Meginmálið ber `refundId` hennar. |
+| `409` | `REFUND_INVALID_STATUS` | Aðeins er hægt að hætta við beiðni sem er `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | Ekki er hægt að endurgreiða eSIM. `reasons` telur upp hvers vegna, til dæmis `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Aðeins `esim` er stutt. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Tímabundin bilun. Reyndu aftur síðar. |
+
+Auðkenningarvillur bera einnig `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` og `429` `API_KEY_USAGE_EXCEEDED`. Sjá [Auðkenning](/authentication).

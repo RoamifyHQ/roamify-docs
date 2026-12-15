@@ -1,0 +1,153 @@
+---
+title: "Nêrîna giştî ya webhookan"
+sidebarTitle: "Nêrîna giştî"
+description: "Agahdariyên bûyerên Roamify ji bo bikaranîna eSIM, guhertinên rewşa eSIM, bakîyeya hevkar, siparîşên affiliate û vegerandinan bistînin."
+---
+
+Webhook dihêlin ku Roamify dema tiştek diqewime pergala we agahdar bike, da ku hûn neçar nebin API-yê bi berdewamî bipirsin. Roamify `POST`-eke HTTPS bi payloadeke JSON a îmzekirî dişîne URL-ya webhook a ku hûn di dashboarda Roamify de saz dikin. Vê rûpelê bixwînin da ku fêr bibin gihandinek çawa dixebite û divê endpointa we çi bike. Her bûyerê di bin Cure de rûpelek taybet heye.
+
+## Bûyer [#events]
+
+Her payload `event_category` û `event_type` heye. Li gorî herduyan rê bidin.
+
+| Bûyer | `event_category` | `event_type` | Kengî tê şandin |
+| --- | --- | --- | --- |
+| [Rewşa eSIM](/webhooks/types/esim-status) | `esim` | `status` | Rewşa eSIM-ekê diguhere, mînak dema ku tê sazkirin an çalakkirin. |
+| [Bikaranîna eSIM](/webhooks/types/esim-usage) | `esim` | `usage` | Her 4 saetan ji bo her eSIM-a çalak, û dema ku bikaranîna daneyan digihîje 25%, 50%, 75%, 90% û 100%. |
+| [Bakîyeya hevkar](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | Bakîyeya we kêm dibe, danûstandinek ji bakîyeya we derbas dibe, an hûn pere zêde dikin. |
+| [Siparîşên affiliate](/webhooks/types/affiliate-orders) | `affiliate` | `order` | Siparîşek bi lînkên we yên affiliate tê dayîn. |
+| [Vegerandin](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | Piştgiriya Roamify biryara yek ji daxwazên we yên vegerandinê dide. |
+
+Em bi demê re bûyeran zêde dikin. Her `event_category` an `event_type`-a ku handlera we nas nake qebûl bikin û guh nedinê, li şûna ku wê red bikin.
+
+## Gihandinek çawa dixebite [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as Endpointa we ya webhook
+    participant W as Workera we ya paşxanê
+    Note over R: Bûyerek diqewime
+    R->>E: POST payloada JSON bi sernavê X-Roamify-Signature
+    E->>E: HMAC-SHA256 ya naveroka xav ji nû ve hesab bike û bide ber hev
+    alt Îmze li hev dike
+        E->>W: Bûyerê têxe rêzê
+        E-->>R: 200 OK di nav 3 saniyeyan de
+        W->>W: Li gorî event_category û event_type birêve bibe
+    else Îmze li hev nake
+        E-->>R: 401 û daxwazê bavêje
+    end
+```
+
+Heke endpointa we di nav 3 saniyeyan de bersiv nede, Roamify webhookê heta 3 caran bi navberên ku dirêjtir dibin dubare dike. [Piştrastkirin](/webhooks/verification) kontrola îmzeyê û dubarekirinan bi hûrgulî rave dike.
+
+## Pêdiviyên mecbûrî [#mandatory-requirements]
+
+Divê endpointa we ya webhook:
+
+- **HTTPS bikar bîne** bi sertîfîkayeke SSL ya derbasdar.
+- **Îmzeyê piştrast bike.** Her daxwaz sernavekî `X-Roamify-Signature` hildigire: HMAC-SHA256 ya bi hex kodkirî ya naveroka xav a daxwazê, ku bi mifteya we ya veşartî ya webhook hatiye hesabkirin. Wê ji nû ve hesab bikin û heke li hev neke daxwazê red bikin.
+- **Zû bersiv bide.** Berî her pêvajoyeke hêdî, di nav 3 saniyeyan de `200 OK` vegerînin.
+
+## Mînaka handlerê [#sample-webhook-flow]
+
+Ev handlerên herî hêsan îmzeyê piştrast dikin, daxwazê qebûl dikin û karê rastîn ji karekî paşxanê re dihêlin. Naverokê wekî baytên xav bixwînin. Heke hûn JSON-ê parse bikin û dîsa serialîze bikin, bayt dikarin biguherin û îmze li hev nake.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## Pratîkên pêşniyarkirî [#recommended-practices]
+
+- **Pêşî qebûl bikin, paşê pêvajo bikin.** Bûyerê têxin rêzê û yekser `200 OK` vegerînin. Nivîsandina databasê û bangên xizmetên din di workereke paşxanê de bikin.
+- **Li benda dubarekirinan bin.** Gihandineke dubarekirî bi heman payloadê tê, ji ber vê yekê pêvajoya xwe idempotent bikin. Bûyerên vegerandinê [`event_id`](/webhooks/types/refund#handling-duplicates)-yekê hildigirin ku hûn dikarin ji bo avêtina dubareyan bikar bînin.
+- **Her daxwazê** û bersiva xwe ya ji wê re **tomar bikin**, da ku hûn bikarin gihandinên têkçûyî an redkirî debug bikin.
+- **Xeletiyan di workerê de birêve bibin.** Têkçûnên pêvajoyê li wir bigirin, tomar bikin û hişyariyê bidin, li şûna ku daxwaza webhook têk bibin.
+- **Rewşên kenarî biceribînin:** îmzeyeke xelet, `event_type`-eke nenas, xizmeteke jêrîn a hêdî û heman bûyera ku du caran hatiye gihandin.
+- **Mifteya veşartî veşartî bihêlin.** Mifteya xwe ya veşartî ya webhook li derveyî koda xwe hilînin, mînak di guherbareke jîngehê de, û qet wê tomar nekin.

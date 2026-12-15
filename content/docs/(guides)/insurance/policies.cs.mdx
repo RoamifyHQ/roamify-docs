@@ -1,0 +1,455 @@
+---
+title: "Pojistky"
+sidebarTitle: "Pojistky"
+description: "Vystavte rezervovanou pojistku na jmenovitého cestovatele a poté načtěte jednu pojistku nebo seznam svých pojistek a jejich stavů."
+---
+
+Tyto endpointy použijte poté, co jste [zadali objednávku pojištění](/insurance/orders#create-insurance-order). Objednávka vám vrátí jedno `policyId` pro každou rezervovanou pojistku. Každou z nich vystavíte odesláním údajů o cestovateli a poté pojistku načtete, abyste získali pojistný dokument pro svého zákazníka.
+
+<Callout type="idea">
+Vyzkoušejte si tyto požadavky naživo v referenci API s vlastním přístupovým tokenem:
+
+- [Sjednání pojištění](/api-reference/insurance/apply-insurance/)
+- [Získání pojistky](/api-reference/insurance/get-insurance-policy/)
+- [Získání pojistek](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Způsobilost: pouze občané a rezidenti Saúdské Arábie.** Pojistné balíčky smíte prodávat pouze cestovatelům, kteří jsou občany nebo rezidenty Saúdské Arábie. Validace Roamify je záměrně volnější než pravidla kteréhokoli jednotlivého poskytovatele, takže nezpůsobilý cestovatel může validací zde projít a poskytovatel ho přesto při vystavení pojistky odmítne.
+</Callout>
+
+## Sjednání pojištění [#apply-insurance]
+
+Vystaví rezervovanou pojistku na jmenovitého cestovatele. Teprve tento krok vytvoří skutečnou pojistku.
+
+`POST /api/insurance/apply`
+
+**Ověření:** přístupový token v hlavičce `Authorization: Bearer`. Viz [Ověření](/authentication).
+
+### Parametry [#parameters]
+
+Pošlete tělo ve formátu JSON. Všechna data používají formát `DD/MM/YYYY`.
+
+| Název | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `policyId` | string | Ano | ID rezervované pojistky z `items` odpovědi [`POST /api/insurance/order`](/insurance/orders#create-insurance-order). |
+| `startDate` | string | Ano | První den krytí. |
+| `endDate` | string | Ano | Poslední den krytí. |
+| `mobile` | string | Ano | Mobilní číslo cestovatele. |
+| `email` | string | Ano | E-mailová adresa cestovatele. |
+| `insurer` | object | Ano | Pojištěný cestovatel. |
+| `insurer.firstName` | string | Ano | Křestní jméno cestovatele. |
+| `insurer.lastName` | string | Ano | Příjmení cestovatele. |
+| `insurer.nationality` | string | Ano | Státní příslušnost cestovatele. |
+| `insurer.dateOfBirth` | string | Pokud to balíček vyžaduje | Datum narození cestovatele. |
+| `insurer.idNumber` | string | Pokud to balíček vyžaduje | Identifikační číslo cestovatele. |
+| `insurer.passportNumber` | string | Pokud to balíček vyžaduje | Číslo cestovního pasu cestovatele. |
+
+### Která pole o cestovateli jsou povinná [#which-traveller-fields-are-required]
+
+Zda jsou `dateOfBirth`, `idNumber`, `passportNumber` a `mobile` povinné, určuje objednaný balíček prostřednictvím svých příznaků `requirements`. Příznaky se při zadání objednávky zkopírují do pojistky. Načtěte je z [`GET /api/insurance/packages`](/insurance/packages#requirements) dříve, než sestavíte formulář pokladny, nebo z [`GET /api/insurance/policy`](#get-insurance-policy) u pojistky, kterou již máte.
+
+| Příznak `requirements` | Pole, které řídí | Když je `true` |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | Musí být odesláno |
+| `idNumber` | `insurer.idNumber` | Musí být odesláno |
+| `passportNumber` | `insurer.passportNumber` | Musí být odesláno |
+| `phoneNumber` | `mobile` | Musí být odesláno |
+
+Pole, které balíček nevyžaduje, se ignoruje. Pole, které vyžaduje, musí být přítomné a ve správném tvaru.
+
+<Callout type="warn">
+`mobile` a `email` jsou povinné při **každém** volání apply bez ohledu na příznaky `requirements`. Poskytovatel potřebuje způsob, jak cestovatele kontaktovat, aby mohl pojistku vystavit.
+</Callout>
+
+### Pravidla validace [#validation-rules]
+
+| Pole | Pravidlo |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, nejméně 1 den v budoucnosti. Krytí nemůže začít dnes. Data se porovnávají v UTC. |
+| `endDate` | `DD/MM/YYYY`, striktně po `startDate` a v rámci limitu `day` objednaného balíčku. |
+| `mobile` | 8 až 15 číslic v mezinárodním formátu, bez úvodního `+`. Například `966512345678`. |
+| `email` | Platná e-mailová adresa. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, v minulosti a ne více než 120 let zpět. |
+| `insurer.idNumber` | 5 až 20 písmen nebo číslic. |
+| `insurer.passportNumber` | 5 až 20 písmen nebo číslic. |
+
+API se zastaví u prvního nalezeného problému, takže požadavek s několika chybami je hlásí jednu po druhé.
+
+<Callout type="info">
+Tato pravidla jsou záměrně širší, než co přijímá kterýkoli jednotlivý poskytovatel. Současný poskytovatel pro Saúdskou Arábii například přijímá pouze desetimístné saúdské ID a mobilní číslo s předvolbou `966` a kontroluje to sám při vystavení. Úspěšná validace v Roamify nezaručuje, že poskytovatel pojistku vystaví.
+</Callout>
+
+### Ukázkový požadavek [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Ukázková odpověď [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+Odpovědi s pojistkami nikdy nevracejí osobní údaje cestovatele. Identifikační číslo, číslo pasu, datum narození, státní příslušnost, mobilní číslo ani e-mail, které odešlete, se zpět nevracejí. Dostanete pouze `insurerName` a vystavený pojistný dokument.
+</Callout>
+
+### Pole odpovědi [#response-fields]
+
+Všechny tři endpointy na této stránce vracejí pojistky v tomto tvaru.
+
+| Pole | Typ | Popis |
+| --- | --- | --- |
+| `policyId` | string | ID pojistky. |
+| `orderId` | string | ID objednávky, která pojistku rezervovala. |
+| `packageId` | string | ID pojistného balíčku. |
+| `package` | string | Zobrazovaný název balíčku. |
+| `countryName` | string | Země, pro kterou pojistka platí. |
+| `type` | string | Typ služby. Vždy `insurance`. |
+| `status` | string | Stav pojistky. Viz [Stavy pojistky](#policy-statuses). |
+| `startDate` | string | Datum začátku krytí, `DD/MM/YYYY`. Prázdné, dokud neprovedete apply. |
+| `endDate` | string | Datum konce krytí, `DD/MM/YYYY`. Prázdné, dokud neprovedete apply. |
+| `insurerName` | string | Celé jméno pojištěného cestovatele. Prázdné, dokud neprovedete apply. |
+| `requirements` | object | Pole o cestovateli, která balíček této pojistky vyžaduje. Viz [Která pole o cestovateli jsou povinná](#which-traveller-fields-are-required). |
+| `coverage` | object | Souhrn krytí: `insuredType`, `day` a `benefits`. |
+| `policy` | object nebo null | Vystavený pojistný dokument, nebo `null`, dokud ho poskytovatel nevystaví. |
+| `policy.policyNo` | string | Číslo pojistky u poskytovatele. |
+| `policy.policyIssuanceDate` | string | Datum, kdy poskytovatel pojistku vystavil. |
+| `policy.policyLink` | string | Odkaz na pojistný dokument. Předejte ho svému zákazníkovi. |
+| `createdAt` | number | Unixové časové razítko rezervace pojistky. |
+| `updatedAt` | number | Unixové časové razítko poslední aktualizace pojistky. |
+| `expiredAt` | number | Unixové časové razítko konce krytí, nebo `-1`, pokud ještě není nastaveno. |
+
+### Chyby [#errors]
+
+| Stavový kód HTTP | Zpráva |
+| --- | --- |
+| `400` | Zpráva o chybě validace požadavku v poli `error`, například `"mobile" is required` nebo `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Chyby ověření (`401`, `403`) jsou uvedeny v části [Chyby API](/errors#authentication-errors).
+
+### Když volání apply selže [#when-an-apply-call-fails]
+
+Vystavení pojistky není idempotentní, proto `POST /api/insurance/apply` nikdy neopakujte naslepo. Pojistka, která je již `ISSUED`, `ACTIVE` nebo `EXPIRED`, vrací `409`. Přečtěte si stavový kód a zprávu a před dalším pokusem pojistku zkontrolujte pomocí [`GET /api/insurance/policy`](#get-insurance-policy).
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Stavový kód}
+    B -->|200| C["Předejte zákazníkovi policy.policyLink"]
+    B -->|400| D[Opravte údaje o cestovateli a odešlete apply znovu]
+    B -->|"409: probíhá vystavení"| E["Dotazujte se GET /api/insurance/policy"]
+    E -->|policy je vyplněno| C
+    B -->|"409: již vystaveno"| F["Načtěte ji pomocí GET /api/insurance/policy"]
+    B -->|502| G["Zkontrolujte GET /api/insurance/policy, pak to zkuste znovu nebo kontaktujte podporu"]
+```
+
+Jak to zapadá do zbytku API, popisuje část [Opakování požadavků a idempotence](/guides/retries-and-idempotency).
+
+## Získání pojistky [#get-insurance-policy]
+
+Načte jednu pojistku: její stav, její `requirements` a po vystavení i pojistný dokument.
+
+`GET /api/insurance/policy`
+
+**Ověření:** přístupový token v hlavičce `Authorization: Bearer`. Viz [Ověření](/authentication).
+
+### Parametry [#parameters-1]
+
+| Název | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `policyId` | string | Ano | ID pojistky. |
+
+Tento endpoint použijte k načtení `requirements` pojistky, kterou již máte, a k opakovanému dotazování na pojistný dokument po odpovědi `409`, která hlásí, že vystavení probíhá.
+
+### Ukázkový požadavek [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Ukázková odpověď [#sample-response-1]
+
+Tato pojistka byla rezervována, ale ještě nebyla sjednána, proto jsou její pole o cestovateli prázdná a `policy` je `null`. Pole jsou stejná jako v části [Pole odpovědi](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Chyby [#errors-1]
+
+| Stavový kód HTTP | Zpráva |
+| --- | --- |
+| `400` | Zpráva o chybě validace požadavku v poli `error`, například `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+Pojistka, která patří jinému partnerovi, vrací `404`, nikoli `403`.
+</Callout>
+
+## Získání pojistek [#get-insurance-policies]
+
+Vypíše vaše pojistky od nejnovější, volitelně pro jednu objednávku nebo jeden stav.
+
+`GET /api/insurance/policies`
+
+**Ověření:** přístupový token v hlavičce `Authorization: Bearer`. Viz [Ověření](/authentication).
+
+### Parametry [#parameters-2]
+
+Všechny parametry jsou volitelné parametry dotazu.
+
+| Název | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `orderId` | string | Ne | Vrátí pouze pojistky rezervované touto objednávkou. |
+| `status` | string | Ne | Vrátí pouze pojistky s tímto stavem, například `ISSUED`. Přesná shoda, rozlišují se velká a malá písmena. Viz [Stavy pojistky](#policy-statuses). |
+| `limit` | number | Ne | Maximální počet vrácených pojistek. Výchozí hodnota je `50`. |
+
+Pojistky jsou seřazeny podle `createdAt` od nejnovější.
+
+### Ukázkový požadavek [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Ukázková odpověď [#sample-response-2]
+
+`data.policies` je seznam pojistek s poli uvedenými v části [Pole odpovědi](#response-fields). Pokud nic neodpovídá, je to prázdné pole.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Stavy pojistky [#policy-statuses]
+
+`status` pojistky má jednu z těchto hodnot.
+
+| Stav | Význam |
+| --- | --- |
+| `NEW` | Rezervována objednávkou a dosud nevystavena. Připravena pro `POST /api/insurance/apply`. |
+| `PENDING` | Probíhá vystavení. |
+| `ISSUED` | Poskytovatel pojistku vystavil a objekt `policy` je vyplněn. |
+| `ACTIVE` | Krytí je v platnosti. |
+| `EXPIRED` | Krytí skončilo. |
+| `CANCELLED` | Pojistka byla zrušena. |
+| `REQUIRE_ACTION` | Pojistka vyžaduje zásah, než může pokračovat. |
+| `UNKNOWN` | Stav nebylo možné určit. |
+
+`POST /api/insurance/apply` vrací `409` pro pojistku ve stavu `ISSUED`, `ACTIVE` nebo `EXPIRED`.

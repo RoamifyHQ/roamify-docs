@@ -1,0 +1,87 @@
+---
+title: "Како да продавате eSIM во вашата апликација"
+sidebarTitle: "Продавајте eSIM во апликацијата"
+description: "Водич чекор по чекор за продажба на патнички eSIM во вашата апликација со Roamify API: пронајдете пакет, нарачајте, генерирајте го профилот, споделете го и следете ја потрошувачката."
+---
+
+Овој водич ве води по најкраткиот пат од токен за пристап до eSIM што вашиот клиент може да ја инсталира. Ги користи истите крајни точки како референтните страници, затоа следете ги линковите за секое поле и одговор.
+
+```mermaid
+sequenceDiagram
+    participant App as Вашата апликација
+    participant API as Roamify API
+    participant C as Клиент
+    App->>API: GET /api/esim/packages
+    API-->>App: Пакети
+    App->>API: POST /api/esim/order
+    API-->>App: Нарачка со esimId за секоја eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM профил
+    App->>API: POST /api/esim/link
+    API-->>App: Линк за инсталација и код за пристап
+    App->>C: Испратете го линкот за инсталација
+    API--)App: Webhooks за статус и потрошувачка
+```
+
+## Пред да започнете [#before-you-start]
+
+1. Регистрирајте се на [Roamify Partner Portal](https://partner.getroamify.com/sign-up) и копирајте го вашиот токен за пристап од **API Keys** (Partner Portal го нарекува API Key).
+2. Градете врз развојната околина, `https://api-dev.getroamify.com`. Префрлете се на `https://api.getroamify.com` кога ќе почнете со работа во живо.
+3. Испраќајте `Authorization: Bearer <token>` со секое барање. Видете [Автентикација](/authentication).
+
+## 1. Пронајдете го пакетот [#1-find-the-package]
+
+Повикајте [`GET /api/esim/countries`](/esims/countries) за да ги прикажете дестинациите што можете да ги продавате. Потоа побарајте [`GET /api/esim/packages`](/esims/packages), проследувајќи вратено `name` како `country` или вратен `code` како `countryCode`.
+
+Пакетите се пагинирани: проследете `page` и `pageSize` и повторувајте кога ви треба целиот каталог. Можете да филтрирате и по `geography`, `days`, `gbs` и `isUnlimited`. Зачувајте го `packageId` на пакетот што ќе го избере вашиот клиент.
+
+За да прикажувате цени во валутата на вашиот клиент, користете го [API за девизни курсеви](/exchange-rates/overview).
+
+## 2. Направете ја нарачката [#2-place-the-order]
+
+Можете да нарачате на два начина. И двата примаат низа `items` од `{ packageId, quantity }` и опционален сопствен `referenceId`.
+
+| | Нарачка, па примена | Инстант нарачка |
+| --- | --- | --- |
+| Крајна точка | `POST /api/esim/order`, потоа `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Повици | Два | Еден: одговорот веќе ги содржи eSIM |
+| Користете ја кога | Сакате да ја генерирате eSIM подоцна или пакетот бара датум на патување | Сакате eSIM веднаш |
+| Забелешки | Го враќа `esimId` на секоја eSIM, кој го проследувате до `/apply` | Поставете временско ограничување на клиентот од најмалку 60 секунди, бидејќи времето на исполнување зависи од тоа што нарачувате |
+
+Нарачките се плаќаат од вашето партнерско салдо. Проверете го со [`GET /api/balance`](/esims/balance) или претплатете се на [webhooks за партнерско салдо](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Испраќајте `referenceId` со секоја нарачка. Мора да биде единствен меѓу вашите нарачки (повторувањето враќа `409`), а нарачката можете да ја пронајдете со `GET /api/esim/order?referenceId=...`. Ако времето на барањето истече, пронајдете ја нарачката пред повторно да ја испратите. Видете [Повторни обиди и идемпотентност](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Генерирајте го eSIM профилот [#3-generate-the-esim-profile]
+
+Прескокнете го овој чекор ако сте ја користеле инстант нарачката.
+
+Во спротивно, повикајте [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) со `esimId` од ставките на нарачката или со `referenceId` на нарачката за да ги генерирате сите нејзини eSIM одеднаш. Одговорот го содржи eSIM профилот.
+
+Ако пакетот бара датум на патување (`requirements.travelDate` е `true`), испратете и `startDate` како `YYYY-MM-DD`. Инстант нарачката не може да прими `startDate`, затоа за овие пакети користете нарачка, па примена. Ако сепак нарачате таков пакет инстант, нарачката сепак се создава: одговорот `400` содржи објект `recovery` со `orderId` и `referenceId`, а вие завршувате со `POST /api/esim/apply`.
+
+## 4. Дајте му ја eSIM на клиентот [#4-give-the-customer-the-esim]
+
+Создадете линк за инсталација со [`POST /api/esim/link`](/esims/esims-link) и испратете му го на вашиот клиент. Одговорот ги вклучува линкот, код за пристап и готов URL за споделување преку WhatsApp.
+
+За да проверите дали телефонот на вашиот клиент поддржува eSIM, користете [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Следете ја потрошувачката и дополнувајте [#5-track-usage-and-top-up]
+
+Прочитајте ги преостанатите податоци со `GET /api/esim/usage?iccid=...`, а дневниот преглед со `GET /api/esim/usage/details?iccid=...`. Видете [eSIM](/esims/esims).
+
+Кога на вашиот клиент му требаат повеќе податоци, следете го [текот на дополнување](/esims/topup-flow). Дополнувањето работи само за eSIM што го поддржуваат (`withTopUp` е `true`).
+
+## 6. Слушајте за настани [#6-listen-for-events]
+
+Наместо периодично да проверувате, конфигурирајте webhook URL и оставете Roamify да ве известува. Roamify испраќа потпишани настани за [статус на eSIM](/webhooks/types/esim-status), [потрошувачка на eSIM](/webhooks/types/esim-usage), [партнерско салдо](/webhooks/types/partner-balance), [афилијат-нарачки](/webhooks/types/affiliate-orders) и [рефундирања](/webhooks/types/refund). Видете [Webhooks](/webhooks/overview).
+
+Верификувајте го секое барање со заглавието `X-Roamify-Signature` (HMAC-SHA256) и одговорете со `200 OK` во рок од 3 секунди. Видете [Верификација на webhooks](/webhooks/verification).
+
+## Ако нешто тргне наопаку [#if-something-goes-wrong]
+
+- Пронајдете ги статусот и пораката во [Грешки на API](/errors).
+- Ако вашиот клиент не може да ја користи eSIM, поднесете [барање за рефундирање](/esims/refunds). Поддршката на Roamify го разгледува, а рефундирањето се случува само по одобрување.
+- За сè друго, пишете на [support@getroamify.com](mailto:support@getroamify.com) или видете ги [Честите прашања](/faq).

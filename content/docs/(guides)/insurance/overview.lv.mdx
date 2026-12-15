@@ -1,0 +1,276 @@
+---
+title: "Apdrošināšanas API pārskats"
+sidebarTitle: "Pārskats"
+description: "Kā darbojas Roamify Insurance API: pārlūkojiet apdrošināšanas produktus, rezervējiet polises ar pasūtījumu un pēc tam izsniedziet katru polisi konkrētam ceļotājam."
+---
+
+Insurance API ļauj pārdot ceļojumu apdrošināšanu kopā ar eSIM. Vispirms izlasiet šo lapu: tajā ir izskaidrots, ar ko apdrošināšana atšķiras no eSIM, un aprakstīta pilna integrācija no paketes atrašanas līdz polises nosūtīšanai klientam.
+
+<Callout type="warn">
+**Tiesības: tikai Saūda Arābijas pilsoņiem un rezidentiem.** Apdrošināšanas paketes drīkst pārdot tikai ceļotājiem, kuri ir Saūda Arābijas pilsoņi vai rezidenti. Roamify pieprasījumu pārbaudes ir mazāk stingras nekā apdrošinātāja pārbaudes, tāpēc ceļotājs, kuram nav tiesību, var izturēt validāciju `POST /api/insurance/apply` un tomēr tikt noraidīts, kad polise tiek izsniegta.
+</Callout>
+
+## Ko aptver Insurance API [#roamify-insurance-overview]
+
+<Cards>
+<Card title="Valstis" href="/insurance/countries">Valstu saraksts, ko aptver apdrošināšanas katalogs.</Card>
+<Card title="Paketes" href="/insurance/packages">Pārlūkojiet apdrošināšanas produktus un ceļotāja datus, kas nepieciešami katram no tiem.</Card>
+<Card title="Pasūtījumi" href="/insurance/orders">Rezervējiet polises un sekojiet saviem apdrošināšanas pasūtījumiem.</Card>
+<Card title="Polises" href="/insurance/policies">Izsniedziet rezervētu polisi ceļotājam un pārbaudiet tās statusu.</Card>
+</Cards>
+
+## Ar ko apdrošināšana atšķiras no eSIM [#how-insurance-differs-from-esims]
+Ja jau esat integrējis eSIM API, trīs lietas darbojas citādi:
+
+1. **Pasūtīšana un izsniegšana ir atsevišķi soļi.** `POST /api/insurance/order` rezervē vienu polisi katrai `quantity` vienībai un atgriež `policyId` katrai no tām. Polise tiek izsniegta tikai tad, kad izsaucat `POST /api/insurance/apply` ar ceļotāja datiem.
+2. **Ceļotāja dati jāsavāc pirms izsniegšanas.** Katrai paketei ir objekts `requirements`, kurā uzskaitīti ceļotāja lauki, kas jāsavāc. Skatiet [Polises](/insurance/policies).
+3. **Abi katalogi nejaucas.** Katrs apdrošināšanas `packageId` sākas ar `insurance-`. Apdrošināšanas paketes nevar pasūtīt, izmantojot `POST /api/esim/order`, un eSIM paketes nevar pasūtīt, izmantojot `POST /api/insurance/order`.
+
+## Plūsmas pārskats [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as Jūsu lietotne
+    participant R as Roamify
+    participant T as Ceļotājs
+    App->>R: GET /api/insurance/packages
+    R-->>App: Paketes, katra ar savām prasībām
+    App->>T: Savāc nepieciešamos ceļotāja datus
+    App->>R: POST /api/insurance/order
+    R-->>App: Pasūtījums ar vienu policyId katrai polisei
+    App->>R: POST /api/insurance/apply
+    R-->>App: Izsniegta polise ar policyLink
+    App->>T: Nosūta policyLink
+```
+
+## Integrācijas soļi [#recommended-steps-to-use-insurance-api]
+Katrs solis ved uz savu atsauces lapu, kurā ir pilnas pieprasījuma un atbildes shēmas.
+
+### 1. Iegūstiet piekļuves marķieri [#step-1-authentication]
+Katram pieprasījumam, izņemot valstu sarakstu, nepieciešams jūsu piekļuves marķieris. Iegūstiet to [Partner Portal](https://partner.getroamify.com/sign-in), kur to sauc par API Key. Ja jums nav konta, [reģistrējieties](https://partner.getroamify.com/sign-up) vai sazinieties ar [support@getroamify.com](mailto:support@getroamify.com).
+
+Sūtiet marķieri kā Bearer marķieri galvenē `Authorization`. Skatiet [Autentifikācija](/authentication).
+
+### 2. Iegūstiet atbalstīto valstu sarakstu [#step-2-get-supported-countries]
+Izsauciet `GET /api/insurance/countries`, lai redzētu, kuras valstis aptver apdrošināšanas katalogs. Šim galapunktam piekļuves marķieris nav nepieciešams.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Pilnu atsauci skatiet lapā [Valstis](/insurance/countries).
+
+### 3. Atrodiet paketi [#step-3-get-insurance-packages]
+Izsauciet `GET /api/insurance/packages`, lai iegūtu apdrošināšanas pakešu sarakstu. Lai filtrētu pēc valsts, izmantojiet vērtību no 2. soļa: valsts `name` kā `country` vai tās `code` kā `countryCode`. Varat filtrēt arī pēc `geography`, `day` un `packageId`.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+Izlasiet objektu `requirements` paketei, ko plānojat pārdot. Tas norāda, kādi ceļotāja dati jāsavāc, pirms 5. solī varat izsniegt polisi.
+</Callout>
+
+Pilnu atsauci skatiet lapā [Paketes](/insurance/packages).
+
+### 4. Rezervējiet polises ar pasūtījumu [#step-4-submit-an-insurance-order]
+Izsauciet `POST /api/insurance/order`, lai rezervētu polises. Pasūtījums tiek apmaksāts no jūsu partnera bilances.
+
+| Pamatteksta lauks | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `items` | `array` | Jā | Pasūtāmās paketes, vismaz viena pozīcija. |
+| `items[].packageId` | `string` | Jā | Apdrošināšanas paketes ID. Tam jāsākas ar `insurance-`. |
+| `items[].quantity` | `integer` | Jā | Cik polišu rezervēt šai paketei, vismaz `1`. Pasūtījumā kopā var būt līdz 5 polisēm. |
+| `referenceId` | `string` | Nē | Jūsu pašu pasūtījuma atsauce. Tā nedrīkst sakrist ar kāda iepriekšēja pasūtījuma atsauci. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Atbildē ir viena pozīcija katrai rezervētajai polisei, katra ar savu `policyId`. `quantity` vērtība `2` atgriež divas pozīcijas ar divām dažādām `policyId` vērtībām. Pilnu atsauci skatiet lapā [Pasūtījumi](/insurance/orders).
+
+### 5. Izsniedziet katru polisi [#step-5-apply-insurance]
+Rezervētai polisei vēl nav ceļotāja. Lai to izsniegtu, izsauciet `POST /api/insurance/apply` ar `policyId` no 4. soļa un ceļotāja datiem.
+
+| Pamatteksta lauks | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `policyId` | `string` | Jā | Rezervētās polises ID. |
+| `startDate` | `string` | Jā | Seguma sākuma datums, `DD/MM/YYYY`. |
+| `endDate` | `string` | Jā | Seguma beigu datums, `DD/MM/YYYY`. |
+| `mobile` | `string` | Jā | Ceļotāja mobilā tālruņa numurs: 8 līdz 15 cipari starptautiskā formātā bez sākuma `+`. |
+| `email` | `string` | Jā | Ceļotāja e-pasta adrese. |
+| `insurer` | `object` | Jā | Galvenais apdrošinātais ceļotājs. `firstName`, `lastName` un `nationality` ir obligāti vienmēr. `dateOfBirth`, `idNumber` un `passportNumber` ir obligāti, ja tos pieprasa paketes `requirements`. |
+
+<Callout type="warn">
+Segums nevar sākties šodien. `startDate` jābūt vismaz 1 dienu nākotnē, `endDate` jābūt pēc `startDate`, un periodam jāiekļaujas paketes aptverto dienu skaitā.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Veiksmes gadījumā atbilde ir izsniegtā polise. Tās objekts `policy` satur apdrošinātāja polises numuru `policyNo` un `policyLink`, ko varat nosūtīt klientam. Skatiet [Polises](/insurance/policies), kur ir pilna atsauce, tostarp informācija par to, [kuri ceļotāja lauki ir obligāti](/insurance/policies#which-traveller-fields-are-required).
+
+### 6. Pārbaudiet polisi [#step-6-get-policy]
+Izsauciet `GET /api/insurance/policy` ar `policyId`, lai nolasītu polises pašreizējo stāvokli.
+
+<Callout type="info">
+Ja `POST /api/insurance/apply` atgriež `409` ar ziņu, ka polise pašlaik tiek izsniegta, neizsauciet apply vēlreiz. Regulāri vaicājiet `GET /api/insurance/policy?policyId=...`, līdz `status` ir `ISSUED`.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Skatiet [Polises](/insurance/policies), kur ir pilna atsauce un [polišu statusu](/insurance/policies#policy-statuses) saraksts.
+
+## Palīdzība [#the-end]
+Ar to integrācija ir pabeigta. Ja jums ir jautājumi, sazinieties ar [support@getroamify.com](mailto:support@getroamify.com).

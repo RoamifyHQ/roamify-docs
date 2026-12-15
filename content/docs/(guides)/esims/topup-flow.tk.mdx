@@ -1,0 +1,119 @@
+---
+title: "Doldurma prosesi"
+sidebarTitle: "Doldurma prosesi"
+description: "Müşderiňizde eýýäm bar bolan eSIM-e maglumat goşuň: onuň doldurmany goldaýandygyny barlaň, gabat gelýän paketi saýlaň, doldurma sargydyny ediň we ony tassyklaň."
+---
+
+<Callout type="idea">
+Bu talaplary API maglumatnamasynda öz giriş tokeniňiz bilen göni synap görüň:
+
+- [eSIM bilen gabat gelýän doldurmalary almak](/api-reference/esims/get-compatible-top-up-packages/)
+- [Doldurma sargydyny döretmek](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Müşderide eýýäm Roamify eSIM-i bar bolsa we oňa has köp maglumat ýa-da has köp gün gerek bolsa, bu prosese eýeriň. Doldurma bar bolan eSIM-e paket goşýar, eSIM bolsa öz ICCID-ini saklaýar.
+
+## Bu prosesi haçan ulanmaly [#when-to-use-this-flow]
+Şularyň ählisi dogry bolanda ony ulanyň:
+
+- eSIM profili döredildi. Eger döredilmedik bolsa, ilki [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) çagyryň.
+- eSIM doldurmany goldaýar: `withTopUp` bahasy `true`. Muny paketi satmazdan öň paketde, soňra bolsa eSIM-de görüp bilersiňiz.
+- eSIM-iň `iccid` bahasyny bilýärsiňiz. Ol `/apply` we [`GET /api/esim`](/esims/esims) jogaplarynda bar.
+
+Eger eSIM doldurmany goldamasa, onuň ýerine müşderiňize täze eSIM satyň.
+
+## Prosese umumy nazar [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp bahasy true-my?"}
+    B -- Ýok --> X["Täze eSIM hödürläň"]
+    B -- Hawa --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Paketler barmy?"}
+    D -- Ýok --> X
+    D -- Hawa --> E["POST /api/esim/order/topup"]
+    E --> F{"status COMPLETED-mi?"}
+    F -- Entek ýok --> G["Garaşyň, soňra GET /api/esim/order"]
+    G --> F
+    F -- Hawa --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Ädimme-ädim [#step-by-step-flow]
+
+### 1. eSIM-iň doldurmany goldaýandygyny barlaň [#step-1-verify-esim-eligibility]
+`GET /api/esim?iccid=...` çagyryň we jogapda `withTopUp` bahasynyň `true` bolandygyny barlaň. Eger ol `false` bolsa, şu ýerde duruň: bu eSIM üçin doldurma sargydy şowsuz bolar.
+
+### 2. Gabat gelýän doldurma paketlerini tapyň [#step-2-find-compatible-top-up-packages]
+`GET /api/esim/topup/packages?iccid=...` çagyryň. Ol diňe bu eSIM-e goşulyp bilinýän paketleri `data` içinde massiw hökmünde gaýtarýar. Boş massiw onuň üçin hiç hili doldurmanyň elýeterli däldigini aňladýar.
+
+| Query parametri | Görnüş | Hökmanymy | Düşündiriş |
+| --- | --- | --- | --- |
+| `iccid` | string | Hawa | eSIM-iň ICCID-i. |
+| `days` | number | Ýok | Diňe edil şu gün sany hereket edýän paketler. |
+| `gbs` | number | Ýok | Diňe GB-da edil şu möçberdäki maglumatly paketler. |
+| `isUnlimited` | boolean | Ýok | Diňe çäksiz maglumatly paketleri almak üçin `true` iberiň. |
+| `packageId` | string | Ýok | Diňe şu ID-li paket. |
+
+Mümkinçilikleri müşderiňize görkeziň we olaryň saýlan `packageId` bahasyny saklaň. Jogabyň meýdanlary [eSIM bilen gabat gelýän doldurmalary almak](/esims/esims#get-esim-compatible-top-ups) bölüminde beýan edilýär.
+
+### 3. Doldurma sargydyny ediň [#step-3-create-top-up-order]
+`POST /api/esim/order/topup` şular bilen çagyryň:
+
+| Beden meýdany | Görnüş | Hökmanymy | Düşündiriş |
+| --- | --- | --- | --- |
+| `iccid` | string | Hawa | Doldurylmaly eSIM-iň ICCID-i. |
+| `packageId` | string | Hawa | 2-nji ädimde saýlan `packageId` bahaňyz. |
+| `referenceId` | string | Ýok | Bu sargyt üçin öz özboluşly ID-ňiz. Berk maslahat berilýär. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Sargyt siziň [hasap balansyňyzdan](/esims/balance) tölenýär. Doly jogap üçin [Doldurma sargydyny döretmek](/esims/orders#create-top-up-order) bölümine serediň.
+
+### 4. Sargydyň statusyny tassyklaň [#step-4-confirm-order-status]
+Sargyt jogabyndaky `status` bahasyny barlaň. Eger ol `COMPLETED` bolsa, 5-nji ädime geçiň. Beýle bolmasa, garaşyň we ol şeýle bolýança, çagyryşlaryň arasyndaky wagty artdyryp, `GET /api/esim/order?orderId=...` (ýa-da `?referenceId=...`) çagyryň. [Sargyt statuslary](/esims/orders#order-statuses) Sargytlar sahypasynda sanalýar.
+
+### 5. Täze möçberi tassyklaň [#step-5-confirm-updated-usage]
+Doldurmadan soň eSIM-iň maglumatyny barlamak üçin `GET /api/esim/usage?iccid=...` çagyryň we müşderiňize onuň taýýardygyny aýdyň. `withUsageCheck` bahasy `false` bolan paketler üçin bu ädimi geçiriň, sebäbi olar üçin ulanylyş maglumaty elýeterli däl.
+
+## Ýalňyşlyklary dolandyrmak [#error-handling]
+| HTTP | Haçan | Näme etmeli |
+| --- | --- | --- |
+| `400` | `iccid` ýa-da `packageId` ýaly hökmany meýdan ýok. | Talaby düzediň. |
+| `401`, `403`, `404` | Giriş tokeni ýok, öçürilen, bu çagyryşy etmäge rugsady ýok ýa-da tanalmady. | [Autentifikasiýa](/authentication#response-and-error-handling) bölümine serediň. |
+| `404` | Hasabyňyzda bu ICCID-li eSIM ýok (habar: "eSIM not found..."). | ICCID-i barlaň. |
+| `409` | `referenceId` eýýäm ulanyldy ýa-da balansyňyz sargydy ýapyp bilmeýär. | Eger `referenceId` ulanylan bolsa, sargyt eýýäm bar: ýene sargyt etmegiň ýerine ony gözläň. Eger balans az bolsa, serişde goşuň. |
+| `500` | eSIM doldurmany goldamaýar (habar: "eSIM topup is unavailable for this eSIM..."). | Gaýtadan synanyşmaň. Täze eSIM hödürläň. |
+| `500` | Islendik başga içki ýalňyşlyk. | Doldurmany iki gezek satyn almazlyk üçin sargydy gaýtadan ibermezden öň ony `referenceId` boýunça gözläň. Soňra synanyşyklaryň arasyndaky wagty artdyryp gaýtadan synanyşyň. |
+
+[API ýalňyşlyklary](/errors) we [Gaýtadan synanyşmalar we idempotentlik](/guides/retries-and-idempotency) sahypalaryna serediň.
+
+## Degişli endpointler [#related-endpoints]
+- [eSIM-leri dolandyrmak](/esims/esims): eSIM-i gözläň, ulanylyşy barlaň we gabat gelýän doldurmalaryň sanawyny alyň.
+- [Sargytlar](/esims/orders): doldurma sargytlaryny ediň we gözläň.
+- [eSIM API-sine umumy syn](/esims/overview): doly integrasiýa prosesi.

@@ -1,0 +1,119 @@
+---
+title: "Fluxul de reîncărcare"
+sidebarTitle: "Fluxul de reîncărcare"
+description: "Adăugați date la un eSIM pe care clientul îl are deja: verificați dacă acceptă reîncărcări, alegeți un pachet compatibil, plasați comanda de reîncărcare și confirmați-o."
+---
+
+<Callout type="idea">
+Încercați aceste cereri în timp real în referința API, cu propriul token de acces:
+
+- [Obținerea reîncărcărilor compatibile cu eSIM-ul](/api-reference/esims/get-compatible-top-up-packages/)
+- [Crearea unei comenzi de reîncărcare](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Urmați acest flux când un client are deja un eSIM Roamify și are nevoie de mai multe date sau de mai multe zile. O reîncărcare adaugă un pachet la eSIM-ul existent, care își păstrează ICCID-ul.
+
+## Când se folosește acest flux [#when-to-use-this-flow]
+Folosiți-l când toate condițiile de mai jos sunt îndeplinite:
+
+- Profilul eSIM a fost generat. Dacă nu, apelați mai întâi [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM-ul acceptă reîncărcări: `withTopUp` este `true`. Puteți vedea acest lucru pe pachet înainte de a-l vinde și pe eSIM după aceea.
+- Cunoașteți `iccid` al eSIM-ului. Se află în răspunsul de la `/apply` și de la [`GET /api/esim`](/esims/esims).
+
+Dacă eSIM-ul nu acceptă reîncărcări, vindeți-i clientului un eSIM nou.
+
+## Fluxul pe scurt [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp este true?"}
+    B -- Nu --> X["Oferiți un eSIM nou"]
+    B -- Da --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Există pachete?"}
+    D -- Nu --> X
+    D -- Da --> E["POST /api/esim/order/topup"]
+    E --> F{"status este COMPLETED?"}
+    F -- Încă nu --> G["Așteptați, apoi GET /api/esim/order"]
+    G --> F
+    F -- Da --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Pas cu pas [#step-by-step-flow]
+
+### 1. Verificați dacă eSIM-ul acceptă reîncărcări [#step-1-verify-esim-eligibility]
+Apelați `GET /api/esim?iccid=...` și verificați dacă răspunsul are `withTopUp` setat la `true`. Dacă este `false`, opriți-vă aici: o comandă de reîncărcare pentru acest eSIM eșuează.
+
+### 2. Găsiți pachetele de reîncărcare compatibile [#step-2-find-compatible-top-up-packages]
+Apelați `GET /api/esim/topup/packages?iccid=...`. Returnează doar pachetele care pot fi adăugate la acest eSIM, ca array în `data`. Un array gol înseamnă că nu este disponibilă nicio reîncărcare pentru el.
+
+| Parametru de query | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID-ul eSIM-ului. |
+| `days` | number | Nu | Doar pachetele valabile exact acest număr de zile. |
+| `gbs` | number | Nu | Doar pachetele cu exact această cantitate de date, în GB. |
+| `isUnlimited` | boolean | Nu | Trimiteți `true` pentru a returna doar pachetele cu date nelimitate. |
+| `packageId` | string | Nu | Doar pachetul cu acest ID. |
+
+Afișați opțiunile clientului și păstrați `packageId` ales de acesta. Câmpurile răspunsului sunt descrise în [Obținerea reîncărcărilor compatibile cu eSIM-ul](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Plasați comanda de reîncărcare [#step-3-create-top-up-order]
+Apelați `POST /api/esim/order/topup` cu:
+
+| Câmp din corp | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `iccid` | string | Da | ICCID-ul eSIM-ului care trebuie reîncărcat. |
+| `packageId` | string | Da | `packageId` ales la pasul 2. |
+| `referenceId` | string | Nu | ID-ul dvs. unic pentru această comandă. Recomandat cu tărie. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Comanda se plătește din [soldul contului](/esims/balance). Consultați [Crearea unei comenzi de reîncărcare](/esims/orders#create-top-up-order) pentru răspunsul complet.
+
+### 4. Confirmați statusul comenzii [#step-4-confirm-order-status]
+Verificați `status` în răspunsul comenzii. Dacă este `COMPLETED`, treceți la pasul 5. Altfel, așteptați și apelați `GET /api/esim/order?orderId=...` (sau `?referenceId=...`) până când ajunge la acest status, mărind pauza între apeluri. [Statusurile comenzilor](/esims/orders#order-statuses) sunt listate pe pagina Comenzi.
+
+### 5. Confirmați noua alocare [#step-5-confirm-updated-usage]
+Apelați `GET /api/esim/usage?iccid=...` pentru a verifica datele eSIM-ului după reîncărcare și anunțați-i clientului că este gata. Omiteți acest pas pentru pachetele la care `withUsageCheck` este `false`, deoarece pentru ele consumul nu este disponibil.
+
+## Tratarea erorilor [#error-handling]
+| HTTP | Când | Ce trebuie făcut |
+| --- | --- | --- |
+| `400` | Lipsește un câmp obligatoriu, de exemplu `iccid` sau `packageId`. | Corectați cererea. |
+| `401`, `403`, `404` | Tokenul de acces lipsește, este dezactivat, nu are permisiunea de a face acest apel sau nu este recunoscut. | Consultați [Autentificare](/authentication#response-and-error-handling). |
+| `404` | Nu există niciun eSIM cu acest ICCID în contul dvs. (mesaj: „eSIM not found...”). | Verificați ICCID-ul. |
+| `409` | `referenceId` a fost deja folosit sau soldul nu acoperă comanda. | Dacă `referenceId` a fost folosit, comanda există deja: căutați-o în loc să comandați din nou. Dacă soldul este mic, adăugați fonduri. |
+| `500` | eSIM-ul nu acceptă reîncărcări (mesaj: „eSIM topup is unavailable for this eSIM...”). | Nu reîncercați. Oferiți un eSIM nou. |
+| `500` | Orice altă eroare internă. | Înainte de a reîncerca comanda, căutați-o după `referenceId`, ca să nu cumpărați reîncărcarea de două ori. Apoi reîncercați cu backoff. |
+
+Consultați [Erori API](/errors) și [Reîncercări și idempotență](/guides/retries-and-idempotency).
+
+## Endpointuri conexe [#related-endpoints]
+- [Gestionarea eSIM-urilor](/esims/esims): căutați un eSIM, verificați consumul și listați reîncărcările compatibile.
+- [Comenzi](/esims/orders): plasați și căutați comenzi de reîncărcare.
+- [Prezentare generală a eSIM API](/esims/overview): fluxul complet de integrare.

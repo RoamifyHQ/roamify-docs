@@ -1,0 +1,119 @@
+---
+title: "შევსების პროცესი"
+sidebarTitle: "შევსების პროცესი"
+description: "დაამატეთ მონაცემები eSIM-ს, რომელიც თქვენს მომხმარებელს უკვე აქვს: შეამოწმეთ, უჭერს თუ არა მხარს შევსებას, აირჩიეთ თავსებადი პაკეტი, განათავსეთ შევსების შეკვეთა და დაადასტურეთ ის."
+---
+
+<Callout type="idea">
+სცადეთ ეს მოთხოვნები ცოცხლად API ცნობარში, თქვენივე წვდომის ტოკენით:
+
+- [eSIM-თან თავსებადი შევსებების მიღება](/api-reference/esims/get-compatible-top-up-packages/)
+- [შევსების შეკვეთის შექმნა](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+მიჰყევით ამ პროცესს, როცა მომხმარებელს უკვე აქვს Roamify eSIM და მეტი მონაცემი ან მეტი დღე სჭირდება. შევსება არსებულ eSIM-ს პაკეტს ამატებს და eSIM თავის ICCID-ს ინარჩუნებს.
+
+## როდის გამოვიყენოთ ეს პროცესი [#when-to-use-this-flow]
+გამოიყენეთ ის, როცა ყველა ეს პირობა სრულდება:
+
+- eSIM პროფილი დაგენერირებულია. თუ არა, ჯერ გამოიძახეთ [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM შევსებას უჭერს მხარს: `withTopUp` არის `true`. ამას პაკეტზე გაყიდვამდე ნახავთ, ხოლო შემდეგ — eSIM-ზე.
+- იცით eSIM-ის `iccid`. ის არის `/apply`-ისა და [`GET /api/esim`](/esims/esims)-ის პასუხში.
+
+თუ eSIM შევსებას მხარს არ უჭერს, მომხმარებელს სანაცვლოდ ახალი eSIM მიჰყიდეთ.
+
+## პროცესი ერთი შეხედვით [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp არის true?"}
+    B -- არა --> X["ახალი eSIM-ის შეთავაზება"]
+    B -- დიახ --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"არის პაკეტები?"}
+    D -- არა --> X
+    D -- დიახ --> E["POST /api/esim/order/topup"]
+    E --> F{"status არის COMPLETED?"}
+    F -- ჯერ არა --> G["დაელოდეთ, შემდეგ GET /api/esim/order"]
+    G --> F
+    F -- დიახ --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## ნაბიჯ-ნაბიჯ [#step-by-step-flow]
+
+### 1. შეამოწმეთ, უჭერს თუ არა eSIM შევსებას მხარს [#step-1-verify-esim-eligibility]
+გამოიძახეთ `GET /api/esim?iccid=...` და შეამოწმეთ, რომ პასუხში `withTopUp` არის `true`. თუ ის `false`-ია, აქ შეჩერდით: ამ eSIM-ის შევსების შეკვეთა ვერ შესრულდება.
+
+### 2. იპოვეთ თავსებადი შევსების პაკეტები [#step-2-find-compatible-top-up-packages]
+გამოიძახეთ `GET /api/esim/topup/packages?iccid=...`. ის აბრუნებს მხოლოდ იმ პაკეტებს, რომელთა დამატებაც ამ eSIM-ზე შეიძლება, მასივის სახით `data`-ში. ცარიელი მასივი ნიშნავს, რომ მისთვის შევსება ხელმისაწვდომი არ არის.
+
+| query პარამეტრი | ტიპი | სავალდებულო | აღწერა |
+| --- | --- | --- | --- |
+| `iccid` | string | დიახ | eSIM-ის ICCID. |
+| `days` | number | არა | მხოლოდ ზუსტად ამდენი დღით მოქმედი პაკეტები. |
+| `gbs` | number | არა | მხოლოდ ზუსტად ამდენი მონაცემის მქონე პაკეტები, GB-ში. |
+| `isUnlimited` | boolean | არა | გაგზავნეთ `true` მხოლოდ ულიმიტო მონაცემების პაკეტების დასაბრუნებლად. |
+| `packageId` | string | არა | მხოლოდ ამ ID-ის მქონე პაკეტი. |
+
+აჩვენეთ ვარიანტები თქვენს მომხმარებელს და შეინახეთ მის მიერ არჩეული `packageId`. პასუხის ველები აღწერილია [eSIM-თან თავსებადი შევსებების მიღებაში](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. განათავსეთ შევსების შეკვეთა [#step-3-create-top-up-order]
+გამოიძახეთ `POST /api/esim/order/topup`:
+
+| სხეულის ველი | ტიპი | სავალდებულო | აღწერა |
+| --- | --- | --- | --- |
+| `iccid` | string | დიახ | შესავსები eSIM-ის ICCID. |
+| `packageId` | string | დიახ | `packageId`, რომელიც მე-2 ნაბიჯში აირჩიეთ. |
+| `referenceId` | string | არა | ამ შეკვეთის თქვენი საკუთარი უნიკალური ID. მკაცრად რეკომენდებულია. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+შეკვეთა თქვენი [ანგარიშის ბალანსიდან](/esims/balance) იხდება. სრული პასუხისთვის იხ. [შევსების შეკვეთის შექმნა](/esims/orders#create-top-up-order).
+
+### 4. დაადასტურეთ შეკვეთის სტატუსი [#step-4-confirm-order-status]
+შეამოწმეთ `status` შეკვეთის პასუხში. თუ ის `COMPLETED`-ია, გადადით მე-5 ნაბიჯზე. სხვა შემთხვევაში დაელოდეთ და გამოიძახეთ `GET /api/esim/order?orderId=...` (ან `?referenceId=...`), სანამ ასე არ გახდება, გამოძახებებს შორის დაყოვნების ზრდით. [შეკვეთის სტატუსები](/esims/orders#order-statuses) ჩამოთვლილია შეკვეთების გვერდზე.
+
+### 5. დაადასტურეთ ახალი ლიმიტი [#step-5-confirm-updated-usage]
+გამოიძახეთ `GET /api/esim/usage?iccid=...` შევსების შემდეგ eSIM-ის მონაცემების შესამოწმებლად და აცნობეთ მომხმარებელს, რომ ის მზადაა. გამოტოვეთ ეს ნაბიჯი იმ პაკეტებისთვის, სადაც `withUsageCheck` არის `false`, რადგან მათთვის მოხმარების ნახვა ხელმისაწვდომი არ არის.
+
+## შეცდომების დამუშავება [#error-handling]
+| HTTP | როდის | რა უნდა გააკეთოთ |
+| --- | --- | --- |
+| `400` | აკლია სავალდებულო ველი, როგორიცაა `iccid` ან `packageId`. | შეასწორეთ მოთხოვნა. |
+| `401`, `403`, `404` | წვდომის ტოკენი აკლია, გათიშულია, ამ გამოძახების უფლება არ აქვს ან ამოცნობილი არ არის. | იხ. [ავთენტიფიკაცია](/authentication#response-and-error-handling). |
+| `404` | ამ ICCID-ით eSIM თქვენს ანგარიშში არ არსებობს (შეტყობინება: "eSIM not found..."). | შეამოწმეთ ICCID. |
+| `409` | `referenceId` უკვე გამოყენებულია, ან თქვენი ბალანსი შეკვეთას ვერ ფარავს. | თუ `referenceId` გამოყენებულია, შეკვეთა უკვე არსებობს: ხელახლა შეკვეთის ნაცვლად მოძებნეთ ის. თუ ბალანსი დაბალია, დაამატეთ თანხა. |
+| `500` | eSIM შევსებას მხარს არ უჭერს (შეტყობინება: "eSIM topup is unavailable for this eSIM..."). | ხელახლა ნუ ცდით. შესთავაზეთ ახალი eSIM. |
+| `500` | ნებისმიერი სხვა შიდა შეცდომა. | შეკვეთის ხელახლა ცდამდე მოძებნეთ ის `referenceId`-ით, რათა შევსება ორჯერ არ შეიძინოთ. შემდეგ სცადეთ ხელახლა მზარდი დაყოვნებით. |
+
+იხ. [API-ის შეცდომები](/errors) და [ხელახალი ცდები და იდემპოტენტურობა](/guides/retries-and-idempotency).
+
+## დაკავშირებული ენდფოინთები [#related-endpoints]
+- [eSIM-ების მართვა](/esims/esims): eSIM-ის მოძებნა, მოხმარების შემოწმება და თავსებადი შევსებების ჩამოთვლა.
+- [შეკვეთები](/esims/orders): შევსების შეკვეთების განთავსება და მოძებნა.
+- [eSIM API-ის მიმოხილვა](/esims/overview): ინტეგრაციის სრული პროცესი.

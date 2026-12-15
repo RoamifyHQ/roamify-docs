@@ -1,0 +1,455 @@
+---
+title: "Apdrošināšanas polises"
+sidebarTitle: "Polises"
+description: "Izsniedziet rezervētu apdrošināšanas polisi konkrētam ceļotājam un pēc tam nolasiet vienu polisi vai savu polišu un to statusu sarakstu."
+---
+
+Izmantojiet šos galapunktus pēc tam, kad esat [veicis apdrošināšanas pasūtījumu](/insurance/orders#create-insurance-order). Pasūtījums piešķir vienu `policyId` katrai rezervētajai polisei. Izsniedziet katru no tām ar ceļotāja datiem un pēc tam nolasiet polisi, lai iegūtu polises dokumentu klientam.
+
+<Callout type="idea">
+Izmēģiniet šos pieprasījumus reāllaikā API atsaucē ar savu piekļuves marķieri:
+
+- [Apdrošināšanas izsniegšana](/api-reference/insurance/apply-insurance/)
+- [Apdrošināšanas polises iegūšana](/api-reference/insurance/get-insurance-policy/)
+- [Apdrošināšanas polišu iegūšana](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Tiesības: tikai Saūda Arābijas pilsoņiem un rezidentiem.** Apdrošināšanas paketes drīkst pārdot tikai ceļotājiem, kuri ir Saūda Arābijas pilsoņi vai rezidenti. Roamify validācija apzināti ir mazāk stingra nekā jebkura atsevišķa sniedzēja noteikumi, tāpēc ceļotājs, kuram nav tiesību, var izturēt validāciju šeit un tomēr tikt noraidīts no sniedzēja puses, kad polise tiek izsniegta.
+</Callout>
+
+## Apdrošināšanas izsniegšana [#apply-insurance]
+
+Izsniedziet rezervētu polisi konkrētam ceļotājam. Šajā solī tiek izveidota faktiskā apdrošināšanas polise.
+
+`POST /api/insurance/apply`
+
+**Autentifikācija:** piekļuves marķieris galvenē `Authorization: Bearer`. Skatiet [Autentifikācija](/authentication).
+
+### Parametri [#parameters]
+
+Nosūtiet JSON pamattekstu. Visos datumos izmanto formātu `DD/MM/YYYY`.
+
+| Nosaukums | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `policyId` | string | Jā | Rezervētās polises ID no [`POST /api/insurance/order`](/insurance/orders#create-insurance-order) atbildes `items`. |
+| `startDate` | string | Jā | Pirmā seguma diena. |
+| `endDate` | string | Jā | Pēdējā seguma diena. |
+| `mobile` | string | Jā | Ceļotāja mobilā tālruņa numurs. |
+| `email` | string | Jā | Ceļotāja e-pasta adrese. |
+| `insurer` | object | Jā | Apdrošinātais ceļotājs. |
+| `insurer.firstName` | string | Jā | Ceļotāja vārds. |
+| `insurer.lastName` | string | Jā | Ceļotāja uzvārds. |
+| `insurer.nationality` | string | Jā | Ceļotāja pilsonība. |
+| `insurer.dateOfBirth` | string | Ja to pieprasa pakete | Ceļotāja dzimšanas datums. |
+| `insurer.idNumber` | string | Ja to pieprasa pakete | Ceļotāja identifikācijas numurs. |
+| `insurer.passportNumber` | string | Ja to pieprasa pakete | Ceļotāja pases numurs. |
+
+### Kuri ceļotāja lauki ir obligāti [#which-traveller-fields-are-required]
+
+Pasūtītā pakete ar saviem `requirements` karodziņiem nosaka, vai `dateOfBirth`, `idNumber`, `passportNumber` un `mobile` ir obligāti. Karodziņi tiek kopēti uz polisi, kad veicat pasūtījumu. Nolasiet tos no [`GET /api/insurance/packages`](/insurance/packages#requirements), pirms veidojat norēķinu formu, vai no [`GET /api/insurance/policy`](#get-insurance-policy) polisei, kas jums jau ir.
+
+| `requirements` karodziņš | Lauks, ko tas regulē | Ja `true` |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | Jānosūta |
+| `idNumber` | `insurer.idNumber` | Jānosūta |
+| `passportNumber` | `insurer.passportNumber` | Jānosūta |
+| `phoneNumber` | `mobile` | Jānosūta |
+
+Lauks, ko pakete nepieprasa, tiek ignorēts. Laukam, ko tā pieprasa, jābūt norādītam un pareizi formatētam.
+
+<Callout type="warn">
+`mobile` un `email` ir obligāti **katrā** apply izsaukumā neatkarīgi no `requirements` karodziņiem. Sniedzējam ir nepieciešams veids, kā sazināties ar ceļotāju, lai izsniegtu polisi.
+</Callout>
+
+### Validācijas noteikumi [#validation-rules]
+
+| Lauks | Noteikums |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, vismaz 1 dienu nākotnē. Segums nevar sākties šodien. Datumi tiek salīdzināti UTC laikā. |
+| `endDate` | `DD/MM/YYYY`, stingri pēc `startDate` un pasūtītās paketes `day` robežās. |
+| `mobile` | 8 līdz 15 cipari starptautiskā formātā bez sākuma `+`. Piemēram, `966512345678`. |
+| `email` | Derīga e-pasta adrese. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, pagātnē un ne vairāk kā pirms 120 gadiem. |
+| `insurer.idNumber` | 5 līdz 20 burti vai cipari. |
+| `insurer.passportNumber` | 5 līdz 20 burti vai cipari. |
+
+API apstājas pie pirmās atrastās problēmas, tāpēc pieprasījums ar vairākām kļūdām tās ziņo pa vienai.
+
+<Callout type="info">
+Šie noteikumi apzināti ir plašāki nekā tas, ko pieņem jebkurš atsevišķs sniedzējs. Piemēram, pašreizējais Saūda Arābijas sniedzējs pieņem tikai 10 ciparu Saūda Arābijas ID un mobilā tālruņa numuru ar prefiksu `966` un pats to pārbauda izsniegšanas brīdī. Roamify validācijas izturēšana negarantē, ka sniedzējs izsniegs polisi.
+</Callout>
+
+### Pieprasījuma piemērs [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Atbildes piemērs [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+Polišu atbildes nekad neatgriež ceļotāja personas datus. Nosūtītais ID numurs, pases numurs, dzimšanas datums, pilsonība, mobilā tālruņa numurs un e-pasts netiek atgriezti. Jūs saņemat tikai `insurerName` un izsniegto polises dokumentu.
+</Callout>
+
+### Atbildes lauki [#response-fields]
+
+Visi trīs šīs lapas galapunkti atgriež polises šādā formā.
+
+| Lauks | Tips | Apraksts |
+| --- | --- | --- |
+| `policyId` | string | Polises ID. |
+| `orderId` | string | Tā pasūtījuma ID, kas rezervēja polisi. |
+| `packageId` | string | Apdrošināšanas paketes ID. |
+| `package` | string | Paketes attēlojamais nosaukums. |
+| `countryName` | string | Valsts, kurai paredzēta polise. |
+| `type` | string | Pakalpojuma veids. Vienmēr `insurance`. |
+| `status` | string | Polises statuss. Skatiet [Polišu statusi](#policy-statuses). |
+| `startDate` | string | Seguma sākuma datums, `DD/MM/YYYY`. Tukšs līdz izsniegšanai. |
+| `endDate` | string | Seguma beigu datums, `DD/MM/YYYY`. Tukšs līdz izsniegšanai. |
+| `insurerName` | string | Apdrošinātā ceļotāja pilns vārds. Tukšs līdz izsniegšanai. |
+| `requirements` | object | Ceļotāja lauki, ko pieprasa šīs polises pakete. Skatiet [Kuri ceļotāja lauki ir obligāti](#which-traveller-fields-are-required). |
+| `coverage` | object | Seguma kopsavilkums: `insuredType`, `day` un `benefits`. |
+| `policy` | object vai null | Izsniegtais polises dokuments vai `null`, kamēr sniedzējs to nav izsniedzis. |
+| `policy.policyNo` | string | Sniedzēja polises numurs. |
+| `policy.policyIssuanceDate` | string | Datums, kad sniedzējs izsniedza polisi. |
+| `policy.policyLink` | string | Saite uz polises dokumentu. Nododiet to klientam. |
+| `createdAt` | number | Polises rezervēšanas Unix laikspiedols. |
+| `updatedAt` | number | Polises pēdējās atjaunināšanas Unix laikspiedols. |
+| `expiredAt` | number | Seguma beigu Unix laikspiedols vai `-1`, ja tas vēl nav iestatīts. |
+
+### Kļūdas [#errors]
+
+| HTTP statuss | Ziņojums |
+| --- | --- |
+| `400` | Pieprasījuma validācijas ziņojums laukā `error`, piemēram, `"mobile" is required` vai `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Autentifikācijas kļūdas (`401`, `403`) ir uzskaitītas lapā [API kļūdas](/errors#authentication-errors).
+
+### Ja apply izsaukums neizdodas [#when-an-apply-call-fails]
+
+Polises izsniegšana nav idempotenta, tāpēc nekad neatkārtojiet `POST /api/insurance/apply` akli. Polise, kas jau ir `ISSUED`, `ACTIVE` vai `EXPIRED`, atgriež `409`. Izlasiet statusa kodu un ziņojumu un pārbaudiet polisi ar [`GET /api/insurance/policy`](#get-insurance-policy), pirms mēģināt vēlreiz.
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Statusa kods}
+    B -->|200| C["Nododiet klientam policy.policyLink"]
+    B -->|400| D[Izlabojiet ceļotāja datus un izsniedziet vēlreiz]
+    B -->|"409: tiek izsniegta"| E["Regulāri vaicājiet GET /api/insurance/policy"]
+    E -->|policy ir iestatīts| C
+    B -->|"409: jau izsniegta"| F["Nolasiet to ar GET /api/insurance/policy"]
+    B -->|502| G["Pārbaudiet GET /api/insurance/policy, tad atkārtojiet vai sazinieties ar atbalstu"]
+```
+
+Skatiet [Atkārtoti mēģinājumi un idempotence](/guides/retries-and-idempotency), lai uzzinātu, kā tas iekļaujas pārējā API.
+
+## Apdrošināšanas polises iegūšana [#get-insurance-policy]
+
+Nolasiet vienu polisi: tās statusu, tās `requirements` un polises dokumentu, kad tā ir izsniegta.
+
+`GET /api/insurance/policy`
+
+**Autentifikācija:** piekļuves marķieris galvenē `Authorization: Bearer`. Skatiet [Autentifikācija](/authentication).
+
+### Parametri [#parameters-1]
+
+| Nosaukums | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `policyId` | string | Jā | Polises ID. |
+
+Izmantojiet šo galapunktu, lai nolasītu `requirements` polisei, kas jums jau ir, un lai regulāri vaicātu polises dokumentu pēc `409`, kas norāda, ka izsniegšana notiek.
+
+### Pieprasījuma piemērs [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Atbildes piemērs [#sample-response-1]
+
+Šī polise ir rezervēta, bet vēl nav izsniegta, tāpēc tās ceļotāja lauki ir tukši un `policy` ir `null`. Lauki ir tādi paši kā sadaļā [Atbildes lauki](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Kļūdas [#errors-1]
+
+| HTTP statuss | Ziņojums |
+| --- | --- |
+| `400` | Pieprasījuma validācijas ziņojums laukā `error`, piemēram, `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+Polise, kas pieder citam partnerim, atgriež `404`, nevis `403`.
+</Callout>
+
+## Apdrošināšanas polišu iegūšana [#get-insurance-policies]
+
+Iegūstiet savu apdrošināšanas polišu sarakstu, sākot ar jaunākajām, pēc izvēles vienam pasūtījumam vai vienam statusam.
+
+`GET /api/insurance/policies`
+
+**Autentifikācija:** piekļuves marķieris galvenē `Authorization: Bearer`. Skatiet [Autentifikācija](/authentication).
+
+### Parametri [#parameters-2]
+
+Visi parametri ir neobligāti vaicājuma parametri.
+
+| Nosaukums | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `orderId` | string | Nē | Atgriež tikai polises, ko rezervēja šis pasūtījums. |
+| `status` | string | Nē | Atgriež tikai polises ar šo statusu, piemēram, `ISSUED`. Precīza atbilstība, ņem vērā burtu reģistru. Skatiet [Polišu statusi](#policy-statuses). |
+| `limit` | number | Nē | Maksimālais atgriežamo polišu skaits. Noklusējuma vērtība ir `50`. |
+
+Polises ir sakārtotas pēc `createdAt`, sākot ar jaunākajām.
+
+### Pieprasījuma piemērs [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Atbildes piemērs [#sample-response-2]
+
+`data.policies` ir polišu saraksts ar laukiem, kas aprakstīti sadaļā [Atbildes lauki](#response-fields). Ja nekas neatbilst, tas ir tukšs masīvs.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Polišu statusi [#policy-statuses]
+
+Polises `status` ir viena no šīm vērtībām.
+
+| Statuss | Nozīme |
+| --- | --- |
+| `NEW` | Rezervēta ar pasūtījumu un vēl nav izsniegta. Gatava izsaukumam `POST /api/insurance/apply`. |
+| `PENDING` | Notiek izsniegšana. |
+| `ISSUED` | Sniedzējs ir izsniedzis polisi, un objekts `policy` ir aizpildīts. |
+| `ACTIVE` | Segums ir spēkā. |
+| `EXPIRED` | Segums ir beidzies. |
+| `CANCELLED` | Polise tika atcelta. |
+| `REQUIRE_ACTION` | Polisei nepieciešama uzmanība, pirms tā var virzīties tālāk. |
+| `UNKNOWN` | Statusu nevarēja noteikt. |
+
+`POST /api/insurance/apply` atgriež `409` polisei, kuras statuss ir `ISSUED`, `ACTIVE` vai `EXPIRED`.

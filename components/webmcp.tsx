@@ -49,7 +49,7 @@ export function WebMCP() {
 
     const controller = new AbortController();
     const options = { signal: controller.signal };
-    const client = staticClient({ from: '/api/search/' });
+    const client = staticClient({ locale: 'en', from: '/api/search/' });
 
     const tools: ModelContextTool<never>[] = [
       {

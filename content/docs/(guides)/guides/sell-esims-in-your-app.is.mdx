@@ -1,0 +1,87 @@
+---
+title: "Hvernig á að selja eSIM í appinu þínu"
+sidebarTitle: "Seldu eSIM í appinu þínu"
+description: "Skref-fyrir-skref leiðbeiningar um sölu eSIM fyrir ferðalög í appinu þínu með Roamify API: finndu pakka, pantaðu, búðu til prófílinn, deildu honum og fylgstu með notkun."
+---
+
+Þessar leiðbeiningar leiða þig stystu leið frá aðgangslykli að eSIM sem viðskiptavinurinn getur sett upp. Þær nota sömu endapunkta og tilvísunarsíðurnar, svo fylgdu tenglunum til að sjá alla reiti og svör.
+
+```mermaid
+sequenceDiagram
+    participant App as Appið þitt
+    participant API as Roamify API
+    participant C as Viðskiptavinur
+    App->>API: GET /api/esim/packages
+    API-->>App: Pakkar
+    App->>API: POST /api/esim/order
+    API-->>App: Pöntun með esimId fyrir hvert eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM-prófíll
+    App->>API: POST /api/esim/link
+    API-->>App: Uppsetningartengill og aðgangskóði
+    App->>C: Senda uppsetningartengilinn
+    API--)App: Webhooks fyrir stöðu og notkun
+```
+
+## Áður en þú byrjar [#before-you-start]
+
+1. Skráðu þig í [Roamify Partner Portal](https://partner.getroamify.com/sign-up) og afritaðu aðgangslykilinn þinn úr **API Keys** (í Partner Portal kallast hann API Key).
+2. Smíðaðu gegn þróunarumhverfinu, `https://api-dev.getroamify.com`. Skiptu yfir í `https://api.getroamify.com` þegar þú ferð í loftið.
+3. Sendu `Authorization: Bearer <token>` með hverri beiðni. Sjá [Auðkenning](/authentication).
+
+## 1. Finndu pakkann [#1-find-the-package]
+
+Kallaðu á [`GET /api/esim/countries`](/esims/countries) til að fá lista yfir áfangastaðina sem þú getur selt. Leitaðu svo með [`GET /api/esim/packages`](/esims/packages) og sendu `name` úr svarinu sem `country` eða `code` úr svarinu sem `countryCode`.
+
+Pökkum er skipt í blaðsíður: sendu `page` og `pageSize` og farðu í gegnum síðurnar þegar þú þarft allan vörulistann. Þú getur einnig síað eftir `geography`, `days`, `gbs` og `isUnlimited`. Geymdu `packageId` pakkans sem viðskiptavinurinn velur.
+
+Til að birta verð í gjaldmiðli viðskiptavinarins skaltu nota [gengis-API](/exchange-rates/overview).
+
+## 2. Sendu pöntunina [#2-place-the-order]
+
+Þú getur pantað á tvo vegu. Báðar leiðirnar taka `items`-fylki af `{ packageId, quantity }` og valfrjálst `referenceId` frá þér.
+
+| | Panta, svo virkja | Tafarlaus pöntun |
+| --- | --- | --- |
+| Endapunktur | `POST /api/esim/order`, svo `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Köll | Tvö | Eitt: svarið inniheldur þegar eSIM |
+| Notaðu hana þegar | Þú vilt búa til eSIM síðar, eða pakkinn krefst ferðadagsetningar | Þú vilt fá eSIM strax |
+| Athugasemdir | Skilar `esimId` hvers eSIM, sem þú sendir til `/apply` | Stilltu tímamörk biðlarans á að minnsta kosti 60 sekúndur, því afgreiðslutími er breytilegur eftir því hvað þú pantar |
+
+Pantanir eru greiddar af inneign samstarfsaðila. Athugaðu hana með [`GET /api/balance`](/esims/balance), eða gerstu áskrifandi að [webhooks fyrir inneign samstarfsaðila](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Sendu `referenceId` með hverri pöntun. Það verður að vera einkvæmt meðal pantana þinna (endurtekning skilar `409`) og þú getur flett pöntuninni upp með `GET /api/esim/order?referenceId=...`. Ef beiðni rennur út á tíma skaltu fletta pöntuninni upp áður en þú sendir hana aftur. Sjá [Endurtilraunir og idempotency](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Búðu til eSIM-prófílinn [#3-generate-the-esim-profile]
+
+Slepptu þessu skrefi ef þú notaðir tafarlausa pöntun.
+
+Annars skaltu kalla á [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) með `esimId` úr atriðum pöntunarinnar, eða með `referenceId` pöntunarinnar til að búa til öll eSIM hennar í einu. Svarið inniheldur eSIM-prófílinn.
+
+Ef pakkinn krefst ferðadagsetningar (`requirements.travelDate` er `true`) skaltu einnig senda `startDate` sem `YYYY-MM-DD`. Tafarlaus pöntun getur ekki tekið `startDate`, svo notaðu „panta, svo virkja“ fyrir þessa pakka. Ef þú pantar slíkan pakka samt tafarlaust er pöntunin samt stofnuð: `400`-svarið ber `recovery`-hlut með `orderId` og `referenceId`, og þú klárar með `POST /api/esim/apply`.
+
+## 4. Afhentu viðskiptavininum eSIM [#4-give-the-customer-the-esim]
+
+Búðu til uppsetningartengil með [`POST /api/esim/link`](/esims/esims-link) og sendu hann viðskiptavininum. Svarið inniheldur tengilinn, aðgangskóða og tilbúna WhatsApp-deilislóð.
+
+Til að athuga hvort sími viðskiptavinarins styður eSIM skaltu nota [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Fylgstu með notkun og fylltu á [#5-track-usage-and-top-up]
+
+Lestu eftirstandandi gagnamagn með `GET /api/esim/usage?iccid=...` og sundurliðun eftir dögum með `GET /api/esim/usage/details?iccid=...`. Sjá [eSIM](/esims/esims).
+
+Þegar viðskiptavinurinn þarf meira gagnamagn skaltu fylgja [áfyllingarferlinu](/esims/topup-flow). Áfylling virkar aðeins fyrir eSIM sem styðja hana (`withTopUp` er `true`).
+
+## 6. Hlustaðu eftir atburðum [#6-listen-for-events]
+
+Í stað þess að kalla reglulega á API skaltu stilla webhook-slóð og láta Roamify láta þig vita. Roamify sendir undirritaða atburði fyrir [stöðu eSIM](/webhooks/types/esim-status), [notkun eSIM](/webhooks/types/esim-usage), [inneign samstarfsaðila](/webhooks/types/partner-balance), [tengdasölupantanir](/webhooks/types/affiliate-orders) og [endurgreiðslur](/webhooks/types/refund). Sjá [Webhooks](/webhooks/overview).
+
+Staðfestu hverja beiðni með hausnum `X-Roamify-Signature` (HMAC-SHA256) og svaraðu `200 OK` innan 3 sekúndna. Sjá [Staðfesting webhooks](/webhooks/verification).
+
+## Ef eitthvað fer úrskeiðis [#if-something-goes-wrong]
+
+- Flettu upp stöðunni og skilaboðunum í [API-villur](/errors).
+- Ef viðskiptavinurinn getur ekki notað eSIM skaltu senda inn [endurgreiðslubeiðni](/esims/refunds). Þjónustuver Roamify fer yfir hana og endurgreiðslan fer aðeins fram eftir samþykki.
+- Fyrir allt annað skaltu senda tölvupóst á [support@getroamify.com](mailto:support@getroamify.com) eða skoða [algengar spurningar](/faq).

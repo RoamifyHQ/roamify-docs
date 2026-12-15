@@ -1,0 +1,119 @@
+---
+title: "टॉप-अप फ़्लो"
+sidebarTitle: "टॉप-अप फ़्लो"
+description: "आपके ग्राहक के पास पहले से मौजूद eSIM में डेटा जोड़ें: जाँचें कि वह टॉप-अप सपोर्ट करता है, एक संगत पैकेज चुनें, टॉप-अप ऑर्डर दें और उसकी पुष्टि करें।"
+---
+
+<Callout type="idea">
+इन अनुरोधों को अपने एक्सेस टोकन के साथ API संदर्भ में लाइव आज़माएँ:
+
+- [eSIM के संगत टॉप-अप प्राप्त करें](/api-reference/esims/get-compatible-top-up-packages/)
+- [टॉप-अप ऑर्डर बनाएँ](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+जब किसी ग्राहक के पास पहले से Roamify eSIM है और उसे और डेटा या और दिन चाहिए, तब इस फ़्लो का पालन करें। टॉप-अप मौजूदा eSIM में एक पैकेज जोड़ता है, और eSIM का ICCID वही रहता है।
+
+## इस फ़्लो का उपयोग कब करें [#when-to-use-this-flow]
+इसका उपयोग तब करें जब ये सभी बातें सही हों:
+
+- eSIM प्रोफ़ाइल जनरेट हो चुकी है। अगर नहीं, तो पहले [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) को कॉल करें।
+- eSIM टॉप-अप सपोर्ट करता है: `withTopUp` का मान `true` है। आप इसे बेचने से पहले पैकेज पर, और बाद में eSIM पर देख सकते हैं।
+- आपको eSIM का `iccid` पता है। यह `/apply` और [`GET /api/esim`](/esims/esims) के रिस्पॉन्स में होता है।
+
+अगर eSIM टॉप-अप सपोर्ट नहीं करता, तो इसके बजाय अपने ग्राहक को नया eSIM बेचें।
+
+## फ़्लो एक नज़र में [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"क्या withTopUp true है?"}
+    B -- नहीं --> X["नया eSIM ऑफ़र करें"]
+    B -- हाँ --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"कोई पैकेज है?"}
+    D -- नहीं --> X
+    D -- हाँ --> E["POST /api/esim/order/topup"]
+    E --> F{"क्या status COMPLETED है?"}
+    F -- अभी नहीं --> G["इंतज़ार करें, फिर GET /api/esim/order"]
+    G --> F
+    F -- हाँ --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## चरण दर चरण [#step-by-step-flow]
+
+### 1. जाँचें कि eSIM टॉप-अप सपोर्ट करता है [#step-1-verify-esim-eligibility]
+`GET /api/esim?iccid=...` को कॉल करें और जाँचें कि रिस्पॉन्स में `withTopUp` का मान `true` है। अगर यह `false` है, तो यहीं रुक जाएँ: इस eSIM के लिए टॉप-अप ऑर्डर विफल होगा।
+
+### 2. संगत टॉप-अप पैकेज खोजें [#step-2-find-compatible-top-up-packages]
+`GET /api/esim/topup/packages?iccid=...` को कॉल करें। यह केवल वे पैकेज लौटाता है जो इस eSIM में जोड़े जा सकते हैं, `data` में एक ऐरे के रूप में। खाली ऐरे का मतलब है कि इसके लिए कोई टॉप-अप उपलब्ध नहीं है।
+
+| क्वेरी पैरामीटर | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `iccid` | string | हाँ | eSIM का ICCID। |
+| `days` | number | नहीं | केवल ठीक इतने दिनों के लिए वैध पैकेज। |
+| `gbs` | number | नहीं | केवल ठीक इतने डेटा वाले पैकेज, GB में। |
+| `isUnlimited` | boolean | नहीं | केवल अनलिमिटेड डेटा वाले पैकेज लौटाने के लिए `true` भेजें। |
+| `packageId` | string | नहीं | केवल इस ID वाला पैकेज। |
+
+विकल्प अपने ग्राहक को दिखाएँ और वह जो `packageId` चुने, उसे रखें। रिस्पॉन्स फ़ील्ड का विवरण [eSIM के संगत टॉप-अप प्राप्त करें](/esims/esims#get-esim-compatible-top-ups) में है।
+
+### 3. टॉप-अप ऑर्डर दें [#step-3-create-top-up-order]
+`POST /api/esim/order/topup` को इनके साथ कॉल करें:
+
+| बॉडी फ़ील्ड | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `iccid` | string | हाँ | जिस eSIM को टॉप-अप करना है, उसका ICCID। |
+| `packageId` | string | हाँ | चरण 2 में आपके द्वारा चुना गया `packageId`। |
+| `referenceId` | string | नहीं | इस ऑर्डर के लिए आपकी अपनी यूनिक ID। इसकी ज़ोरदार सिफ़ारिश की जाती है। |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+ऑर्डर का भुगतान आपके [अकाउंट बैलेंस](/esims/balance) से होता है। पूरे रिस्पॉन्स के लिए [टॉप-अप ऑर्डर बनाएँ](/esims/orders#create-top-up-order) देखें।
+
+### 4. ऑर्डर की स्थिति की पुष्टि करें [#step-4-confirm-order-status]
+ऑर्डर रिस्पॉन्स में `status` जाँचें। अगर यह `COMPLETED` है, तो चरण 5 पर जाएँ। अन्यथा, इंतज़ार करें और `GET /api/esim/order?orderId=...` (या `?referenceId=...`) को तब तक कॉल करें जब तक यह `COMPLETED` न हो जाए, कॉल के बीच बैकऑफ़ रखते हुए। [ऑर्डर की स्थितियाँ](/esims/orders#order-statuses) ऑर्डर पेज पर दी गई हैं।
+
+### 5. नए आवंटन की पुष्टि करें [#step-5-confirm-updated-usage]
+टॉप-अप के बाद eSIM का डेटा जाँचने के लिए `GET /api/esim/usage?iccid=...` को कॉल करें, और अपने ग्राहक को बताएँ कि यह तैयार है। जिन पैकेज में `withUsageCheck` का मान `false` है, उनके लिए यह चरण छोड़ दें, क्योंकि उनके लिए उपयोग की जानकारी उपलब्ध नहीं होती।
+
+## त्रुटियों को संभालना [#error-handling]
+| HTTP | कब | क्या करें |
+| --- | --- | --- |
+| `400` | `iccid` या `packageId` जैसा कोई आवश्यक फ़ील्ड मौजूद नहीं है। | अनुरोध ठीक करें। |
+| `401`, `403`, `404` | एक्सेस टोकन मौजूद नहीं है, निष्क्रिय है, उसे यह कॉल करने की अनुमति नहीं है, या पहचाना नहीं गया। | [ऑथेंटिकेशन](/authentication#response-and-error-handling) देखें। |
+| `404` | आपके अकाउंट में इस ICCID वाला कोई eSIM नहीं है (मैसेज: "eSIM not found...")। | ICCID जाँचें। |
+| `409` | `referenceId` पहले ही उपयोग हो चुका है, या आपका बैलेंस ऑर्डर को कवर नहीं कर सकता। | अगर `referenceId` उपयोग हो चुका है, तो ऑर्डर पहले से मौजूद है: दोबारा ऑर्डर देने के बजाय उसे खोजें। अगर बैलेंस कम है, तो फ़ंड जोड़ें। |
+| `500` | eSIM टॉप-अप सपोर्ट नहीं करता (मैसेज: "eSIM topup is unavailable for this eSIM...")। | दोबारा कोशिश न करें। नया eSIM ऑफ़र करें। |
+| `500` | कोई अन्य आंतरिक त्रुटि। | ऑर्डर पर दोबारा कोशिश करने से पहले उसे `referenceId` से खोजें, ताकि आप टॉप-अप दो बार न खरीदें। फिर बैकऑफ़ के साथ दोबारा कोशिश करें। |
+
+[API त्रुटियाँ](/errors) और [रीट्राई और आइडेम्पोटेंसी](/guides/retries-and-idempotency) देखें।
+
+## संबंधित एंडपॉइंट [#related-endpoints]
+- [eSIM मैनेज करें](/esims/esims): कोई eSIM खोजें, उपयोग जाँचें और संगत टॉप-अप की सूची देखें।
+- [ऑर्डर](/esims/orders): टॉप-अप ऑर्डर दें और खोजें।
+- [eSIM API का अवलोकन](/esims/overview): पूरा इंटीग्रेशन फ़्लो।

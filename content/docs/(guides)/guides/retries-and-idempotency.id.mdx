@@ -1,0 +1,52 @@
+---
+title: "Retry dan idempotensi"
+description: "Coba ulang permintaan Roamify API dengan aman: error mana yang bersifat sementara, bagaimana referenceId mencegah pesanan dan voucher ganda, dan mengapa asuransi tidak boleh dicoba ulang begitu saja."
+---
+
+Panggilan jaringan bisa gagal, dan permintaan yang mengalami timeout mungkin sebenarnya berhasil. Panduan ini menunjukkan cara mencoba ulang permintaan Roamify API tanpa membuat pesanan, batch voucher, atau polis asuransi ganda.
+
+## Coba ulang hanya error sementara [#retry-only-temporary-errors]
+
+Coba ulang respons `429`, `500`, dan `503` dengan exponential backoff, dan hubungi tim dukungan jika masalah berlanjut. `400`, `404`, dan `422` menunjukkan masalah pada permintaan, jadi perbaiki permintaan alih-alih mengulanginya. Baca `409` sebelum mencoba ulang: error ini berarti resource sudah berada dalam status yang bertentangan dengan permintaan Anda, sering kali karena percobaan sebelumnya berhasil. Daftar lengkapnya ada di [Error API](/errors#which-errors-to-retry).
+
+## Gunakan referenceId [#use-a-referenceid]
+
+Pesanan dan batch voucher menerima `referenceId` opsional milik Anda sendiri. Selalu kirimkan. API menolak permintaan kedua dengan `referenceId` yang sama dengan `409`, sehingga retry tidak dapat membuat duplikat, dan Anda dapat mencari apa yang dibuat oleh percobaan pertama.
+
+Saat permintaan pembuatan mengalami timeout atau gagal dengan `5xx`, cari berdasarkan `referenceId` sebelum mengirimnya lagi:
+
+```mermaid
+flowchart TD
+    A["Permintaan pembuatan timeout atau gagal dengan 5xx"] --> B["Cari berdasarkan referenceId"]
+    B -->|"Ditemukan"| C["Gunakan hasil percobaan pertama"]
+    B -->|"Tidak ditemukan"| D["Kirim lagi dengan referenceId yang sama"]
+```
+
+- **Pesanan eSIM** (`POST /api/esim/order`, `POST /api/esim/order/instant`, dan `POST /api/esim/order/topup`): `referenceId` harus unik di seluruh pesanan Anda, termasuk pesanan asuransi. Pengulangan mengembalikan `409` "Order with the same referenceId already exists". Cari pesanan dengan `GET /api/esim/order?referenceId=...`. Lihat [Pesanan](/esims/orders).
+- **Pesanan asuransi** (`POST /api/insurance/order`): aturan yang sama berlaku, dan pengulangan mengembalikan `409`. Lihat [Pesanan asuransi](/insurance/orders).
+- **Voucher** (`POST /api/esim/vouchers`): permintaan tanpa `referenceId` tidak idempoten, dan retry akan membuat batch kedua secara utuh. Dengan `referenceId`, pengulangan batch yang sudah dibuat mengembalikan `409`, dan Anda dapat mengambil batch tersebut dengan `GET /api/esim/vouchers?referenceId=...`. Lihat [Voucher](/esims/vouchers).
+
+### Pesanan instan [#instant-orders]
+
+`POST /api/esim/order/instant` membuat pesanan lalu membuat eSIM-nya dalam panggilan yang sama, yang dapat memakan waktu. Tetapkan timeout klien minimal 60 detik.
+
+Jika panggilan mengalami timeout, cari pesanan berdasarkan `referenceId` sebelum mencoba ulang. Jika pesanan ada, jangan memesan lagi: baca `esimId` setiap item, ambil eSIM dengan `GET /api/esim?esimId=...`, dan buat eSIM yang belum siap dengan [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Hal yang sama berlaku saat pesanan instan merespons `400` dengan objek `recovery`, yang terjadi saat paket memerlukan tanggal perjalanan. Pesanan sudah dibuat, jadi jangan memesan lagi. Selesaikan dengan `POST /api/esim/apply` dan `startDate`, dengan mengirim `referenceId` dari `recovery`. Jika Anda tidak mengirim `referenceId`, dapatkan `esimId` dengan `GET /api/esim/order?orderId=...` dan apply masing-masing.
+
+## Penerbitan asuransi tidak idempoten [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` menerbitkan polis. Melakukan apply pada polis yang sudah `ISSUED`, `ACTIVE`, atau `EXPIRED` mengembalikan `409`, jadi jangan mencobanya ulang begitu saja. Baca pesannya:
+
+- **"currently being issued"**: lakukan polling `GET /api/insurance/policy?policyId=...` hingga dokumen polis siap.
+- **"already been issued"**: polis sudah ada dan tidak dapat di-apply lagi.
+
+`502` berarti penerbitan gagal. Periksa polis dengan `GET /api/insurance/policy` sebelum melakukan apply lagi, dan ikuti pesannya: coba lagi nanti, atau perbaiki data pelancong. Lihat [Polis asuransi](/insurance/policies).
+
+## Permintaan pengembalian dana [#refund-requests]
+
+Sebuah eSIM hanya dapat memiliki satu permintaan pengembalian dana yang terbuka dalam satu waktu. Permintaan kedua saat masih ada yang berstatus `PENDING` atau `PROCESSING` mengembalikan `409` dengan `refundId` dari permintaan yang terbuka, sehingga retry tidak dapat membuat duplikat. Dalam permintaan massal, `iccid` atau `esimId` yang berulang dikembalikan sebagai `DUPLICATE` dan hanya entri pertama yang dipertahankan. Lihat [Pengembalian dana](/esims/refunds).
+
+## Webhook dapat berulang [#webhooks-can-repeat]
+
+Roamify dapat mengirim webhook yang sama lebih dari sekali, jadi pastikan handler Anda aman dijalankan dua kali. Jika endpoint Anda tidak merespons `200 OK` dalam 3 detik, Roamify mencoba ulang webhook hingga 3 kali dengan interval yang makin panjang (lihat [Verifikasi webhook](/webhooks/verification)). Event pengembalian dana memiliki `event_id` tetap yang sama di setiap pengiriman event yang sama, sehingga Anda dapat mengabaikan event yang sudah diproses. Lihat [Event pengembalian dana](/webhooks/types/refund#handling-duplicates).

@@ -1,0 +1,276 @@
+---
+title: "Sigorta API'sine genel bakış"
+sidebarTitle: "Genel bakış"
+description: "Roamify Sigorta API'si nasıl çalışır: sigorta ürünlerine göz atın, bir siparişle poliçe ayırın, ardından her poliçeyi adı belirtilen bir gezgin için düzenleyin."
+---
+
+Sigorta API'si, eSIM'lerin yanında seyahat sigortası satmanızı sağlar. Önce bu sayfayı okuyun: sigortanın eSIM'lerden nasıl farklı olduğunu açıklar ve bir paket bulmaktan müşterinize poliçesini göndermeye kadar eksiksiz bir entegrasyonu adım adım anlatır.
+
+<Callout type="warn">
+**Uygunluk: yalnızca Suudi Arabistan vatandaşları ve sakinleri.** Sigorta paketlerini yalnızca Suudi Arabistan vatandaşı veya sakini olan gezginlere satabilirsiniz. Roamify'ın istek kontrolleri sigortacınınkinden daha esnektir; bu nedenle uygun olmayan bir gezgin `POST /api/insurance/apply` üzerindeki doğrulamayı geçip poliçe düzenlenirken yine de reddedilebilir.
+</Callout>
+
+## Sigorta API'sinin kapsamı [#roamify-insurance-overview]
+
+<Cards>
+<Card title="Ülkeler" href="/insurance/countries">Sigorta kataloğunun kapsadığı ülkeleri listeleyin.</Card>
+<Card title="Paketler" href="/insurance/packages">Sigorta ürünlerine ve her birinin gerektirdiği gezgin bilgilerine göz atın.</Card>
+<Card title="Siparişler" href="/insurance/orders">Poliçe ayırın ve sigorta siparişlerinizi takip edin.</Card>
+<Card title="Poliçeler" href="/insurance/policies">Ayrılmış bir poliçeyi bir gezgin için düzenleyin ve durumunu kontrol edin.</Card>
+</Cards>
+
+## Sigortanın eSIM'lerden farkı [#how-insurance-differs-from-esims]
+eSIM API'sini zaten entegre ettiyseniz üç şey farklı çalışır:
+
+1. **Sipariş verme ve düzenleme ayrı adımlardır.** `POST /api/insurance/order`, her `quantity` birimi için bir poliçe ayırır ve her biri için bir `policyId` döndürür. Poliçe yalnızca gezginin bilgileriyle `POST /api/insurance/apply` çağrısını yaptığınızda düzenlenir.
+2. **Düzenlemeden önce gezgin bilgilerini toplarsınız.** Her paketin, toplamanız gereken gezgin alanlarını listeleyen bir `requirements` nesnesi vardır. Bkz. [Poliçeler](/insurance/policies).
+3. **İki katalog birbirine karışmaz.** Her sigorta `packageId` değeri `insurance-` ile başlar. Sigorta paketlerini `POST /api/esim/order` üzerinden, eSIM paketlerini de `POST /api/insurance/order` üzerinden sipariş edemezsiniz.
+
+## Akışa genel bakış [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as Uygulamanız
+    participant R as Roamify
+    participant T as Gezgin
+    App->>R: GET /api/insurance/packages
+    R-->>App: Her biri kendi gereksinimleriyle paketler
+    App->>T: Gerekli gezgin bilgilerini toplar
+    App->>R: POST /api/insurance/order
+    R-->>App: Her poliçe için bir policyId içeren sipariş
+    App->>R: POST /api/insurance/apply
+    R-->>App: policyLink içeren düzenlenmiş poliçe
+    App->>T: policyLink değerini gönderir
+```
+
+## Entegrasyon adımları [#recommended-steps-to-use-insurance-api]
+Her adım, tam istek ve yanıt şemalarını içeren referans sayfasına bağlantı verir.
+
+### 1. Bir erişim token'ı alın [#step-1-authentication]
+Ülke listesi dışındaki her istek erişim token'ınızı gerektirir. Token'ı API Key olarak adlandırıldığı [Partner Portal](https://partner.getroamify.com/sign-in)'dan alın. Hesabınız yoksa [kaydolun](https://partner.getroamify.com/sign-up) veya [support@getroamify.com](mailto:support@getroamify.com) ile iletişime geçin.
+
+Token'ı `Authorization` başlığında Bearer token olarak gönderin. Bkz. [Kimlik doğrulama](/authentication).
+
+### 2. Desteklenen ülkeleri listeleyin [#step-2-get-supported-countries]
+Sigorta kataloğunun hangi ülkeleri kapsadığını görmek için `GET /api/insurance/countries` çağrısını yapın. Bu uç nokta erişim token'ı gerektirmez.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Tam referans için [Ülkeler](/insurance/countries) sayfasına bakın.
+
+### 3. Bir paket bulun [#step-3-get-insurance-packages]
+Sigorta paketlerini listelemek için `GET /api/insurance/packages` çağrısını yapın. Ülkeye göre filtrelemek için 2. adımdaki bir değeri kullanın: ülkenin `name` değerini `country` olarak veya `code` değerini `countryCode` olarak. Ayrıca `geography`, `day` ve `packageId` ile filtreleyebilirsiniz.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+Satmayı planladığınız paketteki `requirements` nesnesini okuyun. Bu nesne, 5. adımda poliçeyi düzenleyebilmeniz için hangi gezgin bilgilerini toplamanız gerektiğini belirtir.
+</Callout>
+
+Tam referans için [Paketler](/insurance/packages) sayfasına bakın.
+
+### 4. Bir siparişle poliçe ayırın [#step-4-submit-an-insurance-order]
+Poliçe ayırmak için `POST /api/insurance/order` çağrısını yapın. Sipariş tutarı partner bakiyenizden düşülür.
+
+| Gövde alanı | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `items` | `array` | Evet | Sipariş edilecek paketler, en az bir öğe. |
+| `items[].packageId` | `string` | Evet | Sigorta paketi kimliği. `insurance-` ile başlamalıdır. |
+| `items[].quantity` | `integer` | Evet | Bu paket için ayrılacak poliçe sayısı, en az `1`. Bir sipariş toplamda en fazla 5 poliçe içerebilir. |
+| `referenceId` | `string` | Hayır | Sipariş için size ait referans. Önceki siparişlerinizden biriyle eşleşmemelidir. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Yanıt, ayrılan her poliçe için kendi `policyId` değerine sahip bir öğe içerir. `2` değerinde bir `quantity`, iki farklı `policyId` değerine sahip iki öğe döndürür. Tam referans için [Siparişler](/insurance/orders) sayfasına bakın.
+
+### 5. Her poliçeyi düzenleyin [#step-5-apply-insurance]
+Ayrılmış bir poliçenin henüz bir gezgini yoktur. Poliçeyi düzenlemek için 4. adımdaki bir `policyId` ve gezginin bilgileriyle `POST /api/insurance/apply` çağrısını yapın.
+
+| Gövde alanı | Tür | Zorunlu | Açıklama |
+| --- | --- | --- | --- |
+| `policyId` | `string` | Evet | Ayrılmış poliçenin kimliği. |
+| `startDate` | `string` | Evet | Teminat başlangıç tarihi, `DD/MM/YYYY`. |
+| `endDate` | `string` | Evet | Teminat bitiş tarihi, `DD/MM/YYYY`. |
+| `mobile` | `string` | Evet | Gezginin cep telefonu numarası: başında `+` olmadan, uluslararası biçimde 8 ila 15 rakam. |
+| `email` | `string` | Evet | Gezginin e-posta adresi. |
+| `insurer` | `object` | Evet | Birincil sigortalı gezgin. `firstName`, `lastName` ve `nationality` her zaman zorunludur. `dateOfBirth`, `idNumber` ve `passportNumber`, paketin `requirements` nesnesi bunları istediğinde zorunludur. |
+
+<Callout type="warn">
+Teminat bugün başlayamaz. `startDate` en az 1 gün sonrası olmalı, `endDate`, `startDate` değerinden sonra olmalı ve bu süre paketin kapsadığı gün sayısına sığmalıdır.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Başarılı olursa yanıt, düzenlenmiş poliçedir. `policy` nesnesi, sigortacının poliçe numarası olan `policyNo` değerini ve müşterinize gönderebileceğiniz bir `policyLink` değerini içerir. [Hangi gezgin alanlarının zorunlu olduğu](/insurance/policies#which-traveller-fields-are-required) dahil tam referans için [Poliçeler](/insurance/policies) sayfasına bakın.
+
+### 6. Poliçeyi kontrol edin [#step-6-get-policy]
+Bir poliçenin mevcut durumunu okumak için `policyId` ile `GET /api/insurance/policy` çağrısını yapın.
+
+<Callout type="info">
+`POST /api/insurance/apply`, poliçenin şu anda düzenlenmekte olduğunu belirten bir `409` döndürürse apply çağrısını yeniden yapmayın. `status` değeri `ISSUED` olana kadar `GET /api/insurance/policy?policyId=...` sorgulayın.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Tam referans ve [poliçe durumlarının](/insurance/policies#policy-statuses) listesi için [Poliçeler](/insurance/policies) sayfasına bakın.
+
+## Yardım alın [#the-end]
+Entegrasyon bu kadar. Sorularınız varsa [support@getroamify.com](mailto:support@getroamify.com) ile iletişime geçin.

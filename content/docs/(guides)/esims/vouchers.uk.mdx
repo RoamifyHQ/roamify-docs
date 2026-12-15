@@ -1,0 +1,520 @@
+---
+title: "eSIM API: ваучери"
+sidebarTitle: "Ваучери"
+description: "Створюйте пакети кодів ваучерів, кожен із яких надає одну eSIM тому, хто його активує. Доступно для окремих партнерів і вмикається для кожного токена доступу окремо."
+---
+
+Використовуйте ваучери, коли потрібно роздавати eSIM, не знаючи, хто саме ними користуватиметься. Ви створюєте пакет кодів, розповсюджуєте їх будь-яким зручним способом, і кожен код перетворюється на одну eSIM для людини, яка його активує.
+
+<Callout type="idea">
+Спробуйте ці запити в довіднику API з власним токеном доступу:
+
+- [Створення ваучерів](/api-reference/vouchers/create-vouchers/)
+- [Отримання ваучерів](/api-reference/vouchers/list-vouchers/)
+- [Отримання ваучера](/api-reference/vouchers/get-voucher/)
+- [Отримання ваучера за кодом](/api-reference/vouchers/get-voucher-by-code/)
+- [Відкликання ваучера](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Лише для окремих партнерів.** Ендпоінти ваучерів не входять до стандартного партнерського API. Roamify вмикає їх для кожного токена доступу окремо (у Partner Portal він називається API Key) разом зі списком дозволених пакетів, для яких цей токен може створювати ваучери. Якщо функцію не ввімкнено для вашого токена, кожен ендпоінт на цій сторінці повертає `403`. Щоб увімкнути її, напишіть на [support@getroamify.com](mailto:support@getroamify.com).
+</Callout>
+
+## Як працюють ваучери [#how-vouchers-work]
+Ваучер — це код, який можна активувати й отримати одну eSIM. На відміну від [замовлення](/esims/orders), ваучер під час створення не прив'язаний до мандрівника. Ви створюєте пакет, розповсюджуєте коди (подарункові картки, кампанії, реєстрація в готелі, жести доброї волі від служби підтримки), і людина, яка активує код, отримує eSIM.
+
+Roamify створює eSIM для кожного ваучера в момент його створення, тому пакет обмежено 10 ваучерами. Кожен ваучер має `code` і `redeemUrl` у форматі `https://www.getroamify.com/voucher/{code}`. Передайте клієнту код, якщо він вводитиме його вручну, або URL-адресу, якщо надсилаєте посилання.
+
+```mermaid
+sequenceDiagram
+    participant App as Ваш застосунок
+    participant R as Roamify
+    participant C as Клієнт
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Ваучери з code і redeemUrl
+    App->>C: Надсилання code або redeemUrl
+    C->>R: Активація на вебсайті Roamify
+    Note over R: Статус ваучера змінюється на REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Ваучер із поточним статусом
+```
+
+## Вимоги до доступу [#access-requirements]
+Для запитів щодо ваучерів виконуються дві перевірки, обидві пов'язані з вашим токеном доступу:
+
+| Перевірка | Застосовується до | Помилка в разі невдачі |
+| --- | --- | --- |
+| Функцію ваучерів увімкнено для вашого токена | Усіх ендпоінтів ваучерів | `403` Voucher creation is not enabled for this API key |
+| `packageId` є в списку дозволених пакетів вашого токена | Лише [Створення ваучерів](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+Список дозволених пакетів надає доступ, а не фільтрує. Токен без пакетів у списку не може створити жодного ваучера. Перелік дозволених пакетів ви погоджуєте з Roamify під час увімкнення функції. API не повертає цей список, тому зберігайте його копію у себе.
+
+## Створення ваучерів [#create-vouchers]
+Створює пакет ваучерів для одного пакета eSIM.
+
+`POST /api/esim/vouchers`. Потребує вашого токена доступу.
+
+| Поле тіла | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Так | Пакет eSIM, для якого створюються ваучери. Має бути в списку дозволених пакетів вашого токена. |
+| `quantity` | `integer` | Ні | Кількість ваучерів, від `1` до `10`. За замовчуванням `1`. |
+| `referenceId` | `string` | Ні | Ваш власний ідентифікатор пакета ваучерів. Не може бути порожнім і не повинен збігатися з ідентифікатором попереднього пакета. |
+| `notes` | `string` | Ні | Довільна примітка, що зберігається в кожному ваучері пакета. Може бути порожнім рядком. |
+
+<Callout type="warn">
+**Завжди надсилайте `referenceId`.** Створення ваучерів саме по собі не є ідемпотентним: повторний запит без `referenceId` створює другий пакет. Із `referenceId` повторний запит для вже створеного пакета повертає `409`, а створені ним ваучери можна отримати за допомогою [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Приклад запиту [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Приклад відповіді [#sample-response]
+Успішний запит повертає `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Поля відповіді [#response-fields]
+
+| Поле | Тип | Опис |
+| --- | --- | --- |
+| `referenceId` | `string` | Надісланий вами `referenceId` або порожній рядок, якщо ви його не надсилали. |
+| `requestedQuantity` | `integer` | Скільки ваучерів ви запросили. |
+| `quantity` | `integer` | Скільки ваучерів фактично створено. |
+| `vouchers` | `array` | Створені ваучери. Див. [об'єкт ваучера](#the-voucher-object). |
+
+<Callout type="warn">
+Пакет ваучерів охоплює кілька замовлень eSIM, тому `quantity` може бути меншим за `requestedQuantity`, якщо створення пакета зупинилося на півдорозі. Порівнюйте ці значення в кожній відповіді. Не повторюйте той самий запит, щоб покрити різницю: створені ваучери вже ваші, і їх можна отримати за `referenceId`. Створіть відсутні ваучери як новий пакет із новим `referenceId`.
+</Callout>
+
+### Помилки [#errors]
+
+| HTTP-статус | Повідомлення |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Отримання ваучерів [#get-vouchers]
+Повертає список ваших ваучерів, від найновіших, з необов'язковими фільтрами.
+
+`GET /api/esim/vouchers`. Потребує вашого токена доступу.
+
+| Параметр запиту | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Ні | Повертати лише ваучери, створені з цим `referenceId`. |
+| `status` | `string` | Ні | Повертати лише ваучери з цим статусом: `ACTIVE`, `REDEEMED` або `CANCELLED`, великими літерами. Див. [статуси ваучерів](#voucher-statuses). |
+| `packageId` | `string` | Ні | Повертати лише ваучери для цього пакета. |
+| `limit` | `integer` | Ні | Максимальна кількість ваучерів у відповіді, щонайменше `1`. |
+
+Результати відсортовано за `createdAt`, від найновіших. `limit` застосовується після сортування, тому повертаються найновіші ваучери. Без `limit` ви отримаєте всі відповідні ваучери.
+
+<Callout type="info">
+Цей ендпоінт не підтримує пагінацію. Якщо ви створюєте велику кількість ваучерів, фільтруйте за `referenceId`, щоб отримувати по одному пакету за раз.
+</Callout>
+
+### Приклад запиту [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Приклад відповіді [#sample-response-1]
+`data.referenceId` повторює `referenceId`, за яким ви фільтрували, або є порожнім рядком, якщо ви не фільтрували за ним.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Помилки [#errors-1]
+
+| HTTP-статус | Повідомлення |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Отримання ваучера [#get-voucher]
+Повертає один ваучер за його ID.
+
+`GET /api/esim/voucher/{voucherId}`. Потребує вашого токена доступу.
+
+| Параметр шляху | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Так | `id` ваучера. |
+
+### Приклад запиту [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Приклад відповіді [#sample-response-2]
+Цей ваучер уже активовано, тому `redeemedAt` має значення.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Помилки [#errors-2]
+Для ваучера, що належить іншому партнеру, повертається `404`, а не `403`.
+
+| HTTP-статус | Повідомлення |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Отримання ваучера за кодом [#get-voucher-by-code]
+Повертає один ваучер за кодом, який ви роздали. Використовуйте його, коли клієнт звертається до вас лише з кодом.
+
+`GET /api/esim/voucher/code/{code}`. Потребує вашого токена доступу.
+
+| Параметр шляху | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `code` | `string` | Так | Код ваучера. |
+
+Перед пошуком Roamify нормалізує код: прибирає пробіли на початку й у кінці, переводить його у верхній регістр і видаляє всі символи, які не є літерами чи цифрами. Тож `r7k2-m9qx-4b1d` і `R7K2M9QX4B1D` знаходять той самий ваучер. Після нормалізації код має складатися рівно з **12 літер і цифр**; будь-що інше повертає `404`.
+
+### Приклад запиту [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Приклад відповіді [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Помилки [#errors-3]
+
+| HTTP-статус | Повідомлення |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Відкликання ваучера [#revoke-voucher]
+Скасовує ваучер і пов'язану з ним eSIM. Використовуйте це для коду, який надіслано помилково, який потрапив у відкритий доступ або більше не потрібен.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Потребує вашого токена доступу. Без тіла запиту.
+
+| Параметр шляху | Тип | Обов'язковий | Опис |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Так | `id` ваучера, який потрібно відкликати. |
+
+<Callout type="warn">
+Відкликання остаточне: воно скасовує і код, і пов'язану з ним eSIM. Відкликати можна лише ваучери зі статусом `ACTIVE`. Ваучер, який клієнт уже активував, повернути неможливо — запит повертає `409`.
+</Callout>
+
+### Приклад запиту [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Приклад відповіді [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Помилки [#errors-4]
+
+| HTTP-статус | Повідомлення |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Об'єкт ваучера [#the-voucher-object]
+Створення ваучерів, отримання ваучерів, отримання ваучера й отримання ваучера за кодом повертають ваучери в такому форматі.
+
+| Поле | Тип | Опис |
+| --- | --- | --- |
+| `id` | `string` | ID ваучера. Використовуйте його з [отриманням ваучера](#get-voucher) і [відкликанням ваучера](#revoke-voucher). |
+| `code` | `string` | 12-символьний код, який ви передаєте клієнту. |
+| `redeemUrl` | `string` | Посилання для активації, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Статус ваучера. Див. [статуси ваучерів](#voucher-statuses). |
+| `referenceId` | `string` | `referenceId` пакета ваучерів або порожній рядок. |
+| `packageId` | `string` | Пакет eSIM, який надає ваучер. |
+| `package` | `string` | Відображувана назва пакета, наприклад `1 GB - 365 Days`. |
+| `destination` | `string` | Країна або регіон, які покриває пакет. |
+| `price` | `number` | Ціна пакета. |
+| `currency` | `string` | Валюта `price`. Завжди `USD`. |
+| `esimId` | `string` | ID eSIM, пов'язаної з ваучером. |
+| `orderId` | `string` | ID замовлення, у межах якого створено eSIM. |
+| `notes` | `string` | Примітка, збережена для пакета ваучерів, або порожній рядок. |
+| `redeemedAt` | `number \| null` | Позначка часу Unix активації або `null`, якщо ваучер ще не активовано. |
+| `createdAt` | `number` | Позначка часу Unix створення ваучера. |
+| `updatedAt` | `number` | Позначка часу Unix останньої зміни ваучера. |
+
+## Статуси ваучерів [#voucher-statuses]
+
+| Статус | Значення |
+| --- | --- |
+| `ACTIVE` | Створено, але ще не активовано. Код можна активувати, а ваучер можна відкликати. |
+| `REDEEMED` | Клієнт активував ваучер. `redeemedAt` має значення, і відкликати ваучер більше не можна. |
+| `CANCELLED` | Ви відкликали ваучер. Код і пов'язана з ним eSIM більше не працюють. |

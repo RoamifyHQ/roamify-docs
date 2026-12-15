@@ -1,0 +1,102 @@
+---
+title: "Webhookni tekshirish"
+sidebarTitle: "Tekshirish"
+description: "Har bir Roamify webhookidagi X-Roamify-Signature sarlavhasini tekshiring hamda HTTPS va 3 soniyalik javob talablariga rioya qiling."
+---
+
+Webhook URL manzilingizni biladigan har kim unga soʻrov yuborishi mumkin. Faqat haqiqatan Roamifyʼdan kelgan va yoʻlda oʻzgartirilmagan hodisalarga ishlov berish uchun har bir soʻrovdagi `X-Roamify-Signature` sarlavhasini tekshiring. Bu sahifada endpointingiz nimalarni bajarishi kerakligi va imzoni qanday tekshirish koʻrsatilgan.
+
+## Endpointga qoʻyiladigan talablar [#pre-requisites]
+
+1. **HTTPS.** Maʼlumotlar uzatish vaqtida shifrlangan boʻlishi uchun webhook endpointingiz HTTPS orqali ochiq boʻlishi kerak.
+2. **Yaroqli SSL sertifikati.** Sertifikat yaroqli va ishonchli boʻlishi kerak.
+3. **Tezkor javob.** Webhook qabul qilinganini tasdiqlash uchun 3 soniya ichida `200 OK` bilan javob bering. Agar endpointingiz shu vaqt ichida javob bermasa, Roamify webhookni ortib boruvchi oraliqlar bilan 3 martagacha qayta yuboradi.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Endpointingiz
+    R->>E: POST hodisa
+    alt 3 soniya ichida 200 OK
+        E-->>R: 200 OK
+        Note over R: Yetkazildi, qayta yuborilmaydi
+    else Oʻz vaqtida javob yoʻq
+        loop 3 martagacha qayta yuborish, ortib boruvchi oraliqlar bilan
+            R->>E: Oʻsha hodisani qayta POST qilish
+        end
+    end
+```
+
+Qayta yuborishlar sababli bitta hodisa sizga bir necha marta kelishi mumkin. Qayta ishlashni idempotent qiling.
+
+## Tekshirish jarayoni [#verification-process]
+
+`X-Roamify-Signature` – xom soʻrov tanasining webhook maxfiy kalitingiz bilan hisoblangan, hex koʻrinishida kodlangan HMAC-SHA256 qiymati. Soʻrov endpointingizga yetib kelishi bilan:
+
+1. Xom soʻrov tanasini har qanday JSON tahlilidan oldin baytlar sifatida oʻqing.
+2. `X-Roamify-Signature` sarlavhasini oʻqing.
+3. Xom tananing HMAC-SHA256 qiymatini webhook maxfiy kalitingiz bilan hex satr koʻrinishida hisoblang.
+4. Uni sarlavha bilan doimiy vaqtli taqqoslash orqali solishtiring.
+5. Agar ular mos kelmasa, soʻrovni rad eting, masalan, `401` bilan. Agar mos kelsa, `200 OK` qaytaring va hodisani qayta ishlang.
+
+<Callout type="warn">
+Imzoni aynan qabul qilgan baytlaringiz ustida hisoblang. JSONni tahlil qilib, qayta serializatsiya qilish boʻshliqlar yoki kalitlar tartibini oʻzgartirishi mumkin va imzo endi mos kelmaydi.
+</Callout>
+
+### Tekshirish kodi namunasi [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Hodisani tekshiradigan, qabul qilinganini tasdiqlaydigan va navbatga qoʻyadigan toʻliq ishlov beruvchi uchun [ishlov beruvchi namunasiga](/webhooks/overview#sample-webhook-flow) qarang.

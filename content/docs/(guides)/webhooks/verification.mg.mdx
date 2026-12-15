@@ -1,0 +1,102 @@
+---
+title: "Fanamarinana webhook"
+sidebarTitle: "Fanamarinana"
+description: "Hamarino ny header X-Roamify-Signature amin'ny webhook Roamify tsirairay ary araho ny fepetra HTTPS sy ny valiny ao anatin'ny 3 segondra."
+---
+
+Afaka mandefa fangatahana mankany amin'ny URL webhook anao izay rehetra mahafantatra azy. Hamarino ny header `X-Roamify-Signature` amin'ny fangatahana tsirairay mba tsy hiasanao afa-tsy amin'ny hetsika tena avy amin'ny Roamify ary tsy novana teny an-dalana. Ity pejy ity dia mitanisa izay tsy maintsy ataon'ny endpoint-nao ary mampiseho ny fomba hanamarinana ny sonia.
+
+## Fepetra ho an'ny endpoint [#pre-requisites]
+
+1. **HTTPS.** Tsy maintsy azo idirana amin'ny HTTPS ny endpoint webhook anao, mba ho voaaro amin'ny fanafenana ny data mandritra ny fandefasana.
+2. **Taratasy fanamarinana SSL manan-kery.** Tsy maintsy manan-kery sy azo itokisana ny taratasy fanamarinana.
+3. **Valiny haingana.** Valio `200 OK` ao anatin'ny 3 segondra mba hanekena ny webhook. Raha tsy mamaly ao anatin'izany fotoana izany ny endpoint-nao, manandrana mandefa indray ny webhook hatramin'ny 3 heny ny Roamify amin'ny elanelam-potoana mitombo.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Ny endpoint anao
+    R->>E: POST hetsika
+    alt 200 OK ao anatin'ny 3 segondra
+        E-->>R: 200 OK
+        Note over R: Tonga, tsy misy fanandramana indray
+    else Tsy misy valiny ara-potoana
+        loop Hatramin'ny fanandramana 3, amin'ny elanelana mitombo
+            R->>E: POST indray ilay hetsika mitovy
+        end
+    end
+```
+
+Noho ny fanandramana indray, mety ho tonga aminao mihoatra ny indray mandeha ny hetsika iray. Ataovy idempotent ny fikirakiranao.
+
+## Dingana fanamarinana [#verification-process]
+
+Ny `X-Roamify-Signature` dia ny HMAC-SHA256 an'ny body manta amin'ny fangatahana, voakajy tamin'ny lakile miafin'ny webhook anao ary voasoratra amin'ny hex. Raha vao tonga ao amin'ny endpoint-nao ny fangatahana:
+
+1. Vakio ho bytes ny body manta amin'ny fangatahana, alohan'ny famakiana JSON rehetra.
+2. Vakio ny header `X-Roamify-Signature`.
+3. Kajio amin'ny lakile miafin'ny webhook anao ny HMAC-SHA256 an'ny body manta, ho soratra hex.
+4. Ampitahao amin'ny header izy amin'ny fampitahana tsy miankina amin'ny fotoana (constant-time).
+5. Raha tsy mifanaraka izy ireo, lavo ny fangatahana, ohatra amin'ny `401`. Raha mifanaraka, avereno `200 OK` ary kirakirao ny hetsika.
+
+<Callout type="warn">
+Kajio amin'ireo bytes nandraisanao tsy nisy niova ny sonia. Ny famakiana ny JSON sy ny famadihana azy ho soratra indray dia mety hanova ny elanelana na ny filaharan'ny lakile, ka tsy hifanaraka intsony ny sonia.
+</Callout>
+
+### Ohatra kaody fanamarinana [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Raha mila mpikirakira feno manamarina, manaiky ary mametraka ao amin'ny filaharana ny hetsika ianao, jereo ny [ohatra mpikirakira](/webhooks/overview#sample-webhook-flow).

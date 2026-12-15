@@ -1,0 +1,520 @@
+---
+title: "eSIM API: ووچرها"
+sidebarTitle: "ووچرها"
+description: "دسته‌هایی از کدهای ووچر قابل استفاده بسازید که هر کدام یک eSIM را به کسی که آن را redeem می‌کند می‌دهد. برای شرکای منتخب در دسترس است و برای هر توکن دسترسی جداگانه فعال می‌شود."
+---
+
+وقتی می‌خواهید eSIM هدیه بدهید بدون اینکه بدانید چه کسی از آن استفاده می‌کند، از ووچرها استفاده کنید. شما دسته‌ای از کدها را می‌سازید، آن‌ها را به هر شکلی که می‌خواهید توزیع می‌کنید و هر کد برای کسی که آن را redeem می‌کند به یک eSIM تبدیل می‌شود.
+
+<Callout type="idea">
+این درخواست‌ها را به‌صورت زنده و با توکن دسترسی خودتان در مرجع API امتحان کنید:
+
+- [ساخت ووچر](/api-reference/vouchers/create-vouchers/)
+- [دریافت ووچرها](/api-reference/vouchers/list-vouchers/)
+- [دریافت ووچر](/api-reference/vouchers/get-voucher/)
+- [دریافت ووچر با کد](/api-reference/vouchers/get-voucher-by-code/)
+- [ابطال ووچر](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**فقط برای شرکای منتخب.** endpointهای ووچر بخشی از API استاندارد شرکا نیستند. Roamify آن‌ها را برای هر توکن دسترسی (که Partner Portal آن را API Key می‌نامد) جداگانه فعال می‌کند، همراه با فهرست مجاز (allow-list) دقیقی از بسته‌هایی که آن توکن می‌تواند برایشان ووچر بسازد. اگر این قابلیت روی توکن شما فعال نباشد، همه endpointهای این صفحه `403` برمی‌گردانند. برای فعال‌سازی با [support@getroamify.com](mailto:support@getroamify.com) تماس بگیرید.
+</Callout>
+
+## ووچرها چگونه کار می‌کنند [#how-vouchers-work]
+ووچر یک کد قابل استفاده به ارزش یک eSIM است. برخلاف [سفارش](/esims/orders)، ووچر هنگام ساخت به هیچ مسافری وابسته نیست. شما یک دسته می‌سازید، کدها را توزیع می‌کنید (کارت هدیه، کمپین‌ها، پذیرش هتل، جبران خسارت در پشتیبانی) و کسی که یک کد را redeem می‌کند eSIM را دریافت می‌کند.
+
+Roamify هنگام ساخت هر ووچر، eSIM پشت آن را ایجاد می‌کند، بنابراین هر دسته حداکثر 10 ووچر دارد. هر ووچر یک `code` و یک `redeemUrl` به شکل `https://www.getroamify.com/voucher/{code}` دارد. اگر مشتری کد را تایپ می‌کند، کد را به او بدهید و اگر لینک می‌فرستید، URL را.
+
+```mermaid
+sequenceDiagram
+    participant App as اپلیکیشن شما
+    participant R as Roamify
+    participant C as مشتری
+    App->>R: POST /api/esim/vouchers
+    R-->>App: ووچرها با code و redeemUrl
+    App->>C: ارسال code یا redeemUrl
+    C->>R: redeem در وب‌سایت Roamify
+    Note over R: وضعیت ووچر REDEEMED می‌شود
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: ووچر با وضعیت فعلی آن
+```
+
+## الزامات دسترسی [#access-requirements]
+دو بررسی روی درخواست‌های ووچر انجام می‌شود که هر دو به توکن دسترسی شما وابسته‌اند:
+
+| بررسی | محدوده اعمال | خطا در صورت شکست |
+| --- | --- | --- |
+| قابلیت ووچر روی توکن شما فعال است | همه endpointهای ووچر | `403` Voucher creation is not enabled for this API key |
+| `packageId` در فهرست مجاز توکن شما قرار دارد | فقط [ساخت ووچر](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+فهرست مجاز دسترسی می‌دهد؛ فیلتر نمی‌کند. توکنی که هیچ بسته‌ای در فهرستش نیست نمی‌تواند هیچ ووچری بسازد. بسته‌های مجاز را هنگام فعال‌سازی این قابلیت با Roamify توافق می‌کنید. API این فهرست را برنمی‌گرداند، پس یک نسخه از آن را نزد خود نگه دارید.
+
+## ساخت ووچر [#create-vouchers]
+دسته‌ای از ووچرها را برای یک بسته می‌سازد.
+
+`POST /api/esim/vouchers`. به توکن دسترسی شما نیاز دارد.
+
+| فیلد بدنه | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `packageId` | `string` | بله | بسته eSIM که ووچرها برای آن ساخته می‌شوند. باید در فهرست مجاز توکن شما باشد. |
+| `quantity` | `integer` | خیر | تعداد ووچرهایی که ساخته می‌شوند، از `1` تا `10`. پیش‌فرض `1` است. |
+| `referenceId` | `string` | خیر | شناسه خود شما برای دسته. نباید خالی باشد و نباید با دسته‌ای قبلی یکسان باشد. |
+| `notes` | `string` | خیر | یادداشتی آزاد که روی همه ووچرهای دسته ذخیره می‌شود. می‌تواند رشته خالی باشد. |
+
+<Callout type="warn">
+**همیشه یک `referenceId` بفرستید.** ساخت ووچر به‌خودی‌خود idempotent نیست: درخواست تکرارشده بدون `referenceId` یک دسته دوم می‌سازد. با `referenceId`، تکرار دسته‌ای که قبلاً انجام شده `409` برمی‌گرداند و می‌توانید ووچرهایی را که ساخته با [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers) دریافت کنید.
+</Callout>
+
+### نمونه درخواست [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### نمونه پاسخ [#sample-response]
+درخواست موفق `201 Created` برمی‌گرداند.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### فیلدهای پاسخ [#response-fields]
+
+| فیلد | نوع | توضیحات |
+| --- | --- | --- |
+| `referenceId` | `string` | `referenceId` که فرستاده‌اید، یا رشته خالی اگر نفرستاده باشید. |
+| `requestedQuantity` | `integer` | تعداد ووچرهایی که درخواست کرده‌اید. |
+| `quantity` | `integer` | تعداد ووچرهایی که واقعاً ساخته شده‌اند. |
+| `vouchers` | `array` | ووچرهای ساخته‌شده. [شیء ووچر](#the-voucher-object) را ببینید. |
+
+<Callout type="warn">
+یک دسته چند سفارش eSIM را در بر می‌گیرد، بنابراین اگر دسته در میانه کار متوقف شده باشد، `quantity` ممکن است کمتر از `requestedQuantity` باشد. این دو را در هر پاسخ مقایسه کنید. برای جبران کسری، همان درخواست را تکرار نکنید: ووچرهایی که ساخته شده‌اند از قبل مال شما هستند و می‌توانید آن‌ها را با `referenceId` دریافت کنید. کسری را به‌صورت یک دسته جدید با `referenceId` جدید بسازید.
+</Callout>
+
+### خطاها [#errors]
+
+| وضعیت HTTP | پیام |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## دریافت ووچرها [#get-vouchers]
+ووچرهای شما را، از جدیدترین به قدیمی‌ترین و با فیلترهای اختیاری، فهرست می‌کند.
+
+`GET /api/esim/vouchers`. به توکن دسترسی شما نیاز دارد.
+
+| پارامتر query | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | خیر | فقط ووچرهایی را که با این `referenceId` ساخته شده‌اند برمی‌گرداند. |
+| `status` | `string` | خیر | فقط ووچرهایی با این وضعیت را برمی‌گرداند: `ACTIVE`، `REDEEMED` یا `CANCELLED`، با حروف بزرگ. [وضعیت‌های ووچر](#voucher-statuses) را ببینید. |
+| `packageId` | `string` | خیر | فقط ووچرهای این بسته را برمی‌گرداند. |
+| `limit` | `integer` | خیر | حداکثر تعداد ووچرهای برگشتی، حداقل `1`. |
+
+نتایج بر اساس `createdAt`، از جدیدترین به قدیمی‌ترین، مرتب می‌شوند. `limit` پس از مرتب‌سازی اعمال می‌شود، بنابراین جدیدترین ووچرها را برمی‌گرداند. بدون `limit`، همه ووچرهای منطبق را دریافت می‌کنید.
+
+<Callout type="info">
+این endpoint صفحه‌بندی ندارد. اگر حجم زیادی ووچر می‌سازید، بر اساس `referenceId` فیلتر کنید تا هر بار یک دسته را بخوانید.
+</Callout>
+
+### نمونه درخواست [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### نمونه پاسخ [#sample-response-1]
+`data.referenceId` همان `referenceId` است که بر اساس آن فیلتر کرده‌اید، یا اگر بر اساس آن فیلتر نکرده باشید رشته خالی است.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### خطاها [#errors-1]
+
+| وضعیت HTTP | پیام |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## دریافت ووچر [#get-voucher]
+یک ووچر را با شناسه آن برمی‌گرداند.
+
+`GET /api/esim/voucher/{voucherId}`. به توکن دسترسی شما نیاز دارد.
+
+| پارامتر path | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | بله | `id` ووچر. |
+
+### نمونه درخواست [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### نمونه پاسخ [#sample-response-2]
+این ووچر redeem شده است، بنابراین `redeemedAt` مقدار دارد.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### خطاها [#errors-2]
+ووچری که متعلق به شریک دیگری است `404` برمی‌گرداند، نه `403`.
+
+| وضعیت HTTP | پیام |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## دریافت ووچر با کد [#get-voucher-by-code]
+یک ووچر را با کدی که توزیع کرده‌اید برمی‌گرداند. وقتی مشتری فقط با یک کد با شما تماس می‌گیرد از آن استفاده کنید.
+
+`GET /api/esim/voucher/code/{code}`. به توکن دسترسی شما نیاز دارد.
+
+| پارامتر path | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `code` | `string` | بله | کد ووچر. |
+
+Roamify پیش از تطبیق، کد را نرمال‌سازی می‌کند: فاصله‌های ابتدا و انتها را حذف می‌کند، آن را به حروف بزرگ تبدیل می‌کند و هر نویسه‌ای را که حرف یا رقم نیست حذف می‌کند. بنابراین `r7k2-m9qx-4b1d` و `R7K2M9QX4B1D` هر دو همان ووچر را پیدا می‌کنند. پس از نرمال‌سازی، کد باید دقیقاً **12 حرف و رقم** باشد؛ هر چیز دیگری `404` برمی‌گرداند.
+
+### نمونه درخواست [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### نمونه پاسخ [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### خطاها [#errors-3]
+
+| وضعیت HTTP | پیام |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## ابطال ووچر [#revoke-voucher]
+یک ووچر و eSIM پشت آن را لغو می‌کند. از آن برای کدی استفاده کنید که اشتباهی ارسال شده، افشا شده یا دیگر لازم نیست.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. به توکن دسترسی شما نیاز دارد. بدنه درخواست ندارد.
+
+| پارامتر path | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | بله | `id` ووچری که باطل می‌شود. |
+
+<Callout type="warn">
+ابطال دائمی است: هم کد و هم eSIM پشت آن را لغو می‌کند. فقط ووچرهای `ACTIVE` را می‌توانید باطل کنید. ووچری که مشتری قبلاً redeem کرده قابل پس گرفتن نیست و `409` برمی‌گرداند.
+</Callout>
+
+### نمونه درخواست [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### نمونه پاسخ [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### خطاها [#errors-4]
+
+| وضعیت HTTP | پیام |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## شیء ووچر [#the-voucher-object]
+ساخت ووچر، دریافت ووچرها، دریافت ووچر و دریافت ووچر با کد همگی ووچرها را با این ساختار برمی‌گردانند.
+
+| فیلد | نوع | توضیحات |
+| --- | --- | --- |
+| `id` | `string` | شناسه ووچر. از آن با [دریافت ووچر](#get-voucher) و [ابطال ووچر](#revoke-voucher) استفاده کنید. |
+| `code` | `string` | کد 12 نویسه‌ای که به مشتری می‌دهید. |
+| `redeemUrl` | `string` | لینک redeem، `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | وضعیت ووچر. [وضعیت‌های ووچر](#voucher-statuses) را ببینید. |
+| `referenceId` | `string` | `referenceId` دسته، یا رشته خالی. |
+| `packageId` | `string` | بسته eSIM که ووچر به ارزش آن است. |
+| `package` | `string` | نام نمایشی بسته، برای مثال `1 GB - 365 Days`. |
+| `destination` | `string` | کشور یا منطقه‌ای که بسته پوشش می‌دهد. |
+| `price` | `number` | قیمت بسته. |
+| `currency` | `string` | ارز `price`. همیشه `USD`. |
+| `esimId` | `string` | شناسه eSIM پشت ووچر. |
+| `orderId` | `string` | شناسه سفارشی که eSIM تحت آن ایجاد شده است. |
+| `notes` | `string` | یادداشتی که روی دسته ذخیره کرده‌اید، یا رشته خالی. |
+| `redeemedAt` | `number \| null` | Unix timestamp زمان redeem، یا `null` اگر هنوز redeem نشده باشد. |
+| `createdAt` | `number` | Unix timestamp زمان ساخت ووچر. |
+| `updatedAt` | `number` | Unix timestamp آخرین تغییر ووچر. |
+
+## وضعیت‌های ووچر [#voucher-statuses]
+
+| وضعیت | معنا |
+| --- | --- |
+| `ACTIVE` | ساخته شده و هنوز استفاده نشده است. کد قابل redeem است و می‌توانید ووچر را باطل کنید. |
+| `REDEEMED` | مشتری ووچر را استفاده کرده است. `redeemedAt` مقدار دارد و دیگر نمی‌توانید آن را باطل کنید. |
+| `CANCELLED` | ووچر را باطل کرده‌اید. کد و eSIM پشت آن دیگر کار نمی‌کنند. |

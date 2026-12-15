@@ -1,0 +1,87 @@
+---
+title: "Ilovangizda eSIMlarni qanday sotish mumkin"
+sidebarTitle: "Ilovangizda eSIM sotish"
+description: "Roamify API yordamida ilovangizda sayohat eSIMlarini sotish boʻyicha bosqichma-bosqich qoʻllanma: paketni toping, buyurtma bering, profilni yarating, uni ulashing va sarfni kuzating."
+---
+
+Bu qoʻllanma sizni kirish tokenidan mijozingiz oʻrnatishi mumkin boʻlgan eSIMgacha eng qisqa yoʻl orqali olib boradi. U maʼlumotnoma sahifalaridagi endpointlardan foydalanadi, shuning uchun har bir maydon va javob haqida bilish uchun havolalarga oʻting.
+
+```mermaid
+sequenceDiagram
+    participant App as Ilovangiz
+    participant API as Roamify API
+    participant C as Mijoz
+    App->>API: GET /api/esim/packages
+    API-->>App: Paketlar
+    App->>API: POST /api/esim/order
+    API-->>App: Har bir eSIM uchun esimId bilan buyurtma
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM profili
+    App->>API: POST /api/esim/link
+    API-->>App: Oʻrnatish havolasi va kirish kodi
+    App->>C: Oʻrnatish havolasini yuborish
+    API--)App: Holat va sarf boʻyicha webhooklar
+```
+
+## Boshlashdan oldin [#before-you-start]
+
+1. [Roamify Partner Portal](https://partner.getroamify.com/sign-up)da roʻyxatdan oʻting va **API Keys** boʻlimidan kirish tokeningizni nusxalang (Partner Portalda u API Key deb ataladi).
+2. Development muhitida – `https://api-dev.getroamify.com` da ishlab chiqing. Ishga tushirishda `https://api.getroamify.com` ga oʻting.
+3. Har bir soʻrovda `Authorization: Bearer <token>` yuboring. [Autentifikatsiya](/authentication) sahifasiga qarang.
+
+## 1. Paketni toping [#1-find-the-package]
+
+Sotishingiz mumkin boʻlgan yoʻnalishlar roʻyxatini olish uchun [`GET /api/esim/countries`](/esims/countries) ni chaqiring. Soʻng qaytarilgan `name` ni `country` sifatida yoki qaytarilgan `code` ni `countryCode` sifatida uzatib, [`GET /api/esim/packages`](/esims/packages) ga soʻrov yuboring.
+
+Paketlar sahifalarga boʻlingan: `page` va `pageSize` ni uzating va toʻliq katalog kerak boʻlganda sahifalar boʻylab yuring. Shuningdek, `geography`, `days`, `gbs` va `isUnlimited` boʻyicha filtrlashingiz mumkin. Mijozingiz tanlagan paketning `packageId` qiymatini saqlab qoʻying.
+
+Narxlarni mijozingiz valyutasida koʻrsatish uchun [valyuta kurslari API](/exchange-rates/overview) dan foydalaning.
+
+## 2. Buyurtma bering [#2-place-the-order]
+
+Buyurtmani ikki usulda berish mumkin. Ikkalasi ham `{ packageId, quantity }` dan iborat `items` massivini va ixtiyoriy ravishda oʻzingizning `referenceId` qiymatingizni qabul qiladi.
+
+| | Buyurtma, soʻng apply | Tezkor buyurtma |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, soʻng `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Chaqiruvlar | Ikkita | Bitta: javob allaqachon eSIMlarni oʻz ichiga oladi |
+| Qachon foydalanish kerak | eSIMni keyinroq yaratmoqchi boʻlsangiz yoki paket sayohat sanasini talab qilsa | eSIM sizga darhol kerak boʻlsa |
+| Izohlar | Har bir eSIMning `esimId` qiymatini qaytaradi, uni `/apply` ga uzatasiz | Mijoz tomonidagi kutish vaqtini kamida 60 soniya qilib belgilang, chunki bajarilish vaqti buyurtma tarkibiga qarab farq qiladi |
+
+Buyurtmalar hamkor balansingizdan toʻlanadi. Uni [`GET /api/balance`](/esims/balance) orqali tekshiring yoki [hamkor balansi webhooklariga](/webhooks/types/partner-balance) obuna boʻling.
+
+<Callout type="info">
+Har bir buyurtma bilan `referenceId` yuboring. U buyurtmalaringiz orasida noyob boʻlishi kerak (takroriy qiymat `409` qaytaradi) va buyurtmani `GET /api/esim/order?referenceId=...` orqali qidirib topishingiz mumkin. Agar soʻrov vaqti tugasa, qayta yuborishdan oldin buyurtmani qidiring. [Qayta urinishlar va idempotentlik](/guides/retries-and-idempotency) sahifasiga qarang.
+</Callout>
+
+## 3. eSIM profilini yarating [#3-generate-the-esim-profile]
+
+Agar tezkor buyurtmadan foydalangan boʻlsangiz, bu qadamni oʻtkazib yuboring.
+
+Aks holda buyurtma elementlaridagi `esimId` bilan yoki buyurtmaning barcha eSIMlarini bir vaqtda yaratish uchun uning `referenceId` qiymati bilan [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) ni chaqiring. Javob eSIM profilini oʻz ichiga oladi.
+
+Agar paket sayohat sanasini talab qilsa (`requirements.travelDate` qiymati `true`), `startDate` ni ham `YYYY-MM-DD` formatida yuboring. Tezkor buyurtma `startDate` qabul qila olmaydi, shuning uchun bunday paketlar uchun "buyurtma, soʻng apply" usulidan foydalaning. Agar baribir bunday paketga tezkor buyurtma bersangiz, buyurtma baribir yaratiladi: `400` javobi `orderId` va `referenceId` ga ega `recovery` obyektini oʻz ichiga oladi va siz jarayonni `POST /api/esim/apply` bilan yakunlaysiz.
+
+## 4. eSIMni mijozga bering [#4-give-the-customer-the-esim]
+
+[`POST /api/esim/link`](/esims/esims-link) orqali oʻrnatish havolasini yarating va uni mijozingizga yuboring. Javob havolani, kirish kodini va tayyor WhatsApp ulashish URL manzilini oʻz ichiga oladi.
+
+Mijozingiz telefoni eSIMni qoʻllab-quvvatlashini tekshirish uchun [`GET /api/compatible-devices`](/esims/compatible-devices) dan foydalaning.
+
+## 5. Sarfni kuzating va toʻldiring [#5-track-usage-and-top-up]
+
+Qolgan internet hajmini `GET /api/esim/usage?iccid=...` orqali, kunlik taqsimotni esa `GET /api/esim/usage/details?iccid=...` orqali oʻqing. [eSIMlar](/esims/esims) sahifasiga qarang.
+
+Mijozingizga koʻproq internet kerak boʻlganda, [toʻldirish jarayoniga](/esims/topup-flow) amal qiling. Toʻldirish faqat uni qoʻllab-quvvatlaydigan eSIMlar uchun ishlaydi (`withTopUp` qiymati `true`).
+
+## 6. Hodisalarni tinglang [#6-listen-for-events]
+
+Muntazam soʻrovlar yuborish oʻrniga webhook URL manzilini sozlang va Roamify sizni xabardor qilsin. Roamify [eSIM holati](/webhooks/types/esim-status), [eSIM sarfi](/webhooks/types/esim-usage), [hamkor balansi](/webhooks/types/partner-balance), [affiliate buyurtmalari](/webhooks/types/affiliate-orders) va [pul qaytarish](/webhooks/types/refund) boʻyicha imzolangan hodisalarni yuboradi. [Webhooklar](/webhooks/overview) sahifasiga qarang.
+
+Har bir soʻrovni `X-Roamify-Signature` sarlavhasi (HMAC-SHA256) orqali tekshiring va 3 soniya ichida `200 OK` bilan javob bering. [Webhookni tekshirish](/webhooks/verification) sahifasiga qarang.
+
+## Agar biror narsa notoʻgʻri ketsa [#if-something-goes-wrong]
+
+- Status va xabarni [API xatolari](/errors) sahifasidan qidiring.
+- Agar mijozingiz eSIMdan foydalana olmasa, [pul qaytarish soʻrovini](/esims/refunds) yuboring. Roamify qoʻllab-quvvatlash xizmati uni koʻrib chiqadi va pul faqat tasdiqlangandan keyin qaytariladi.
+- Boshqa har qanday masala boʻyicha [support@getroamify.com](mailto:support@getroamify.com) manziliga yozing yoki [FAQ](/faq) sahifasini koʻring.
