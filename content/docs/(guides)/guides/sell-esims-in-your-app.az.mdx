@@ -1,0 +1,87 @@
+---
+title: "Tətbiqinizdə eSIM-ləri necə satmalı"
+sidebarTitle: "Tətbiqinizdə eSIM satışı"
+description: "Roamify API ilə tətbiqinizdə səyahət eSIM-lərini satmaq üçün addım-addım bələdçi: paket tapın, sifariş verin, profili yaradın, onu paylaşın və istifadəni izləyin."
+---
+
+Bu bələdçi sizi giriş tokenindən müştərinizin quraşdıra biləcəyi eSIM-ə qədər ən qısa yolla aparır. O, arayış səhifələri ilə eyni endpoint-lərdən istifadə edir, ona görə də hər sahə və cavab üçün keçidləri izləyin.
+
+```mermaid
+sequenceDiagram
+    participant App as Tətbiqiniz
+    participant API as Roamify API
+    participant C as Müştəri
+    App->>API: GET /api/esim/packages
+    API-->>App: Paketlər
+    App->>API: POST /api/esim/order
+    API-->>App: Hər eSIM üçün esimId olan sifariş
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM profili
+    App->>API: POST /api/esim/link
+    API-->>App: Quraşdırma linki və giriş kodu
+    App->>C: Quraşdırma linkini göndərir
+    API--)App: Status və istifadə üçün webhook-lar
+```
+
+## Başlamazdan əvvəl [#before-you-start]
+
+1. [Roamify Partner Portal](https://partner.getroamify.com/sign-up)-da qeydiyyatdan keçin və giriş tokeninizi **API Keys** bölməsindən kopyalayın (Partner Portal onu API Key adlandırır).
+2. Development mühitində, `https://api-dev.getroamify.com` üzərində qurun. Canlıya keçəndə `https://api.getroamify.com` ünvanına keçin.
+3. Hər sorğuda `Authorization: Bearer <token>` göndərin. [Autentifikasiya](/authentication) səhifəsinə baxın.
+
+## 1. Paketi tapın [#1-find-the-package]
+
+Sata biləcəyiniz istiqamətləri siyahılamaq üçün [`GET /api/esim/countries`](/esims/countries) çağırın. Sonra qaytarılan `name` dəyərini `country` kimi və ya qaytarılan `code` dəyərini `countryCode` kimi ötürərək [`GET /api/esim/packages`](/esims/packages) sorğulayın.
+
+Paketlər səhifələnir: `page` və `pageSize` ötürün və tam kataloq lazım olduqda səhifələri gəzin. Həmçinin `geography`, `days`, `gbs` və `isUnlimited` üzrə süzə bilərsiniz. Müştərinizin seçdiyi paketin `packageId` dəyərini saxlayın.
+
+Qiymətləri müştərinizin valyutasında göstərmək üçün [valyuta məzənnələri API-sindən](/exchange-rates/overview) istifadə edin.
+
+## 2. Sifariş verin [#2-place-the-order]
+
+İki üsulla sifariş verə bilərsiniz. Hər ikisi `{ packageId, quantity }` elementlərindən ibarət `items` massivi və məcburi olmayan öz `referenceId` dəyərinizi qəbul edir.
+
+| | Sifariş, sonra apply | Ani sifariş |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, sonra `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Çağırışlar | İki | Bir: cavab artıq eSIM-ləri saxlayır |
+| Nə vaxt istifadə etməli | eSIM-i sonra yaratmaq istədikdə və ya paket səyahət tarixi tələb etdikdə | eSIM-i dərhal istədikdə |
+| Qeydlər | Hər eSIM-in `esimId` dəyərini qaytarır, siz onu `/apply`-a ötürürsünüz | Müştəri tərəfində vaxt limitini ən azı 60 saniyə təyin edin, çünki icra müddəti sifariş etdiyinizdən asılı olaraq dəyişir |
+
+Sifarişlər partnyor balansınızdan ödənilir. Onu [`GET /api/balance`](/esims/balance) ilə yoxlayın və ya [partnyor balansı webhook-larına](/webhooks/types/partner-balance) abunə olun.
+
+<Callout type="info">
+Hər sifarişlə `referenceId` göndərin. O, sifarişləriniz arasında unikal olmalıdır (təkrar `409` qaytarır) və sifarişi `GET /api/esim/order?referenceId=...` ilə axtara bilərsiniz. Sorğunun vaxtı bitərsə, onu yenidən göndərməzdən əvvəl sifarişi axtarın. [Təkrar cəhdlər və idempotentlik](/guides/retries-and-idempotency) səhifəsinə baxın.
+</Callout>
+
+## 3. eSIM profilini yaradın [#3-generate-the-esim-profile]
+
+Ani sifarişdən istifadə etmisinizsə, bu addımı buraxın.
+
+Əks halda sifariş elementlərindəki `esimId` ilə və ya onun bütün eSIM-lərini bir dəfəyə yaratmaq üçün sifarişin `referenceId` dəyəri ilə [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) çağırın. Cavabda eSIM profili var.
+
+Paket səyahət tarixi tələb edirsə (`requirements.travelDate` dəyəri `true`-dur), həmçinin `startDate` dəyərini `YYYY-MM-DD` formatında göndərin. Ani sifariş `startDate` qəbul edə bilmir, ona görə də bu paketlər üçün "sifariş, sonra apply" üsulundan istifadə edin. Belə paketi yenə də ani sifarişlə alsanız, sifariş yenə də yaradılır: `400` cavabı `orderId` və `referenceId` olan `recovery` obyektini daşıyır və siz `POST /api/esim/apply` ilə tamamlayırsınız.
+
+## 4. eSIM-i müştəriyə verin [#4-give-the-customer-the-esim]
+
+[`POST /api/esim/link`](/esims/esims-link) ilə quraşdırma linki yaradın və onu müştərinizə göndərin. Cavaba link, giriş kodu və hazır WhatsApp paylaşma URL-i daxildir.
+
+Müştərinizin telefonunun eSIM dəstəkləyib-dəstəkləmədiyini yoxlamaq üçün [`GET /api/compatible-devices`](/esims/compatible-devices) istifadə edin.
+
+## 5. İstifadəni izləyin və top-up edin [#5-track-usage-and-top-up]
+
+Qalan datanı `GET /api/esim/usage?iccid=...` ilə, günlük bölgünü isə `GET /api/esim/usage/details?iccid=...` ilə oxuyun. [eSIM-lər](/esims/esims) səhifəsinə baxın.
+
+Müştərinizə daha çox data lazım olduqda [top-up axınını](/esims/topup-flow) izləyin. Top-up yalnız onu dəstəkləyən eSIM-lər üçün işləyir (`withTopUp` dəyəri `true`-dur).
+
+## 6. Hadisələri dinləyin [#6-listen-for-events]
+
+Dövri sorğulama əvəzinə webhook URL-i qurun və Roamify-ın sizə bildiriş göndərməsinə imkan verin. Roamify [eSIM statusu](/webhooks/types/esim-status), [eSIM istifadəsi](/webhooks/types/esim-usage), [partnyor balansı](/webhooks/types/partner-balance), [affiliat sifarişləri](/webhooks/types/affiliate-orders) və [geri ödənişlər](/webhooks/types/refund) üçün imzalanmış hadisələr göndərir. [Webhook-lar](/webhooks/overview) səhifəsinə baxın.
+
+Hər sorğunu `X-Roamify-Signature` başlığı (HMAC-SHA256) ilə yoxlayın və 3 saniyə ərzində `200 OK` cavabı verin. [Webhook yoxlaması](/webhooks/verification) səhifəsinə baxın.
+
+## Nəsə səhv gedərsə [#if-something-goes-wrong]
+
+- Statusu və mesajı [API xətaları](/errors) səhifəsində axtarın.
+- Müştəriniz eSIM-dən istifadə edə bilmirsə, [geri ödəniş sorğusu](/esims/refunds) göndərin. Roamify dəstəyi onu nəzərdən keçirir və geri ödəniş yalnız təsdiqdən sonra həyata keçirilir.
+- Digər hər şey üçün [support@getroamify.com](mailto:support@getroamify.com) ünvanına yazın və ya [Tez-tez verilən suallar](/faq) bölməsinə baxın.

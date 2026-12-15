@@ -1,0 +1,119 @@
+---
+title: "תהליך טעינה"
+sidebarTitle: "תהליך טעינה"
+description: "הוסיפו נתונים ל-eSIM שכבר נמצא אצל הלקוח שלכם: בדקו שהוא תומך בטעינות, בחרו חבילה תואמת, בצעו את הזמנת הטעינה ואשרו אותה."
+---
+
+<Callout type="idea">
+נסו את הבקשות האלה בזמן אמת בתיעוד ה-API, עם אסימון הגישה שלכם:
+
+- [קבלת טעינות תואמות ל-eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [יצירת הזמנת טעינה](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+פעלו לפי התהליך הזה כשללקוח כבר יש eSIM של Roamify והוא צריך עוד נתונים או עוד ימים. טעינה מוסיפה חבילה ל-eSIM הקיים, שנשאר עם אותו ICCID.
+
+## מתי להשתמש בתהליך הזה [#when-to-use-this-flow]
+השתמשו בו כשכל התנאים הבאים מתקיימים:
+
+- פרופיל ה-eSIM נוצר. אם לא, קראו קודם ל-[`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- ה-eSIM תומך בטעינות: `withTopUp` הוא `true`. אפשר לראות זאת בחבילה לפני שאתם מוכרים אותה, וב-eSIM לאחר מכן.
+- אתם יודעים את ה-`iccid` של ה-eSIM. הוא מופיע בתגובה של `/apply` ושל [`GET /api/esim`](/esims/esims).
+
+אם ה-eSIM אינו תומך בטעינות, מכרו ללקוח שלכם eSIM חדש במקום זאת.
+
+## התהליך במבט אחד [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp הוא true?"}
+    B -- לא --> X["הצעת eSIM חדש"]
+    B -- כן --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"יש חבילות?"}
+    D -- לא --> X
+    D -- כן --> E["POST /api/esim/order/topup"]
+    E --> F{"status הוא COMPLETED?"}
+    F -- עדיין לא --> G["המתנה, ואז GET /api/esim/order"]
+    G --> F
+    F -- כן --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## שלב אחר שלב [#step-by-step-flow]
+
+### 1. בדיקה שה-eSIM תומך בטעינות [#step-1-verify-esim-eligibility]
+קראו ל-`GET /api/esim?iccid=...` ובדקו שבתגובה `withTopUp` מוגדר כ-`true`. אם הוא `false`, עצרו כאן: הזמנת טעינה עבור ה-eSIM הזה תיכשל.
+
+### 2. מציאת חבילות טעינה תואמות [#step-2-find-compatible-top-up-packages]
+קראו ל-`GET /api/esim/topup/packages?iccid=...`. היא מחזירה רק את החבילות שאפשר להוסיף ל-eSIM הזה, כמערך ב-`data`. מערך ריק פירושו שאין עבורו טעינה זמינה.
+
+| פרמטר שאילתה | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `iccid` | string | כן | ה-ICCID של ה-eSIM. |
+| `days` | number | לא | רק חבילות שתקפות למספר הימים הזה בדיוק. |
+| `gbs` | number | לא | רק חבילות עם כמות הנתונים הזו בדיוק, ב-GB. |
+| `isUnlimited` | boolean | לא | שלחו `true` כדי להחזיר רק חבילות עם נתונים בלתי מוגבלים. |
+| `packageId` | string | לא | רק החבילה עם המזהה הזה. |
+
+הציגו את האפשרויות ללקוח שלכם ושמרו את ה-`packageId` שהוא בוחר. שדות התגובה מתוארים ב[קבלת טעינות תואמות ל-eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. ביצוע הזמנת הטעינה [#step-3-create-top-up-order]
+קראו ל-`POST /api/esim/order/topup` עם:
+
+| שדה בגוף הבקשה | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `iccid` | string | כן | ה-ICCID של ה-eSIM שיש לטעון. |
+| `packageId` | string | כן | ה-`packageId` שבחרתם בשלב 2. |
+| `referenceId` | string | לא | מזהה ייחודי משלכם להזמנה הזו. מומלץ מאוד. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+ההזמנה משולמת מ[יתרת החשבון](/esims/balance) שלכם. לתגובה המלאה, ראו [יצירת הזמנת טעינה](/esims/orders#create-top-up-order).
+
+### 4. אישור סטטוס ההזמנה [#step-4-confirm-order-status]
+בדקו את `status` בתגובת ההזמנה. אם הוא `COMPLETED`, עברו לשלב 5. אחרת, המתינו וקראו ל-`GET /api/esim/order?orderId=...` (או `?referenceId=...`) עד שהוא יהיה כזה, עם השהיה הולכת וגדלה בין הקריאות. [סטטוסי ההזמנה](/esims/orders#order-statuses) מפורטים בדף ההזמנות.
+
+### 5. אישור המכסה החדשה [#step-5-confirm-updated-usage]
+קראו ל-`GET /api/esim/usage?iccid=...` כדי לבדוק את הנתונים של ה-eSIM לאחר הטעינה, והודיעו ללקוח שלכם שהיא מוכנה. דלגו על שלב זה עבור חבילות שבהן `withUsageCheck` הוא `false`, כי נתוני שימוש אינם זמינים עבורן.
+
+## טיפול בשגיאות [#error-handling]
+| HTTP | מתי | מה לעשות |
+| --- | --- | --- |
+| `400` | שדה חובה כמו `iccid` או `packageId` חסר. | תקנו את הבקשה. |
+| `401`, `403`, `404` | אסימון הגישה חסר, מושבת, אינו מורשה לבצע את הקריאה הזו או אינו מזוהה. | ראו [אימות](/authentication#response-and-error-handling). |
+| `404` | אין eSIM עם ה-ICCID הזה בחשבון שלכם (הודעה: "eSIM not found..."). | בדקו את ה-ICCID. |
+| `409` | ה-`referenceId` כבר נמצא בשימוש, או שהיתרה שלכם אינה מכסה את ההזמנה. | אם ה-`referenceId` כבר שימש, ההזמנה כבר קיימת: חפשו אותה במקום להזמין שוב. אם היתרה נמוכה, הוסיפו כספים. |
+| `500` | ה-eSIM אינו תומך בטעינות (הודעה: "eSIM topup is unavailable for this eSIM..."). | אל תנסו שוב. הציעו eSIM חדש. |
+| `500` | כל שגיאה פנימית אחרת. | לפני שתנסו שוב את ההזמנה, חפשו אותה לפי `referenceId` כדי שלא תקנו את הטעינה פעמיים. לאחר מכן נסו שוב עם השהיה הולכת וגדלה. |
+
+ראו [שגיאות API](/errors) ו[ניסיונות חוזרים ואידמפוטנטיות](/guides/retries-and-idempotency).
+
+## נקודות קצה קשורות [#related-endpoints]
+- [ניהול eSIM](/esims/esims): חיפוש eSIM, בדיקת שימוש והצגת טעינות תואמות.
+- [הזמנות](/esims/orders): ביצוע וחיפוש של הזמנות טעינה.
+- [סקירה כללית של eSIM API](/esims/overview): תהליך השילוב המלא.

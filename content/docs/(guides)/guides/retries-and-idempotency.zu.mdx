@@ -1,0 +1,52 @@
+---
+title: "Ukuzama futhi kanye ne-idempotency"
+description: "Zama futhi izicelo ze-Roamify API ngokuphepha: yimaphi amaphutha esikhashana, indlela i-referenceId evimbela ngayo ama-oda nama-voucher aphindiwe, nokuthi kungani ungafanele uzame futhi umshwalense ngokungacabangi."
+---
+
+Izingcingo zenethiwekhi ziyehluleka, futhi isicelo esiphelelwa yisikhathi singase sibe siphumelele. Lo mhlahlandlela ukubonisa indlela yokuzama futhi izicelo ze-Roamify API ngaphandle kokudala i-oda eliphindiwe, iqoqo lama-voucher noma ipholisi yomshwalense.
+
+## Zama futhi amaphutha esikhashana kuphela [#retry-only-temporary-errors]
+
+Zama futhi izimpendulo ze-`429`, `500` ne-`503` ngokulinda isikhathi esikhula ngokwe-exponential, futhi uxhumane nokwesekwa uma ziqhubeka. U-`400`, `404` no-`422` bachaza inkinga ngesicelo, ngakho lungisa isicelo esikhundleni sokusiphinda. Funda i-`409` ngaphambi kokuzama futhi: isho ukuthi insiza isivele isesimweni esingqubuzana nesicelo sakho, imvamisa ngoba umzamo wangaphambili uphumelele. Uhlu oluphelele lusaku-[Amaphutha e-API](/errors#which-errors-to-retry).
+
+## Sebenzisa i-referenceId [#use-a-referenceid]
+
+Ama-oda namaqoqo ama-voucher amukela i-`referenceId` yakho ongayikhetha. Thumela eyodwa njalo. I-API yenqaba isicelo sesibili esine-`referenceId` efanayo nge-`409`, ngakho ukuzama futhi akukwazi ukudala okuphindiwe, futhi ungabheka lokho umzamo wokuqala okudalile.
+
+Uma isicelo sokudala siphelelwa yisikhathi noma sehluleka nge-`5xx`, sibheke nge-`referenceId` ngaphambi kokusithumela futhi:
+
+```mermaid
+flowchart TD
+    A["Create request times out or fails with 5xx"] --> B["Look it up by referenceId"]
+    B -->|"Found"| C["Use what the first attempt created"]
+    B -->|"Not found"| D["Send it again with the same referenceId"]
+```
+
+- **Ama-oda e-eSIM** (`POST /api/esim/order`, `POST /api/esim/order/instant` ne-`POST /api/esim/order/topup`): i-`referenceId` kumele ibe yingqayizivele kuwo wonke ama-oda akho, kuhlanganise nama-oda omshwalense. Ukuphinda kubuyisa i-`409` "Order with the same referenceId already exists". Bheka i-oda nge-`GET /api/esim/order?referenceId=...`. Bheka [Ama-oda](/esims/orders).
+- **Ama-oda omshwalense** (`POST /api/insurance/order`): kusebenza umthetho ofanayo, futhi ukuphinda kubuyisa i-`409`. Bheka [Ama-oda omshwalense](/insurance/orders).
+- **Ama-voucher** (`POST /api/esim/vouchers`): isicelo esingenayo i-`referenceId` asisiyo-idempotent, futhi ukuzama futhi kukhiqiza iqoqo lesibili eliphelele. Nge-`referenceId`, ukuphinda iqoqo esevele lidaliwe kubuyisa i-`409`, futhi ungalithola lelo qoqo nge-`GET /api/esim/vouchers?referenceId=...`. Bheka [Ama-voucher](/esims/vouchers).
+
+### Ama-oda asheshayo [#instant-orders]
+
+I-`POST /api/esim/order/instant` idala i-oda bese ikhiqiza ama-eSIM alo ocingweni olufanayo, okungathatha isikhashana. Setha isikhathi sokuphelelwa seklayenti okungenani esingamasekhondi angama-60.
+
+Uma ucingo luphelelwa yisikhathi, bheka i-oda nge-`referenceId` ngaphambi kokuzama futhi. Uma i-oda likhona, ungaphinde u-ode: funda i-`esimId` yento ngayinye, uthole i-eSIM nge-`GET /api/esim?esimId=...`, bese ukhiqiza noma iyiphi i-eSIM engakalungi nge-[`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Kusebenza okufanayo uma i-oda elisheshayo liphendula nge-`400` ene-object ethi `recovery`, okwenzeka lapho iphakheji idinga usuku lokuhamba. I-oda lidaliwe, ngakho ungaphinde u-ode. Liqedele nge-`POST /api/esim/apply` kanye ne-`startDate`, udlulise i-`referenceId` evela ku-`recovery`. Uma ungathumelanga i-`referenceId`, thola ama-`esimId` nge-`GET /api/esim/order?orderId=...` bese u-apply ngayinye.
+
+## Ukukhishwa komshwalense akusiko-idempotent [#insurance-issuance-is-not-idempotent]
+
+I-`POST /api/insurance/apply` ikhipha ipholisi. Ukwenza i-apply kupholisi esivele isesimweni esithi `ISSUED`, `ACTIVE` noma `EXPIRED` kubuyisa i-`409`, ngakho ungayizami futhi ngokungacabangi. Kunalokho funda umlayezo:
+
+- **"currently being issued"**: buza i-`GET /api/insurance/policy?policyId=...` njalo kuze kube yilapho idokhumenti yepholisi isilungile.
+- **"already been issued"**: ipholisi ikhona futhi ayikwazi ukwenziwa i-apply futhi.
+
+I-`502` isho ukuthi ukukhipha kwehlulekile. Hlola ipholisi nge-`GET /api/insurance/policy` ngaphambi kokwenza i-apply futhi, bese ulandela umlayezo: zama futhi kamuva, noma ulungise imininingwane yomhambi. Bheka [Amapholisi omshwalense](/insurance/policies).
+
+## Izicelo zezimbuyiselo zemali [#refund-requests]
+
+I-eSIM ingaba nesicelo sembuyiselo yemali esivulekile esisodwa kuphela ngesikhathi. Isicelo sesibili ngenkathi esisodwa sisesimweni esithi `PENDING` noma `PROCESSING` sibuyisa i-`409` ne-`refundId` yesicelo esivulekile, ngakho ukuzama futhi akukwazi ukudala okuphindiwe. Esicelweni sobuningi, i-`iccid` noma i-`esimId` ephindiwe ibuya njenge-`DUPLICATE` futhi kugcinwa okufakiwe kokuqala kuphela. Bheka [Izimbuyiselo zemali](/esims/refunds).
+
+## Ama-webhook angaphindeka [#webhooks-can-repeat]
+
+I-Roamify ingaletha i-webhook efanayo izikhathi ezingaphezu kweyodwa, ngakho yenza isiphathi sakho siphephe ukuthi singasebenza kabili. Uma i-endpoint yakho ingaphenduli ngo-`200 OK` kungakapheli amasekhondi angu-3, i-Roamify izama futhi i-webhook kuze kube izikhathi ezi-3 ngezikhathi ezikhulayo (bheka [Ukuqinisekisa i-webhook](/webhooks/verification)). Umcimbi wembuyiselo yemali une-`event_id` ezinzile efanayo kukho konke ukulethwa komcimbi ofanayo, ngakho ungalahla imicimbi osuyicubungulile. Bheka [Umcimbi wembuyiselo yemali](/webhooks/types/refund#handling-duplicates).

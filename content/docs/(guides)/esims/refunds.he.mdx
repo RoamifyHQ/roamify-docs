@@ -1,0 +1,338 @@
+---
+title: "החזרים כספיים"
+sidebarTitle: "החזרים כספיים"
+description: "יצירה, יצירה מרוכזת, קבלה, הצגה וביטול של בקשות להחזר כספי עבור eSIM בהזמנות שלכם. החזר מתבצע רק לאחר שהתמיכה של Roamify מאשרת את הבקשה."
+---
+
+השתמשו בבקשות להחזר כספי כדי לבקש מ-Roamify את כספכם בחזרה עבור eSIM, למשל כשהלקוח שלכם לא הצליח להתקין אותו או שהנסיעה בוטלה. אתם מגישים את הבקשה דרך ה-API או ה-Partner Portal, והתמיכה של Roamify מחליטה לגביה.
+
+<Callout type="idea">
+נסו את הבקשות האלה בזמן אמת בתיעוד ה-API, עם אסימון הגישה שלכם:
+
+- [יצירת בקשה להחזר כספי](/api-reference/refunds/create-refund-request/)
+- [יצירה מרוכזת של בקשות להחזר כספי](/api-reference/refunds/create-bulk-refund-requests/)
+- [קבלת בקשה להחזר כספי](/api-reference/refunds/get-refund-request/)
+- [הצגת בקשות להחזר כספי](/api-reference/refunds/list-refund-requests/)
+- [ביטול בקשה להחזר כספי](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## איך בקשות להחזר כספי עובדות [#how-refund-requests-work]
+בקשה להחזר כספי מבקשת מהתמיכה של Roamify להחזיר את הכסף עבור eSIM אחד מאחת ההזמנות שלכם. **אתם מגישים בקשה, התמיכה של Roamify בודקת אותה, וההחזר מתבצע רק לאחר שהתמיכה מאשרת אותו.** הגשת בקשה לעולם אינה מעבירה כסף בעצמה, והיא אינה מבטלת את ה-eSIM.
+
+```mermaid
+flowchart LR
+    S["אתם מגישים בקשה"] --> P[PENDING]
+    P -->|אתם מבטלים| C[CANCELLED]
+    P -->|התמיכה מאשרת| PR[PROCESSING]
+    PR --> R["REFUNDED: ה-eSIM הושבת והכסף הוחזר"]
+    P -->|התמיכה דוחה| RJ["REJECTED, עם סיבה"]
+```
+
+- התמיכה של Roamify מחליטה לגבי כל בקשה. בקשה עבור eSIM שכבר הותקן או שכבר צרך נתונים מתקבלת לבדיקה, ואינה נדחית מראש.
+- הבקשה היחידה שנדחית מיד היא בקשה עבור eSIM ש**כבר קיבל החזר** (`422`).
+- ל-eSIM יכולה להיות **בקשה פתוחה אחת בכל פעם**. בקשה שנייה בזמן שבקשה אחרת במצב `PENDING` או `PROCESSING` נדחית עם `409` ועם ה-`refundId` של הבקשה הפתוחה.
+- ההחזר משולם באותה דרך שבה שולמה ההזמנה. בהזמנה ששולמה מהיתרה שלכם, הסכום מזוכה בחזרה ליתרה.
+- ב-Partner Portal, רק חברי צוות בעלי התפקיד **ADMIN** או **OPERATION** יכולים להגיש ולבטל בקשות. תפקידים אחרים יכולים רק לעקוב אחריהן.
+
+כל נקודות הקצה שלהלן דורשות את אסימון הגישה שלכם בכותרת `Authorization: Bearer <token>`. ראו [אימות](/authentication).
+
+<Callout type="info">
+עקבו אחר בקשה באמצעות [קבלת בקשה להחזר כספי](#get-a-refund-request), או הגדירו כתובת URL של webhook כדי לקבל [אירוע החזר כספי](/webhooks/types/refund) כשבקשה מקבלת החזר או נדחית.
+</Callout>
+
+## בקשת החזר כספי ב-Partner Portal [#request-a-refund-in-the-partner-portal]
+אפשר גם להגיש בקשות ולעקוב אחריהן ב-Roamify Partner Portal. הוא מחיל את אותם כללים כמו ה-API.
+
+- **Inventory** (eSIM שעדיין לא הוקצו): בחרו **Request refund** ב-eSIM. נפתח חלון צד שבו מזהה ה-eSIM כבר ממולא. בחרו סיבה, הוסיפו הערות אם תרצו, והגישו.
+- **eSIMs**: פתחו את **View eSIM** ב-eSIM ובחרו **Request refund**. החלון נפתח כשה-ICCID כבר ממולא. בחרו סיבה והגישו.
+- **Refund Requests**: מציג כל בקשה עם הסטטוס שלה. חפשו לפי ICCID, בטלו בקשה ממתינה או פתחו את הפרטים שלה. **New refund request** מגיש עד 50 ICCID בבת אחת, או מזהה eSIM אחד עבור eSIM שעדיין אין לו ICCID.
+
+הסיבה היא שדה חובה. כשהסיבה היא `OTHER`, נדרשות גם הערות של 10 תווים לפחות.
+
+## יצירת בקשה להחזר כספי [#create-a-refund-request]
+בקשת החזר כספי עבור eSIM אחד.
+
+`POST /api/refund`
+
+| שם | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `productType` | string | כן | מה מוחזר. כרגע רק `esim` נתמך; כל ערך אחר מחזיר `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | אחד מבין `iccid` ו-`esimId` | ה-ICCID של ה-eSIM. השתמשו בו ברגע שיש ל-eSIM ICCID. |
+| `esimId` | string | אחד מבין `iccid` ו-`esimId` | המזהה של ה-eSIM. השתמשו בו עבור eSIM שעדיין אין לו ICCID, כמו eSIM שמעולם לא הוקצה. |
+| `reason` | string | כן | הסיבה לבקשת ההחזר. ראו [סיבות להחזר כספי](#refund-reasons). |
+| `notes` | string | רק כש-`reason` הוא `OTHER` | טקסט חופשי לצוות התמיכה, עד 1000 תווים. עם `OTHER`, לפחות 10 תווים. |
+
+שלחו **בדיוק אחד** מבין `iccid` ו-`esimId`.
+
+### בקשה לדוגמה [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### תגובה [#response]
+בקשה חדשה משיבה `201`. `data` הוא [אובייקט בקשת ההחזר](#the-refund-request-object), ובנוסף אובייקט `tracking` שמציין היכן לתשאל אותה.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## יצירה מרוכזת של בקשות להחזר כספי [#create-refund-requests-in-bulk]
+בקשת החזרים כספיים עבור עד 20 eSIM בקריאה אחת.
+
+`POST /api/refund/bulk`
+
+| שם | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `productType` | string | כן | כמו בבקשה בודדת. חל על כל הרשומות. |
+| `refunds` | array | כן | בין `1` ל-`20` רשומות. לכל רשומה יש בדיוק אחד מבין `iccid` ו-`esimId`, וכן `reason` ו-`notes`, לפי אותם כללים כמו ב[בקשה בודדת](#create-a-refund-request). |
+
+<Callout type="warn">
+רשומה לא תקינה מכשילה את **הקריאה כולה** עם `400`, ושום דבר לא נוצר. תקנו את הרשומה ושלחו את הקריאה שוב. רשומות תקינות שנדחות אחת-אחת (למשל eSIM שכבר יש לו בקשה פתוחה) מדווחות בתוצאות במקום זאת.
+</Callout>
+
+### בקשה לדוגמה [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### תגובה לדוגמה [#bulk-response]
+הקריאה משיבה `200` עם `summary` ותוצאה אחת לכל רשומה, בסדר שבו שלחתם אותן. אובייקט ה-`refund` מקוצר כאן; זהו [אובייקט בקשת ההחזר](#the-refund-request-object) המלא.
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+לכל תוצאה יש `status` מתוך הבאים:
+
+| סטטוס | משמעות |
+| --- | --- |
+| `CREATED` | הבקשה נוצרה. `refund` מכיל אותה. |
+| `FAILED` | הבקשה נדחתה. `error` מכיל את ה-`code` וה-`message`, וכן `reasons` (עבור `REFUND_NOT_ELIGIBLE`) או את ה-`refundId` הפתוח (עבור `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | אותו `iccid` או `esimId` הופיע מוקדם יותר בקריאה. רק הראשון נוצר, ו-`duplicateOf` הוא האינדקס של הרשומה שנשמרה. |
+
+## קבלת בקשה להחזר כספי [#get-a-refund-request]
+קבלת בקשה אחת, לפי המזהה שלה או לפי ה-eSIM שהיא מתייחסת אליו.
+
+`GET /api/refund`
+
+שלחו **בדיוק אחד** מפרמטרי השאילתה האלה:
+
+| שם | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `refundId` | string | אחד מהשלושה | מחזיר את הבקשה הזו. |
+| `esimId` | string | אחד מהשלושה | מחזיר את הבקשה החדשה ביותר עבור ה-eSIM הזה. |
+| `iccid` | string | אחד מהשלושה | מחזיר את הבקשה החדשה ביותר עבור ה-ICCID הזה. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+היא משיבה `200` עם `{ "status": "success", "data": { ... } }`, כאשר `data` הוא [אובייקט בקשת ההחזר](#the-refund-request-object). אם אין התאמה, היא משיבה `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## הצגת בקשות להחזר כספי [#list-refund-requests]
+הצגת הבקשות שלכם, מהחדשה לישנה.
+
+`GET /api/refunds`
+
+כל פרמטרי השאילתה הם אופציונליים:
+
+| שם | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `status` | string | לא | רק בקשות עם ה[סטטוס](#refund-statuses) הזה. |
+| `iccid` | string | לא | רק בקשות עבור ה-eSIM הזה. שלחו לכל היותר אחד מבין `iccid` ו-`esimId`. |
+| `esimId` | string | לא | רק בקשות עבור ה-eSIM הזה. |
+| `limit` | number | לא | גודל העמוד, מ-`1` עד `100`. |
+| `cursor` | string | לא | ה-`nextCursor` של העמוד הקודם. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` מכיל [אובייקטים של בקשות החזר](#the-refund-request-object), מקוצרים כאן:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+כש-`nextCursor` אינו `null`, שלחו אותו בחזרה בתור `cursor` כדי לקבל את העמוד הבא.
+
+## ביטול בקשה להחזר כספי [#cancel-a-refund-request]
+משיכה של בקשה שהתמיכה עדיין לא טיפלה בה.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| שם | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | כן | הבקשה לביטול. |
+
+אפשר לבטל רק בקשה במצב `PENDING`. ברגע שהתמיכה טיפלה בה, הקריאה משיבה `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+היא משיבה `200` עם `{ "status": "success", "data": { ... } }`, כאשר `data` הוא הבקשה שבוטלה עם `status` `CANCELLED`. לאחר מכן אפשר להגיש בקשה חדשה עבור אותו eSIM.
+
+## אובייקט בקשת ההחזר [#the-refund-request-object]
+| שדה | סוג | תיאור |
+| --- | --- | --- |
+| `refundId` | string | המזהה של הבקשה. |
+| `status` | string | ראו [סטטוסים של החזר כספי](#refund-statuses). |
+| `productType` | string | כרגע תמיד `esim`. |
+| `item` | object | ה-eSIM: `esimId` ו-`orderId`, וכן, כשהם ידועים, `iccid` (ברגע שיש ל-eSIM כזה), `referenceId`, `countryName` ו-`optionName`. |
+| `reason` | string | ראו [סיבות להחזר כספי](#refund-reasons). |
+| `notes` | string | ההערות שלכם. |
+| `amount` | number \| null | הסכום שהוחזר, ב-`currency`. `null` עד שהבקשה במצב `REFUNDED`. |
+| `currency` | string \| null | המטבע של `amount`. |
+| `balanceCreditUsd` | number \| null | הסכום שזוכה ליתרה שלכם ב-USD, עבור הזמנות ששולמו מהיתרה שלכם. |
+| `transaction` | object \| null | החזר התשלום: `id`, `paymentMethod`, `paymentStatus` ו-`refundedAt`. |
+| `rejectionReason` | string \| null | הסיבה שבגללה התמיכה דחתה אותה: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` או `OTHER`. |
+| `rejectionNote` | string \| null | ההסבר של התמיכה, כשניתן. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | חותמות זמן Unix בשניות. |
+| `history` | array | כל סטטוס שהבקשה עברה, בתור `{ status, at }`. |
+
+## סיבות להחזר כספי [#refund-reasons]
+| סיבה | השתמשו בה כאשר |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | לא ניתן היה להתקין או להפעיל את ה-eSIM במכשיר. |
+| `NO_CONNECTIVITY` | ה-eSIM מותקן אך אין לו חיבור נתונים ביעד. |
+| `WRONG_PACKAGE` | נרכשו יעד או תוכנית נתונים שגויים. |
+| `DUPLICATE_PURCHASE` | ה-eSIM נרכש יותר מפעם אחת בטעות. |
+| `TRIP_CANCELLED` | הנסיעה בוטלה או שונתה. |
+| `DEVICE_NOT_COMPATIBLE` | המכשיר של הלקוח אינו תומך ב-eSIM או שהוא נעול. |
+| `CUSTOMER_REQUEST` | הלקוח שינה את דעתו. |
+| `OTHER` | כל דבר אחר. נדרשות `notes` של 10 תווים לפחות. |
+
+## סטטוסים של החזר כספי [#refund-statuses]
+| סטטוס | משמעות |
+| --- | --- |
+| `PENDING` | הוגשה. התמיכה של Roamify עדיין לא טיפלה בה. אפשר לבטל אותה. |
+| `PROCESSING` | אושרה. ההחזר נמצא בעיבוד. |
+| `REFUNDED` | ההחזר הושלם וה-eSIM הושבת. |
+| `REJECTED` | התמיכה דחתה את הבקשה. ראו `rejectionReason` ו-`rejectionNote`. |
+| `CANCELLED` | ביטלתם את הבקשה לפני הבדיקה. |
+
+## שגיאות [#errors]
+לכל שגיאת החזר כספי יש המבנה `{ "message": "...", "status": "failed", "code": "..." }`, כך שאפשר לפצל את הלוגיקה לפי `code`.
+
+| HTTP | `code` | משמעות |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | פרמטר חסר או לא תקין, או שהגוף אינו JSON תקין. למשל גם `iccid` וגם `esimId` או אף אחד מהם, יותר מ-20 רשומות בבקשה מרוכזת, או `limit` לא תקין. |
+| `400` | `REFUND_INVALID_REASON` | `reason` אינו אחת מ[הסיבות הנתמכות](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` הוא `OTHER` בלי `notes` של 10 תווים לפחות. |
+| `404` | `ESIM_NOT_FOUND` | לאף eSIM בחשבון שלכם אין את ה-`iccid` או ה-`esimId` האלה. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | אף בקשה אינה תואמת ל-`refundId`, ל-`esimId` או ל-`iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | ל-eSIM כבר יש בקשה פתוחה. הגוף כולל את ה-`refundId` שלה. |
+| `409` | `REFUND_INVALID_STATUS` | אפשר לבטל רק בקשה במצב `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | אי אפשר לקבל החזר עבור ה-eSIM. `reasons` מפרט מדוע, למשל `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | רק `esim` נתמך. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | כשל זמני. נסו שוב מאוחר יותר. |
+
+גם שגיאות אימות כוללות `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` ו-`429` `API_KEY_USAGE_EXCEEDED`. ראו [אימות](/authentication).

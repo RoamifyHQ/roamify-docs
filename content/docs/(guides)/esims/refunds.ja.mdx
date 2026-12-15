@@ -1,0 +1,338 @@
+---
+title: "返金"
+sidebarTitle: "返金"
+description: "注文した eSIM の返金リクエストを作成、一括作成、取得、一覧表示、キャンセルします。返金は Roamify サポートがリクエストを承認した後にのみ行われます。"
+---
+
+返金リクエストを使って、eSIM の代金の返金を Roamify に依頼します。たとえば、顧客が eSIM をインストールできなかった場合や、旅行がキャンセルされた場合です。リクエストは API または Partner Portal から送信し、Roamify サポートが判断します。
+
+<Callout type="idea">
+これらのリクエストは、ご自身のアクセストークンを使って API リファレンスで実際に試せます:
+
+- [返金リクエストを作成する](/api-reference/refunds/create-refund-request/)
+- [返金リクエストを一括作成する](/api-reference/refunds/create-bulk-refund-requests/)
+- [返金リクエストを取得する](/api-reference/refunds/get-refund-request/)
+- [返金リクエストを一覧表示する](/api-reference/refunds/list-refund-requests/)
+- [返金リクエストをキャンセルする](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## 返金リクエストの仕組み [#how-refund-requests-work]
+返金リクエストは、注文の 1 つの eSIM の返金を Roamify サポートに依頼するものです。**あなたがリクエストを送信し、Roamify サポートが確認し、サポートが承認した後にのみ返金が行われます。** リクエストを送信しただけで資金が移動することはなく、eSIM が取り消されることもありません。
+
+```mermaid
+flowchart LR
+    S["あなたがリクエストを送信"] --> P[PENDING]
+    P -->|あなたがキャンセル| C[CANCELLED]
+    P -->|サポートが承認| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM を無効化し、返金"]
+    P -->|サポートが却下| RJ["REJECTED（理由付き）"]
+```
+
+- すべてのリクエストは Roamify サポートが判断します。すでにインストールされた eSIM やデータを使用した eSIM のリクエストも、最初から拒否されることはなく、確認の対象として受け付けられます。
+- 直ちに拒否されるのは、**すでに返金済み**の eSIM のリクエストだけです（`422`）。
+- 1 つの eSIM について開いておけるリクエストは**同時に 1 件だけ**です。`PENDING` または `PROCESSING` のリクエストがある間に 2 件目をリクエストすると、`409` と開いているリクエストの `refundId` が返り、拒否されます。
+- 返金は、注文の支払いと同じ方法で行われます。残高で支払った注文の場合、金額は残高に戻されます。
+- Partner Portal では、**ADMIN** または **OPERATION** ロールを持つチームメンバーだけがリクエストの送信とキャンセルを行えます。その他のロールは追跡のみ可能です。
+
+以下のすべてのエンドポイントには、`Authorization: Bearer <token>` ヘッダーにアクセストークンが必要です。[認証](/authentication)を参照してください。
+
+<Callout type="info">
+リクエストは[返金リクエストを取得する](#get-a-refund-request)で追跡するか、Webhook URL を設定して、リクエストが返金または却下されたときに[返金イベント](/webhooks/types/refund)を受け取ってください。
+</Callout>
+
+## Partner Portal で返金をリクエストする [#request-a-refund-in-the-partner-portal]
+Roamify Partner Portal でも、リクエストの送信と追跡ができます。API と同じルールが適用されます。
+
+- **Inventory**（まだ割り当てられていない eSIM）: eSIM で **Request refund** を選択します。eSIM ID が入力された状態でサイドシートが開きます。理由を選択し、必要に応じてメモを追加して送信します。
+- **eSIMs**: eSIM で **View eSIM** を開き、**Request refund** を選択します。ICCID が入力された状態でシートが開きます。理由を選択して送信します。
+- **Refund Requests**: すべてのリクエストをステータスとともに一覧表示します。ICCID で検索したり、保留中のリクエストをキャンセルしたり、詳細を開いたりできます。**New refund request** では、最大 50 件の ICCID を一度に送信するか、まだ ICCID がない eSIM について 1 件の eSIM ID を送信できます。
+
+理由は必須です。理由が `OTHER` の場合は、10 文字以上のメモも必須です。
+
+## 返金リクエストを作成する [#create-a-refund-request]
+1 つの eSIM の返金をリクエストします。
+
+`POST /api/refund`
+
+| 名前 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `productType` | string | はい | 返金の対象。現時点では `esim` のみ対応しています。それ以外の値を指定すると `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` が返ります。 |
+| `iccid` | string | `iccid` と `esimId` のどちらか一方 | eSIM の ICCID。eSIM に ICCID が割り当てられた後に使用します。 |
+| `esimId` | string | `iccid` と `esimId` のどちらか一方 | eSIM の ID。一度も割り当てられていない eSIM など、まだ ICCID がない eSIM に使用します。 |
+| `reason` | string | はい | 返金を依頼する理由。[返金理由](#refund-reasons)を参照してください。 |
+| `notes` | string | `reason` が `OTHER` の場合のみ | サポートチーム向けの自由記述（最大 1000 文字）。`OTHER` の場合は 10 文字以上。 |
+
+`iccid` と `esimId` のうち、**どちらか 1 つだけ**を送信します。
+
+### リクエスト例 [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### レスポンス [#response]
+新しいリクエストには `201` が返ります。`data` は[返金リクエストオブジェクト](#the-refund-request-object)に、ポーリング先を示す `tracking` オブジェクトを加えたものです。
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## 返金リクエストを一括作成する [#create-refund-requests-in-bulk]
+1 回の呼び出しで最大 20 件の eSIM の返金をリクエストします。
+
+`POST /api/refund/bulk`
+
+| 名前 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `productType` | string | はい | 単一のリクエストと同様です。すべてのエントリに適用されます。 |
+| `refunds` | array | はい | `1`〜`20` 件のエントリ。各エントリには `iccid` と `esimId` のどちらか 1 つと、`reason` および `notes` を含めます。ルールは[単一のリクエスト](#create-a-refund-request)と同じです。 |
+
+<Callout type="warn">
+無効なエントリが 1 つでもあると、**呼び出し全体**が `400` で失敗し、何も作成されません。エントリを修正して再度呼び出してください。有効ではあるものの個別に拒否されたエントリ（たとえば、すでに開いているリクエストがある eSIM）は、代わりに結果の中で報告されます。
+</Callout>
+
+### リクエスト例 [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### レスポンス例 [#bulk-response]
+呼び出しは `200` で応答し、`summary` と、送信した順に各エントリの結果を返します。ここでは `refund` オブジェクトを省略して表示していますが、実際には完全な[返金リクエストオブジェクト](#the-refund-request-object)です。
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+各結果の `status` は次のいずれかです。
+
+| ステータス | 意味 |
+| --- | --- |
+| `CREATED` | リクエストが作成されました。`refund` にその内容が含まれます。 |
+| `FAILED` | リクエストが拒否されました。`error` に `code` と `message` のほか、`reasons`（`REFUND_NOT_ELIGIBLE` の場合）または開いているリクエストの `refundId`（`REFUND_REQUEST_ALREADY_EXISTS` の場合）が含まれます。 |
+| `DUPLICATE` | 同じ `iccid` または `esimId` が呼び出しの中で先に出現しています。作成されるのは最初のものだけで、`duplicateOf` は保持されたエントリのインデックスです。 |
+
+## 返金リクエストを取得する [#get-a-refund-request]
+ID、または対象の eSIM を指定して、1 件のリクエストを取得します。
+
+`GET /api/refund`
+
+次のクエリパラメータのうち、**どれか 1 つだけ**を送信します。
+
+| 名前 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `refundId` | string | 3 つのうち 1 つ | このリクエストを返します。 |
+| `esimId` | string | 3 つのうち 1 つ | この eSIM の最新のリクエストを返します。 |
+| `iccid` | string | 3 つのうち 1 つ | この ICCID の最新のリクエストを返します。 |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`200` と `{ "status": "success", "data": { ... } }` で応答し、`data` は[返金リクエストオブジェクト](#the-refund-request-object)です。一致するものがない場合は、`404` `REFUND_REQUEST_NOT_FOUND` が返ります。
+
+## 返金リクエストを一覧表示する [#list-refund-requests]
+リクエストを新しい順に一覧表示します。
+
+`GET /api/refunds`
+
+クエリパラメータはすべて任意です。
+
+| 名前 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `status` | string | いいえ | この[ステータス](#refund-statuses)のリクエストのみ。 |
+| `iccid` | string | いいえ | この eSIM のリクエストのみ。`iccid` と `esimId` は、どちらか一方までしか送信できません。 |
+| `esimId` | string | いいえ | この eSIM のリクエストのみ。 |
+| `limit` | number | いいえ | ページサイズ（`1`〜`100`）。 |
+| `cursor` | string | いいえ | 前のページの `nextCursor`。 |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` には[返金リクエストオブジェクト](#the-refund-request-object)が含まれます（ここでは省略して表示しています）。
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+`nextCursor` が `null` でない場合は、それを `cursor` として送り返すと次のページを取得できます。
+
+## 返金リクエストをキャンセルする [#cancel-a-refund-request]
+サポートがまだ対応していないリクエストを取り下げます。
+
+`PUT /api/refund/{refundId}/cancel`
+
+| 名前 | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `refundId` | string (path) | はい | キャンセルするリクエスト。 |
+
+キャンセルできるのは `PENDING` のリクエストだけです。サポートが対応した後は、`409` `REFUND_INVALID_STATUS` が返ります。
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`200` と `{ "status": "success", "data": { ... } }` で応答し、`data` は `status` が `CANCELLED` になったキャンセル済みのリクエストです。その後、同じ eSIM について新しいリクエストを送信できます。
+
+## 返金リクエストオブジェクト [#the-refund-request-object]
+| フィールド | 型 | 説明 |
+| --- | --- | --- |
+| `refundId` | string | リクエストの ID。 |
+| `status` | string | [返金ステータス](#refund-statuses)を参照してください。 |
+| `productType` | string | 現時点では常に `esim`。 |
+| `item` | object | eSIM: `esimId` と `orderId`、およびわかっている場合は `iccid`（eSIM に割り当てられた後）、`referenceId`、`countryName`、`optionName`。 |
+| `reason` | string | [返金理由](#refund-reasons)を参照してください。 |
+| `notes` | string | あなたのメモ。 |
+| `amount` | number \| null | 返金額（`currency` 建て）。リクエストが `REFUNDED` になるまでは `null`。 |
+| `currency` | string \| null | `amount` の通貨。 |
+| `balanceCreditUsd` | number \| null | 残高で支払った注文について、残高に戻された金額（USD）。 |
+| `transaction` | object \| null | 支払いの返金: `id`、`paymentMethod`、`paymentStatus`、`refundedAt`。 |
+| `rejectionReason` | string \| null | サポートが却下した理由: `DATA_USED`、`ESIM_ACTIVATED`、`OUTSIDE_REFUND_WINDOW`、`ESIM_EXPIRED`、`NETWORK_CONDITIONS_ONLY`、`INSUFFICIENT_INFORMATION`、`DUPLICATE_REQUEST`、`OTHER` のいずれか。 |
+| `rejectionNote` | string \| null | サポートによる説明（ある場合）。 |
+| `createdAt`、`updatedAt`、`processedAt`、`cancelledAt` | number \| null | 秒単位の Unix タイムスタンプ。 |
+| `history` | array | リクエストがたどったすべてのステータス（`{ status, at }` の形式）。 |
+
+## 返金理由 [#refund-reasons]
+| 理由 | 使用する場面 |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM をデバイスにインストールまたは有効化できなかった。 |
+| `NO_CONNECTIVITY` | eSIM はインストールされているが、渡航先でデータ通信ができない。 |
+| `WRONG_PACKAGE` | 誤った渡航先またはデータプランを購入した。 |
+| `DUPLICATE_PURCHASE` | 誤って eSIM を複数回購入した。 |
+| `TRIP_CANCELLED` | 旅行がキャンセルまたは変更された。 |
+| `DEVICE_NOT_COMPATIBLE` | 顧客のデバイスが eSIM に対応していない、またはロックされている。 |
+| `CUSTOMER_REQUEST` | 顧客の気が変わった。 |
+| `OTHER` | その他。10 文字以上の `notes` が必須です。 |
+
+## 返金ステータス [#refund-statuses]
+| ステータス | 意味 |
+| --- | --- |
+| `PENDING` | 送信済み。Roamify サポートはまだ対応していません。キャンセルできます。 |
+| `PROCESSING` | 承認済み。返金を処理中です。 |
+| `REFUNDED` | 返金が完了し、eSIM は無効化されました。 |
+| `REJECTED` | サポートがリクエストを却下しました。`rejectionReason` と `rejectionNote` を確認してください。 |
+| `CANCELLED` | 確認前にあなたがリクエストをキャンセルしました。 |
+
+## エラー [#errors]
+すべての返金エラーは `{ "message": "...", "status": "failed", "code": "..." }` の形式のため、`code` で分岐できます。
+
+| HTTP | `code` | 意味 |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | パラメータがない、無効である、または本文が有効な JSON ではない。例: `iccid` と `esimId` の両方を指定した、またはどちらも指定しなかった、一括エントリが 20 件を超えた、`limit` が無効である。 |
+| `400` | `REFUND_INVALID_REASON` | `reason` が[対応している理由](#refund-reasons)のいずれでもない。 |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` が `OTHER` で、10 文字以上の `notes` がない。 |
+| `404` | `ESIM_NOT_FOUND` | その `iccid` または `esimId` を持つ eSIM があなたのアカウントにない。 |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | `refundId`、`esimId`、`iccid` に一致するリクエストがない。 |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM にはすでに開いているリクエストがある。本文にその `refundId` が含まれます。 |
+| `409` | `REFUND_INVALID_STATUS` | キャンセルできるのは `PENDING` のリクエストのみ。 |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM は返金できない。理由は `reasons` に一覧表示されます（例: `ESIM_ALREADY_REFUNDED`）。 |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | 対応しているのは `esim` のみ。 |
+| `500` | `REFUND_CREATE_FAILED`、`REFUND_GET_FAILED`、`REFUND_CANCEL_FAILED`、`REFUND_SERVICE_NOT_CONFIGURED` | 一時的な障害。時間をおいて再試行してください。 |
+
+認証エラーにも `code` が含まれます: `401` `UNAUTHORIZED`、`403` `API_KEY_FORBIDDEN`、`404` `API_KEY_NOT_FOUND`、`429` `API_KEY_USAGE_EXCEEDED`。[認証](/authentication)を参照してください。

@@ -1,0 +1,87 @@
+---
+title: "アプリで eSIM を販売する方法"
+sidebarTitle: "アプリで eSIM を販売する"
+description: "Roamify API を使ってアプリで旅行向け eSIM を販売するためのステップバイステップガイド: パッケージの検索、注文、プロファイルの生成、共有、使用量の追跡。"
+---
+
+このガイドでは、アクセストークンの取得から、顧客がインストールできる eSIM の提供までを最短の手順で説明します。リファレンスページと同じエンドポイントを使用しているため、各フィールドとレスポンスの詳細はリンク先を参照してください。
+
+```mermaid
+sequenceDiagram
+    participant App as あなたのアプリ
+    participant API as Roamify API
+    participant C as 顧客
+    App->>API: GET /api/esim/packages
+    API-->>App: パッケージ
+    App->>API: POST /api/esim/order
+    API-->>App: eSIM ごとの esimId を含む注文
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM プロファイル
+    App->>API: POST /api/esim/link
+    API-->>App: インストールリンクとアクセスコード
+    App->>C: インストールリンクを送信
+    API--)App: ステータスと使用量の Webhook
+```
+
+## 始める前に [#before-you-start]
+
+1. [Roamify Partner Portal](https://partner.getroamify.com/sign-up) で登録し、**API Keys** からアクセストークンをコピーします（Partner Portal では API Key と呼ばれています）。
+2. 開発環境 `https://api-dev.getroamify.com` で構築します。本番稼働時に `https://api.getroamify.com` に切り替えます。
+3. すべてのリクエストで `Authorization: Bearer <token>` を送信します。[認証](/authentication)を参照してください。
+
+## 1. パッケージを探す [#1-find-the-package]
+
+[`GET /api/esim/countries`](/esims/countries) を呼び出して、販売できる渡航先を一覧表示します。次に [`GET /api/esim/packages`](/esims/packages) を照会します。その際、返された `name` を `country` として、または返された `code` を `countryCode` として指定します。
+
+パッケージはページ分割されています。`page` と `pageSize` を指定し、カタログ全体が必要な場合は繰り返し取得してください。`geography`、`days`、`gbs`、`isUnlimited` で絞り込むこともできます。顧客が選んだパッケージの `packageId` を保持しておきます。
+
+顧客の通貨で価格を表示するには、[Exchange Rates API](/exchange-rates/overview) を使用します。
+
+## 2. 注文する [#2-place-the-order]
+
+注文方法は 2 つあります。どちらも `{ packageId, quantity }` の `items` 配列と、任意で独自の `referenceId` を受け付けます。
+
+| | 注文してから apply | インスタント注文 |
+| --- | --- | --- |
+| エンドポイント | `POST /api/esim/order` の後に `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| 呼び出し回数 | 2 回 | 1 回: レスポンスにすでに eSIM が含まれます |
+| 使用する場面 | eSIM を後で生成したい場合、またはパッケージに渡航日が必要な場合 | すぐに eSIM が必要な場合 |
+| 注意点 | 各 eSIM の `esimId` が返され、それを `/apply` に渡します | 処理時間は注文内容によって変わるため、クライアントのタイムアウトを 60 秒以上に設定してください |
+
+注文の代金はパートナー残高から支払われます。残高は [`GET /api/balance`](/esims/balance) で確認するか、[パートナー残高 Webhook](/webhooks/types/partner-balance) を購読してください。
+
+<Callout type="info">
+すべての注文に `referenceId` を付けて送信してください。注文の中で一意である必要があり（重複すると `409` が返ります）、`GET /api/esim/order?referenceId=...` で注文を照会できます。リクエストがタイムアウトした場合は、再送信する前に注文を照会してください。[再試行と冪等性](/guides/retries-and-idempotency)を参照してください。
+</Callout>
+
+## 3. eSIM プロファイルを生成する [#3-generate-the-esim-profile]
+
+インスタント注文を使用した場合、この手順は不要です。
+
+それ以外の場合は、注文の商品の `esimId` を指定して、または注文の `referenceId` を指定してすべての eSIM を一度に生成するために、[`POST /api/esim/apply`](/esims/esims#generate-esim-profile) を呼び出します。レスポンスには eSIM プロファイルが含まれます。
+
+パッケージに渡航日が必要な場合（`requirements.travelDate` が `true`）は、`startDate` も `YYYY-MM-DD` 形式で送信します。インスタント注文では `startDate` を指定できないため、これらのパッケージには「注文してから apply」を使用してください。それでもインスタント注文した場合でも、注文は作成されます。`400` レスポンスに `orderId` と `referenceId` を含む `recovery` オブジェクトが含まれるので、`POST /api/esim/apply` で完了させます。
+
+## 4. 顧客に eSIM を提供する [#4-give-the-customer-the-esim]
+
+[`POST /api/esim/link`](/esims/esims-link) でインストールリンクを作成し、顧客に送信します。レスポンスには、リンク、アクセスコード、用意された WhatsApp 共有 URL が含まれます。
+
+顧客のスマートフォンが eSIM に対応しているかを確認するには、[`GET /api/compatible-devices`](/esims/compatible-devices) を使用します。
+
+## 5. 使用量を追跡してトップアップする [#5-track-usage-and-top-up]
+
+残りのデータ量は `GET /api/esim/usage?iccid=...` で、日別の内訳は `GET /api/esim/usage/details?iccid=...` で取得します。[eSIM](/esims/esims) を参照してください。
+
+顧客がさらにデータを必要とする場合は、[トップアップフロー](/esims/topup-flow)に従ってください。トップアップは、それに対応した eSIM（`withTopUp` が `true`）でのみ利用できます。
+
+## 6. イベントを受信する [#6-listen-for-events]
+
+ポーリングする代わりに、Webhook URL を設定して Roamify から通知を受け取ります。Roamify は、[eSIM ステータス](/webhooks/types/esim-status)、[eSIM 使用量](/webhooks/types/esim-usage)、[パートナー残高](/webhooks/types/partner-balance)、[アフィリエイト注文](/webhooks/types/affiliate-orders)、[返金](/webhooks/types/refund)について署名付きのイベントを送信します。[Webhook](/webhooks/overview) を参照してください。
+
+すべてのリクエストを `X-Roamify-Signature` ヘッダー（HMAC-SHA256）で検証し、3 秒以内に `200 OK` で応答してください。[Webhook の検証](/webhooks/verification)を参照してください。
+
+## 問題が発生した場合 [#if-something-goes-wrong]
+
+- ステータスとメッセージを [API エラー](/errors)で確認します。
+- 顧客が eSIM を使用できない場合は、[返金リクエスト](/esims/refunds)を提出します。Roamify サポートが確認し、承認後にのみ返金が行われます。
+- その他については、[support@getroamify.com](mailto:support@getroamify.com) にメールするか、[FAQ](/faq) を参照してください。

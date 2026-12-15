@@ -1,0 +1,102 @@
+---
+title: "Pag-verify ng webhook"
+sidebarTitle: "Pag-verify"
+description: "Suriin ang X-Roamify-Signature header sa bawat webhook ng Roamify at tugunan ang mga kinakailangan sa HTTPS at sa response sa loob ng 3 segundo."
+---
+
+Sinumang nakakaalam ng iyong webhook URL ay maaaring magpadala rito ng request. I-verify ang `X-Roamify-Signature` header sa bawat request para kumilos ka lang sa mga event na talagang galing sa Roamify at hindi binago habang nasa daan. Inililista ng pahinang ito ang dapat gawin ng iyong endpoint at ipinapakita kung paano suriin ang signature.
+
+## Mga kinakailangan sa endpoint [#pre-requisites]
+
+1. **HTTPS.** Dapat maabot ang iyong webhook endpoint sa pamamagitan ng HTTPS, para naka-encrypt ang data habang ipinapadala.
+2. **Valid na SSL certificate.** Dapat valid at pinagkakatiwalaan ang certificate.
+3. **Mabilis na response.** Tumugon ng `200 OK` sa loob ng 3 segundo para kilalanin ang webhook. Kung hindi tumugon ang iyong endpoint sa loob ng oras na iyon, ire-retry ng Roamify ang webhook nang hanggang 3 beses sa papalaking pagitan.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Ang iyong endpoint
+    R->>E: POST event
+    alt 200 OK sa loob ng 3 segundo
+        E-->>R: 200 OK
+        Note over R: Naihatid, walang retry
+    else Walang response sa tamang oras
+        loop Hanggang 3 retry, sa papalaking pagitan
+            R->>E: POST muli ang parehong event
+        end
+    end
+```
+
+Dahil sa mga retry, maaaring makarating sa iyo ang parehong event nang higit sa isang beses. Gawing idempotent ang iyong pagproseso.
+
+## Proseso ng pag-verify [#verification-process]
+
+Ang `X-Roamify-Signature` ay ang hex-encoded na HMAC-SHA256 ng raw request body, na kinalkula gamit ang iyong webhook secret key. Sa sandaling makarating ang isang request sa iyong endpoint:
+
+1. Basahin ang raw request body bilang bytes, bago ang anumang pag-parse ng JSON.
+2. Basahin ang `X-Roamify-Signature` header.
+3. Kalkulahin ang HMAC-SHA256 ng raw body gamit ang iyong webhook secret key, bilang hex string.
+4. Ihambing ito sa header gamit ang constant-time na paghahambing.
+5. Kung hindi tugma ang mga ito, tanggihan ang request, halimbawa gamit ang `401`. Kung tugma, ibalik ang `200 OK` at iproseso ang event.
+
+<Callout type="warn">
+Kalkulahin ang signature sa eksaktong bytes na natanggap mo. Ang pag-parse ng JSON at muling pag-serialise nito ay maaaring magbago sa espasyo o pagkakasunod-sunod ng mga key, at hindi na tutugma ang signature.
+</Callout>
+
+### Halimbawang code para sa pag-verify [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Para sa isang kumpletong handler na nagve-verify, kumikilala at naglalagay sa queue ng event, tingnan ang [halimbawang handler](/webhooks/overview#sample-webhook-flow).

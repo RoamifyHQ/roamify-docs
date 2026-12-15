@@ -1,0 +1,87 @@
+---
+title: "Kako prodavati eSIM-ove u vašoj aplikaciji"
+sidebarTitle: "Prodaja eSIM-ova u vašoj aplikaciji"
+description: "Vodič korak po korak za prodaju putnih eSIM-ova u vašoj aplikaciji pomoću Roamify API-ja: pronađite paket, naručite, generirajte profil, podijelite ga i pratite potrošnju."
+---
+
+Ovaj vodič vodi vas najkraćim putem od pristupnog tokena do eSIM-a koji vaš kupac može instalirati. Koristi iste endpointe kao referentne stranice, pa slijedite poveznice za svako polje i odgovor.
+
+```mermaid
+sequenceDiagram
+    participant App as Vaša aplikacija
+    participant API as Roamify API
+    participant C as Kupac
+    App->>API: GET /api/esim/packages
+    API-->>App: Paketi
+    App->>API: POST /api/esim/order
+    API-->>App: Narudžba s esimId za svaki eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM profil
+    App->>API: POST /api/esim/link
+    API-->>App: Poveznica za instalaciju i pristupni kod
+    App->>C: Slanje poveznice za instalaciju
+    API--)App: Webhookovi za status i potrošnju
+```
+
+## Prije početka [#before-you-start]
+
+1. Registrirajte se na [Roamify Partner Portalu](https://partner.getroamify.com/sign-up) i kopirajte pristupni token iz odjeljka **API Keys** (Partner Portal ga naziva API Key).
+2. Razvijajte u razvojnom okruženju, `https://api-dev.getroamify.com`. Pri pokretanju u produkciju prijeđite na `https://api.getroamify.com`.
+3. U svakom zahtjevu šaljite `Authorization: Bearer <token>`. Pogledajte [Autentikaciju](/authentication).
+
+## 1. Pronađite paket [#1-find-the-package]
+
+Pozovite [`GET /api/esim/countries`](/esims/countries) za popis odredišta koja možete prodavati. Zatim pošaljite upit [`GET /api/esim/packages`](/esims/packages), uz vraćeni `name` kao `country` ili vraćeni `code` kao `countryCode`.
+
+Paketi su straničeni: pošaljite `page` i `pageSize` te prolazite kroz stranice kad vam treba cijeli katalog. Možete filtrirati i po `geography`, `days`, `gbs` i `isUnlimited`. Zapamtite `packageId` paketa koji kupac odabere.
+
+Za prikaz cijena u valuti kupca koristite [API za tečajeve](/exchange-rates/overview).
+
+## 2. Naručite [#2-place-the-order]
+
+Naručiti možete na dva načina. Oba primaju polje `items` s objektima `{ packageId, quantity }` i neobavezan vlastiti `referenceId`.
+
+| | Narudžba, zatim aktivacija | Trenutačna narudžba |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, zatim `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Pozivi | Dva | Jedan: odgovor već sadrži eSIM-ove |
+| Kada koristiti | Želite generirati eSIM kasnije ili paket zahtijeva datum putovanja | eSIM vam treba odmah |
+| Napomene | Vraća `esimId` svakog eSIM-a, koji prosljeđujete na `/apply` | Postavite vrijeme čekanja klijenta na najmanje 60 sekundi jer vrijeme izvršenja ovisi o tome što naručujete |
+
+Narudžbe se plaćaju iz vašeg partnerskog salda. Provjerite ga pomoću [`GET /api/balance`](/esims/balance) ili se pretplatite na [webhookove za partnerski saldo](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Uz svaku narudžbu pošaljite `referenceId`. Mora biti jedinstven među vašim narudžbama (ponavljanje vraća `409`), a narudžbu možete potražiti pomoću `GET /api/esim/order?referenceId=...`. Ako zahtjevu istekne vrijeme, potražite narudžbu prije nego što je ponovno pošaljete. Pogledajte [Ponavljanje zahtjeva i idempotentnost](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Generirajte eSIM profil [#3-generate-the-esim-profile]
+
+Preskočite ovaj korak ako ste koristili trenutačnu narudžbu.
+
+U suprotnom pozovite [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) s `esimId` iz stavki narudžbe ili s `referenceId` narudžbe kako biste odjednom generirali sve njezine eSIM-ove. Odgovor sadrži eSIM profil.
+
+Ako paket zahtijeva datum putovanja (`requirements.travelDate` je `true`), pošaljite i `startDate` u obliku `YYYY-MM-DD`. Trenutačna narudžba ne može primiti `startDate`, pa za takve pakete koristite narudžbu pa aktivaciju. Ako takav paket ipak naručite trenutačnom narudžbom, narudžba se svejedno stvara: odgovor `400` sadrži objekt `recovery` s vrijednostima `orderId` i `referenceId`, a postupak dovršavate pomoću `POST /api/esim/apply`.
+
+## 4. Predajte eSIM kupcu [#4-give-the-customer-the-esim]
+
+Izradite poveznicu za instalaciju pomoću [`POST /api/esim/link`](/esims/esims-link) i pošaljite je kupcu. Odgovor sadrži poveznicu, pristupni kod i gotov URL za dijeljenje putem WhatsAppa.
+
+Da biste provjerili podržava li telefon vašeg kupca eSIM, koristite [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Pratite potrošnju i nadoplatite [#5-track-usage-and-top-up]
+
+Preostale podatke očitajte pomoću `GET /api/esim/usage?iccid=...`, a pregled po danima pomoću `GET /api/esim/usage/details?iccid=...`. Pogledajte [eSIM-ove](/esims/esims).
+
+Kad kupcu zatreba više podataka, slijedite [postupak nadoplate](/esims/topup-flow). Nadoplata radi samo za eSIM-ove koji je podržavaju (`withTopUp` je `true`).
+
+## 6. Slušajte događaje [#6-listen-for-events]
+
+Umjesto periodičnog provjeravanja konfigurirajte webhook URL i pustite da vas Roamify obavještava. Roamify šalje potpisane događaje za [status eSIM-a](/webhooks/types/esim-status), [potrošnju eSIM-a](/webhooks/types/esim-usage), [partnerski saldo](/webhooks/types/partner-balance), [affiliate narudžbe](/webhooks/types/affiliate-orders) i [povrate novca](/webhooks/types/refund). Pogledajte [Webhookove](/webhooks/overview).
+
+Provjerite svaki zahtjev pomoću zaglavlja `X-Roamify-Signature` (HMAC-SHA256) i odgovorite s `200 OK` unutar 3 sekunde. Pogledajte [Provjeru webhookova](/webhooks/verification).
+
+## Ako nešto pođe po zlu [#if-something-goes-wrong]
+
+- Potražite status i poruku na stranici [Pogreške API-ja](/errors).
+- Ako kupac ne može koristiti eSIM, podnesite [zahtjev za povrat novca](/esims/refunds). Roamify podrška ga pregledava, a povrat se provodi tek nakon odobrenja.
+- Za sve ostalo pišite na [support@getroamify.com](mailto:support@getroamify.com) ili pogledajte [Česta pitanja](/faq).

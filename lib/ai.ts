@@ -7,7 +7,7 @@ import { site } from '../site.config.mjs';
 import { describe, extractFaq, mdxToMarkdown } from './markdown';
 import { renderOperationMarkdown } from './openapi-markdown';
 import { canonicalUrl, markdownPath, markdownUrl, routeOf, siteUrl } from './shared';
-import { source, type DocsPage } from './source';
+import { englishPages, source, type DocsPage } from './source';
 
 // Everything Roamify publishes for AI systems (the .md copy of each page, llms.txt, llms-full.txt, ai.txt,
 // the JSON-LD and the sitemap) is built from this one list, so they cannot drift apart.
@@ -72,7 +72,7 @@ const pageHistory = (() => {
  * When a page's text last changed. A pure move (git's R100) is not a change, so moving pages into a
  * new folder keeps their dates; the search goes on under the old path.
  */
-function pageLastmod(file: string): string | null {
+export function pageLastmod(file: string): string | null {
   let path = file;
   for (const commit of pageHistory) {
     const change = commit.changes.find((c) => c.path === path);
@@ -134,7 +134,7 @@ function ordered(): { page: DocsPage; parents: Folder[] }[] {
   };
   visit(source.getPageTree().children, []);
   // Pages left out of every meta.json still get their files.
-  for (const page of source.getPages()) if (!seen.has(page.url)) out.push({ page, parents: [] });
+  for (const page of englishPages()) if (!seen.has(page.url)) out.push({ page, parents: [] });
   return out;
 }
 

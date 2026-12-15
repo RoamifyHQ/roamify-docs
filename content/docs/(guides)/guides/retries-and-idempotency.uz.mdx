@@ -1,0 +1,52 @@
+---
+title: "Qayta urinishlar va idempotentlik"
+description: "Roamify API soʻrovlarini xavfsiz qayta yuboring: qaysi xatolar vaqtinchalik, referenceId takroriy buyurtmalar va vaucherlarning oldini qanday oladi va nega sugʻurta soʻrovlarini koʻr-koʻrona qayta yubormaslik kerak."
+---
+
+Tarmoq chaqiruvlari muvaffaqiyatsiz boʻlishi mumkin, vaqti tugagan soʻrov esa aslida muvaffaqiyatli bajarilgan boʻlishi mumkin. Bu qoʻllanma Roamify API soʻrovlarini takroriy buyurtma, vaucherlar toʻplami yoki sugʻurta polisi yaratmasdan qanday qayta yuborishni koʻrsatadi.
+
+## Faqat vaqtinchalik xatolarda qayta urining [#retry-only-temporary-errors]
+
+`429`, `500` va `503` javoblarida eksponensial kechikish bilan qayta urining, ular davom etsa, qoʻllab-quvvatlash xizmatiga murojaat qiling. `400`, `404` va `422` soʻrovdagi muammoni bildiradi, shuning uchun soʻrovni takrorlash oʻrniga uni tuzating. Qayta urinishdan oldin `409` ni oʻqing: u resurs allaqachon soʻrovingizga zid holatda ekanini bildiradi, koʻpincha bunga avvalgi urinish muvaffaqiyatli boʻlgani sabab boʻladi. Toʻliq roʻyxat [API xatolari](/errors#which-errors-to-retry) sahifasida.
+
+## referenceIdʼdan foydalaning [#use-a-referenceid]
+
+Buyurtmalar va vaucherlar toʻplamlari ixtiyoriy ravishda oʻzingizning `referenceId` qiymatingizni qabul qiladi. Uni har safar yuboring. API bir xil `referenceId` bilan yuborilgan ikkinchi soʻrovni `409` bilan rad etadi, shuning uchun qayta urinish takroriy yozuv yarata olmaydi va siz birinchi urinish nima yaratganini qidirib topishingiz mumkin.
+
+Yaratish soʻrovining vaqti tugaganda yoki u `5xx` bilan muvaffaqiyatsiz boʻlganda, uni qayta yuborishdan oldin `referenceId` boʻyicha qidiring:
+
+```mermaid
+flowchart TD
+    A["Yaratish soʻrovining vaqti tugadi yoki 5xx bilan muvaffaqiyatsiz boʻldi"] --> B["referenceId boʻyicha qidiring"]
+    B -->|"Topildi"| C["Birinchi urinish yaratgan natijadan foydalaning"]
+    B -->|"Topilmadi"| D["Oʻsha referenceId bilan qayta yuboring"]
+```
+
+- **eSIM buyurtmalari** (`POST /api/esim/order`, `POST /api/esim/order/instant` va `POST /api/esim/order/topup`): `referenceId` barcha buyurtmalaringiz, jumladan sugʻurta buyurtmalari orasida noyob boʻlishi kerak. Takroriy soʻrov `409` "Order with the same referenceId already exists" qaytaradi. Buyurtmani `GET /api/esim/order?referenceId=...` orqali qidiring. [Buyurtmalar](/esims/orders) sahifasiga qarang.
+- **Sugʻurta buyurtmalari** (`POST /api/insurance/order`): xuddi shu qoida amal qiladi va takroriy soʻrov `409` qaytaradi. [Sugʻurta buyurtmalari](/insurance/orders) sahifasiga qarang.
+- **Vaucherlar** (`POST /api/esim/vouchers`): `referenceId` siz yuborilgan soʻrov idempotent emas va qayta urinish butunlay ikkinchi toʻplamni yaratadi. `referenceId` bilan esa allaqachon yaratilgan toʻplamni takrorlash `409` qaytaradi va siz oʻsha toʻplamni `GET /api/esim/vouchers?referenceId=...` orqali olishingiz mumkin. [Vaucherlar](/esims/vouchers) sahifasiga qarang.
+
+### Tezkor buyurtmalar [#instant-orders]
+
+`POST /api/esim/order/instant` buyurtmani yaratadi, soʻng uning eSIMlarini oʻsha chaqiruvning oʻzida yaratadi, bu biroz vaqt olishi mumkin. Mijoz tomonidagi kutish vaqtini kamida 60 soniya qilib belgilang.
+
+Agar chaqiruv vaqti tugasa, qayta urinishdan oldin buyurtmani `referenceId` boʻyicha qidiring. Agar buyurtma mavjud boʻlsa, qayta buyurtma bermang: har bir elementning `esimId` qiymatini oʻqing, eSIMni `GET /api/esim?esimId=...` orqali oling va hali tayyor boʻlmagan har qanday eSIMni [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) orqali yarating.
+
+Xuddi shu holat tezkor buyurtma `recovery` obyekti bilan `400` qaytarganda ham amal qiladi, bu paket sayohat sanasini talab qilganda sodir boʻladi. Buyurtma yaratilgan, shuning uchun qayta buyurtma bermang. Uni `POST /api/esim/apply` va `startDate` bilan yakunlang, `recovery` dagi `referenceId` ni uzating. Agar `referenceId` yubormagan boʻlsangiz, `esimId` qiymatlarini `GET /api/esim/order?orderId=...` orqali oling va har biriga apply soʻrovini yuboring.
+
+## Sugʻurta polisini rasmiylashtirish idempotent emas [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` polisni rasmiylashtiradi. Allaqachon `ISSUED`, `ACTIVE` yoki `EXPIRED` holatidagi polisga apply soʻrovi `409` qaytaradi, shuning uchun uni koʻr-koʻrona qayta yubormang. Buning oʻrniga xabarni oʻqing:
+
+- **"currently being issued"**: polis hujjati tayyor boʻlguncha `GET /api/insurance/policy?policyId=...` ni muntazam soʻrab turing.
+- **"already been issued"**: polis mavjud va unga qayta apply qilib boʻlmaydi.
+
+`502` rasmiylashtirish muvaffaqiyatsiz boʻlganini bildiradi. Qayta apply qilishdan oldin polisni `GET /api/insurance/policy` orqali tekshiring va xabarga amal qiling: keyinroq qayta urinib koʻring yoki sayohatchi maʼlumotlarini tuzating. [Sugʻurta polislari](/insurance/policies) sahifasiga qarang.
+
+## Pul qaytarish soʻrovlari [#refund-requests]
+
+eSIM bir vaqtda faqat bitta ochiq pul qaytarish soʻroviga ega boʻlishi mumkin. Bitta soʻrov `PENDING` yoki `PROCESSING` holatida boʻlganda yuborilgan ikkinchi soʻrov ochiq soʻrovning `refundId` qiymati bilan `409` qaytaradi, shuning uchun qayta urinish takroriy soʻrov yarata olmaydi. Ommaviy soʻrovda takrorlangan `iccid` yoki `esimId` `DUPLICATE` sifatida qaytadi va faqat birinchi yozuv saqlanadi. [Pul qaytarish](/esims/refunds) sahifasiga qarang.
+
+## Webhooklar takrorlanishi mumkin [#webhooks-can-repeat]
+
+Roamify bitta webhookni bir necha marta yetkazishi mumkin, shuning uchun ishlov beruvchingizni ikki marta ishga tushirilganda ham xavfsiz qiling. Agar endpointingiz 3 soniya ichida `200 OK` bilan javob bermasa, Roamify webhookni ortib boruvchi oraliqlar bilan 3 martagacha qayta yuboradi ([Webhookni tekshirish](/webhooks/verification) sahifasiga qarang). Pul qaytarish hodisasi bir xil hodisaning har bir yetkazilishida bir xil boʻlgan barqaror `event_id` ga ega, shuning uchun allaqachon qayta ishlangan hodisalarni tashlab yuborishingiz mumkin. [Pul qaytarish hodisasi](/webhooks/types/refund#handling-duplicates) sahifasiga qarang.

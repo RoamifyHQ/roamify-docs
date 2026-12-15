@@ -1,0 +1,87 @@
+---
+title: "Cara menjual eSIM dalam aplikasi anda"
+sidebarTitle: "Jual eSIM dalam aplikasi anda"
+description: "Panduan langkah demi langkah untuk menjual eSIM perjalanan dalam aplikasi anda dengan Roamify API: cari pakej, buat pesanan, jana profil, kongsikannya dan jejak penggunaan."
+---
+
+Panduan ini membawa anda melalui laluan terpendek daripada token akses kepada eSIM yang boleh dipasang oleh pelanggan anda. Ia menggunakan endpoint yang sama seperti halaman rujukan, jadi ikuti pautan untuk setiap medan dan respons.
+
+```mermaid
+sequenceDiagram
+    participant App as Aplikasi anda
+    participant API as Roamify API
+    participant C as Pelanggan
+    App->>API: GET /api/esim/packages
+    API-->>App: Pakej
+    App->>API: POST /api/esim/order
+    API-->>App: Pesanan dengan satu esimId bagi setiap eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Profil eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: Pautan pemasangan dan kod akses
+    App->>C: Hantar pautan pemasangan
+    API--)App: Webhook untuk status dan penggunaan
+```
+
+## Sebelum anda bermula [#before-you-start]
+
+1. Daftar di [Roamify Partner Portal](https://partner.getroamify.com/sign-up) dan salin token akses anda daripada **API Keys** (Partner Portal memanggilnya API Key).
+2. Bina dengan persekitaran development, `https://api-dev.getroamify.com`. Tukar kepada `https://api.getroamify.com` apabila anda mula beroperasi.
+3. Hantar `Authorization: Bearer <token>` pada setiap permintaan. Lihat [Pengesahan](/authentication).
+
+## 1. Cari pakej [#1-find-the-package]
+
+Panggil [`GET /api/esim/countries`](/esims/countries) untuk menyenaraikan destinasi yang boleh anda jual. Kemudian buat pertanyaan [`GET /api/esim/packages`](/esims/packages), dengan menghantar `name` yang dipulangkan sebagai `country` atau `code` yang dipulangkan sebagai `countryCode`.
+
+Pakej dinomborkan: hantar `page` dan `pageSize`, dan lelar apabila anda memerlukan katalog penuh. Anda juga boleh menapis mengikut `geography`, `days`, `gbs` dan `isUnlimited`. Simpan `packageId` bagi pakej yang dipilih oleh pelanggan anda.
+
+Untuk memaparkan harga dalam mata wang pelanggan anda, gunakan [API kadar pertukaran](/exchange-rates/overview).
+
+## 2. Buat pesanan [#2-place-the-order]
+
+Anda boleh membuat pesanan dengan dua cara. Kedua-duanya menerima tatasusunan `items` bagi `{ packageId, quantity }` dan `referenceId` pilihan milik anda sendiri.
+
+| | Pesan, kemudian apply | Pesanan segera |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, kemudian `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Panggilan | Dua | Satu: respons sudah mengandungi eSIM |
+| Gunakannya apabila | Anda mahu menjana eSIM kemudian, atau pakej memerlukan tarikh perjalanan | Anda mahukan eSIM dengan segera |
+| Nota | Memulangkan `esimId` bagi setiap eSIM, yang anda hantar ke `/apply` | Tetapkan tamat masa klien sekurang-kurangnya 60 saat, kerana masa pemenuhan berbeza mengikut apa yang anda pesan |
+
+Pesanan dibayar daripada baki rakan kongsi anda. Semaknya dengan [`GET /api/balance`](/esims/balance), atau langgan [webhook baki rakan kongsi](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Hantar `referenceId` bersama setiap pesanan. Ia mesti unik merentasi semua pesanan anda (pengulangan memulangkan `409`), dan anda boleh mencari pesanan dengan `GET /api/esim/order?referenceId=...`. Jika permintaan tamat masa, cari pesanan sebelum anda menghantarnya semula. Lihat [Cubaan semula dan idempotensi](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Jana profil eSIM [#3-generate-the-esim-profile]
+
+Langkau langkah ini jika anda menggunakan pesanan segera.
+
+Jika tidak, panggil [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) dengan `esimId` daripada item pesanan, atau dengan `referenceId` pesanan untuk menjana semua eSIM-nya sekali gus. Respons mengandungi profil eSIM.
+
+Jika pakej memerlukan tarikh perjalanan (`requirements.travelDate` ialah `true`), hantar juga `startDate` sebagai `YYYY-MM-DD`. Pesanan segera tidak boleh menerima `startDate`, jadi gunakan kaedah pesan-kemudian-apply untuk pakej ini. Jika anda tetap membuat pesanan segera bagi pakej sedemikian, pesanan masih dicipta: respons `400` membawa objek `recovery` dengan `orderId` dan `referenceId`, dan anda menyelesaikannya dengan `POST /api/esim/apply`.
+
+## 4. Berikan eSIM kepada pelanggan [#4-give-the-customer-the-esim]
+
+Cipta pautan pemasangan dengan [`POST /api/esim/link`](/esims/esims-link) dan hantarkannya kepada pelanggan anda. Respons termasuk pautan, kod akses dan URL perkongsian WhatsApp yang sedia digunakan.
+
+Untuk menyemak sama ada telefon pelanggan anda menyokong eSIM, gunakan [`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. Jejak penggunaan dan tambah nilai [#5-track-usage-and-top-up]
+
+Baca baki data dengan `GET /api/esim/usage?iccid=...`, dan pecahan harian dengan `GET /api/esim/usage/details?iccid=...`. Lihat [eSIM](/esims/esims).
+
+Apabila pelanggan anda memerlukan lebih banyak data, ikuti [aliran tambah nilai](/esims/topup-flow). Tambah nilai hanya berfungsi untuk eSIM yang menyokongnya (`withTopUp` ialah `true`).
+
+## 6. Dengar acara [#6-listen-for-events]
+
+Daripada membuat tinjauan, konfigurasikan URL webhook dan biarkan Roamify memberitahu anda. Roamify menghantar acara bertandatangan untuk [status eSIM](/webhooks/types/esim-status), [penggunaan eSIM](/webhooks/types/esim-usage), [baki rakan kongsi](/webhooks/types/partner-balance), [pesanan afiliasi](/webhooks/types/affiliate-orders) dan [bayaran balik](/webhooks/types/refund). Lihat [Webhook](/webhooks/overview).
+
+Sahkan setiap permintaan dengan header `X-Roamify-Signature` (HMAC-SHA256), dan jawab `200 OK` dalam masa 3 saat. Lihat [Pengesahan webhook](/webhooks/verification).
+
+## Jika berlaku masalah [#if-something-goes-wrong]
+
+- Cari status dan mesej dalam [Ralat API](/errors).
+- Jika pelanggan anda tidak dapat menggunakan eSIM, failkan [permintaan bayaran balik](/esims/refunds). Sokongan Roamify menyemaknya, dan bayaran balik hanya berlaku selepas kelulusan.
+- Untuk perkara lain, e-mel [support@getroamify.com](mailto:support@getroamify.com) atau lihat [Soalan Lazim](/faq).

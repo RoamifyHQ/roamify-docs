@@ -1,0 +1,520 @@
+---
+title: "eSIM API: שוברים"
+sidebarTitle: "שוברים"
+description: "הנפקת אצוות של קודי שובר למימוש, שכל אחד מהם מעניק eSIM אחד למי שמממש אותו. זמין לשותפים נבחרים ומופעל לכל אסימון גישה בנפרד."
+---
+
+השתמשו בשוברים כשאתם רוצים לחלק כרטיסי eSIM בלי לדעת מי ישתמש בהם. אתם מנפיקים אצווה של קודים, מחלקים אותם בכל דרך שתרצו, וכל קוד הופך ל-eSIM אחד עבור מי שמממש אותו.
+
+<Callout type="idea">
+נסו את הבקשות האלה בזמן אמת בתיעוד ה-API, עם אסימון הגישה שלכם:
+
+- [יצירת שוברים](/api-reference/vouchers/create-vouchers/)
+- [קבלת שוברים](/api-reference/vouchers/list-vouchers/)
+- [קבלת שובר](/api-reference/vouchers/get-voucher/)
+- [קבלת שובר לפי קוד](/api-reference/vouchers/get-voucher-by-code/)
+- [ביטול שובר](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**לשותפים נבחרים בלבד.** נקודות הקצה של השוברים אינן חלק מה-API הרגיל לשותפים. Roamify מפעילה אותן לכל אסימון גישה בנפרד (ב-Partner Portal הוא נקרא API Key), יחד עם רשימת היתרים של החבילות המדויקות שעבורן האסימון רשאי להנפיק שוברים. אם התכונה אינה מופעלת באסימון שלכם, כל נקודת קצה בעמוד זה מחזירה `403`. פנו אל [support@getroamify.com](mailto:support@getroamify.com) כדי להפעיל אותה.
+</Callout>
+
+## איך שוברים עובדים [#how-vouchers-work]
+שובר הוא קוד למימוש ששווה eSIM אחד. בניגוד ל[הזמנה](/esims/orders), שובר אינו משויך לנוסע בעת יצירתו. אתם מנפיקים אצווה, מחלקים את הקודים (כרטיסי מתנה, קמפיינים, צ'ק-אין במלון, מחוות של שירות לקוחות), ומי שמממש קוד מקבל את ה-eSIM.
+
+Roamify יוצרת את ה-eSIM שמאחורי כל שובר בעת ההנפקה, ולכן אצווה מוגבלת ל-10 שוברים. לכל שובר יש `code` ו-`redeemUrl` בתבנית `https://www.getroamify.com/voucher/{code}`. מסרו ללקוח שלכם את הקוד אם הוא יקליד אותו, או את כתובת ה-URL אם אתם שולחים קישור.
+
+```mermaid
+sequenceDiagram
+    participant App as האפליקציה שלכם
+    participant R as Roamify
+    participant C as לקוח
+    App->>R: POST /api/esim/vouchers
+    R-->>App: שוברים עם code ו-redeemUrl
+    App->>C: שליחת ה-code או ה-redeemUrl
+    C->>R: מימוש באתר Roamify
+    Note over R: סטטוס השובר הופך ל-REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: השובר עם הסטטוס הנוכחי שלו
+```
+
+## דרישות גישה [#access-requirements]
+שתי בדיקות מתבצעות על בקשות שוברים, ושתיהן קשורות לאסימון הגישה שלכם:
+
+| בדיקה | חלה על | שגיאה כשהיא נכשלת |
+| --- | --- | --- |
+| תכונת השוברים מופעלת באסימון שלכם | כל נקודת קצה של שוברים | `403` Voucher creation is not enabled for this API key |
+| ה-`packageId` נמצא ברשימת ההיתרים של האסימון שלכם | [יצירת שוברים](#create-vouchers) בלבד | `403` This packageId is not allowed for voucher creation with this API key |
+
+רשימת ההיתרים מעניקה גישה; היא אינה מסננת. אסימון שאין ברשימה שלו חבילות אינו יכול להנפיק דבר. אתם מסכמים עם Roamify על החבילות המותרות בעת הפעלת התכונה. ה-API אינו מחזיר את הרשימה, לכן שמרו עותק שלה אצלכם.
+
+## יצירת שוברים [#create-vouchers]
+מנפיקה אצווה של שוברים עבור חבילה אחת.
+
+`POST /api/esim/vouchers`. דורשת את אסימון הגישה שלכם.
+
+| שדה בגוף הבקשה | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `packageId` | `string` | כן | חבילת ה-eSIM שעבורה מנפיקים שוברים. חייבת להופיע ברשימת ההיתרים של האסימון שלכם. |
+| `quantity` | `integer` | לא | כמה שוברים להנפיק, מ-`1` עד `10`. ברירת המחדל היא `1`. |
+| `referenceId` | `string` | לא | המזהה שלכם עבור האצווה. אסור שיהיה ריק, ואסור שיהיה זהה לזה של אצווה קודמת. |
+| `notes` | `string` | לא | הערת טקסט חופשי שנשמרת בכל שובר באצווה. יכולה להיות מחרוזת ריקה. |
+
+<Callout type="warn">
+**שלחו תמיד `referenceId`.** יצירת שוברים אינה אידמפוטנטית כשלעצמה: בקשה שנשלחת שוב ללא `referenceId` מנפיקה אצווה שנייה. עם `referenceId`, חזרה על אצווה שכבר עברה מחזירה `409`, ותוכלו לאחזר את השוברים שנוצרו באמצעות [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### בקשה לדוגמה [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### תגובה לדוגמה [#sample-response]
+בקשה מוצלחת מחזירה `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### שדות התגובה [#response-fields]
+
+| שדה | סוג | תיאור |
+| --- | --- | --- |
+| `referenceId` | `string` | ה-`referenceId` ששלחתם, או מחרוזת ריקה אם לא שלחתם. |
+| `requestedQuantity` | `integer` | כמה שוברים ביקשתם. |
+| `quantity` | `integer` | כמה שוברים נוצרו בפועל. |
+| `vouchers` | `array` | השוברים שנוצרו. ראו [אובייקט השובר](#the-voucher-object). |
+
+<Callout type="warn">
+אצווה מתפרסת על פני כמה הזמנות eSIM, ולכן `quantity` עשוי להיות נמוך מ-`requestedQuantity` אם האצווה נעצרה באמצע. השוו בין השניים בכל תגובה. אל תשלחו שוב את אותה בקשה כדי להשלים את ההפרש: השוברים שנוצרו כבר שייכים לכם, ותוכלו לאחזר אותם לפי `referenceId`. הנפיקו את החוסר כאצווה חדשה עם `referenceId` חדש.
+</Callout>
+
+### שגיאות [#errors]
+
+| סטטוס HTTP | הודעה |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## קבלת שוברים [#get-vouchers]
+מציגה את השוברים שלכם, מהחדש לישן, עם מסננים אופציונליים.
+
+`GET /api/esim/vouchers`. דורשת את אסימון הגישה שלכם.
+
+| פרמטר שאילתה | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | לא | החזרת השוברים שהונפקו תחת `referenceId` זה בלבד. |
+| `status` | `string` | לא | החזרת שוברים בסטטוס הזה בלבד: `ACTIVE`, `REDEEMED` או `CANCELLED`, באותיות גדולות. ראו [סטטוסים של שובר](#voucher-statuses). |
+| `packageId` | `string` | לא | החזרת השוברים עבור חבילה זו בלבד. |
+| `limit` | `integer` | לא | המספר המרבי של שוברים להחזרה, לפחות `1`. |
+
+התוצאות ממוינות לפי `createdAt`, מהחדש לישן. `limit` מוחל לאחר המיון, ולכן הוא מחזיר את השוברים האחרונים. ללא `limit`, תקבלו כל שובר תואם.
+
+<Callout type="info">
+נקודת קצה זו אינה מחולקת לעמודים. אם אתם מנפיקים כמויות גדולות, סננו לפי `referenceId` כדי לקרוא אצווה אחת בכל פעם.
+</Callout>
+
+### בקשה לדוגמה [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### תגובה לדוגמה [#sample-response-1]
+`data.referenceId` מחזיר את ה-`referenceId` שלפיו סיננתם, או מחרוזת ריקה אם לא סיננתם לפיו.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### שגיאות [#errors-1]
+
+| סטטוס HTTP | הודעה |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## קבלת שובר [#get-voucher]
+מחזירה שובר אחד לפי המזהה שלו.
+
+`GET /api/esim/voucher/{voucherId}`. דורשת את אסימון הגישה שלכם.
+
+| פרמטר נתיב | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | כן | ה-`id` של השובר. |
+
+### בקשה לדוגמה [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### תגובה לדוגמה [#sample-response-2]
+שובר זה כבר מומש, ולכן `redeemedAt` מוגדר.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### שגיאות [#errors-2]
+שובר ששייך לשותף אחר מחזיר `404`, ולא `403`.
+
+| סטטוס HTTP | הודעה |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## קבלת שובר לפי קוד [#get-voucher-by-code]
+מחזירה שובר אחד לפי הקוד שחילקתם. השתמשו בה כשלקוח פונה אליכם עם קוד בלבד.
+
+`GET /api/esim/voucher/code/{code}`. דורשת את אסימון הגישה שלכם.
+
+| פרמטר נתיב | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `code` | `string` | כן | קוד השובר. |
+
+Roamify מנרמלת את הקוד לפני ההתאמה: היא מסירה רווחים בקצוות, ממירה אותו לאותיות גדולות ומסירה כל תו שאינו אות או ספרה. כך `r7k2-m9qx-4b1d` ו-`R7K2M9QX4B1D` מאתרים את אותו שובר. לאחר הנרמול, הקוד חייב להכיל בדיוק **12 אותיות וספרות**; כל דבר אחר מחזיר `404`.
+
+### בקשה לדוגמה [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### תגובה לדוגמה [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### שגיאות [#errors-3]
+
+| סטטוס HTTP | הודעה |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## ביטול שובר [#revoke-voucher]
+מבטלת שובר ואת ה-eSIM שמאחוריו. השתמשו בה עבור קוד שנשלח בטעות, שדלף או שאינו נחוץ עוד.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. דורשת את אסימון הגישה שלכם. ללא גוף בקשה.
+
+| פרמטר נתיב | סוג | חובה | תיאור |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | כן | ה-`id` של השובר לביטול. |
+
+<Callout type="warn">
+הביטול הוא סופי: הוא מבטל גם את הקוד וגם את ה-eSIM שמאחוריו. אפשר לבטל רק שוברים במצב `ACTIVE`. שובר שלקוח כבר מימש אינו ניתן לביטול ומחזיר `409`.
+</Callout>
+
+### בקשה לדוגמה [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### תגובה לדוגמה [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### שגיאות [#errors-4]
+
+| סטטוס HTTP | הודעה |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## אובייקט השובר [#the-voucher-object]
+יצירת שוברים, קבלת שוברים, קבלת שובר וקבלת שובר לפי קוד מחזירות כולן שוברים במבנה הזה.
+
+| שדה | סוג | תיאור |
+| --- | --- | --- |
+| `id` | `string` | מזהה השובר. השתמשו בו עם [קבלת שובר](#get-voucher) ו[ביטול שובר](#revoke-voucher). |
+| `code` | `string` | הקוד בן 12 התווים שאתם מוסרים ללקוח שלכם. |
+| `redeemUrl` | `string` | קישור המימוש, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | סטטוס השובר. ראו [סטטוסים של שובר](#voucher-statuses). |
+| `referenceId` | `string` | ה-`referenceId` של האצווה, או מחרוזת ריקה. |
+| `packageId` | `string` | חבילת ה-eSIM שהשובר שווה. |
+| `package` | `string` | שם התצוגה של החבילה, לדוגמה `1 GB - 365 Days`. |
+| `destination` | `string` | המדינה או האזור שהחבילה מכסה. |
+| `price` | `number` | מחיר החבילה. |
+| `currency` | `string` | המטבע של `price`. תמיד `USD`. |
+| `esimId` | `string` | המזהה של ה-eSIM שמאחורי השובר. |
+| `orderId` | `string` | המזהה של ההזמנה שתחתיה נוצר ה-eSIM. |
+| `notes` | `string` | ההערה ששמרתם באצווה, או מחרוזת ריקה. |
+| `redeemedAt` | `number \| null` | חותמת זמן Unix של המימוש, או `null` אם עדיין לא מומש. |
+| `createdAt` | `number` | חותמת זמן Unix של מועד יצירת השובר. |
+| `updatedAt` | `number` | חותמת זמן Unix של השינוי האחרון בשובר. |
+
+## סטטוסים של שובר [#voucher-statuses]
+
+| סטטוס | משמעות |
+| --- | --- |
+| `ACTIVE` | הונפק ועדיין לא נתבע. אפשר לממש את הקוד, ואפשר לבטל את השובר. |
+| `REDEEMED` | לקוח תבע את השובר. `redeemedAt` מוגדר, ולא ניתן עוד לבטל אותו. |
+| `CANCELLED` | ביטלתם את השובר. הקוד וה-eSIM שמאחוריו אינם פועלים עוד. |

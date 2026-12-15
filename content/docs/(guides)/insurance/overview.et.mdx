@@ -1,0 +1,276 @@
+---
+title: "Kindlustuse API ülevaade"
+sidebarTitle: "Ülevaade"
+description: "Kuidas Roamify Insurance API töötab: sirvige kindlustustooteid, reserveerige poliisid tellimusega ja väljastage seejärel iga poliis nimelisele reisijale."
+---
+
+Insurance API võimaldab teil müüa reisikindlustust koos eSIM-idega. Lugege esmalt seda lehte: see selgitab, mille poolest kindlustus eSIM-idest erineb, ja juhatab läbi kogu integratsiooni alates paketi leidmisest kuni kliendile poliisi saatmiseni.
+
+<Callout type="warn">
+**Sobivus: ainult Saudi Araabia kodanikud ja elanikud.** Kindlustuspakette võite müüa ainult reisijatele, kes on Saudi Araabia kodanikud või elanikud. Roamify päringukontrollid on leebemad kui kindlustusandja omad, seega võib mittesobiv reisija läbida valideerimise lõpp-punktis `POST /api/insurance/apply` ja ikkagi poliisi väljastamisel tagasi lükatud saada.
+</Callout>
+
+## Mida Insurance API hõlmab [#roamify-insurance-overview]
+
+<Cards>
+<Card title="Riigid" href="/insurance/countries">Loetlege riigid, mida kindlustuskataloog katab.</Card>
+<Card title="Paketid" href="/insurance/packages">Sirvige kindlustustooteid ja reisija andmeid, mida igaüks neist vajab.</Card>
+<Card title="Tellimused" href="/insurance/orders">Reserveerige poliise ja jälgige oma kindlustustellimusi.</Card>
+<Card title="Poliisid" href="/insurance/policies">Väljastage reserveeritud poliis reisijale ja kontrollige selle olekut.</Card>
+</Cards>
+
+## Mille poolest kindlustus eSIM-idest erineb [#how-insurance-differs-from-esims]
+Kui olete eSIM API juba integreerinud, töötavad kolm asja teisiti:
+
+1. **Tellimine ja väljastamine on eraldi sammud.** `POST /api/insurance/order` reserveerib ühe poliisi iga `quantity` ühiku kohta ja tagastab igaühe jaoks väärtuse `policyId`. Poliis väljastatakse alles siis, kui kutsute välja `POST /api/insurance/apply` koos reisija andmetega.
+2. **Kogute reisija andmed enne väljastamist.** Igal paketil on objekt `requirements`, mis loetleb reisija väljad, mida peate koguma. Vt [Poliisid](/insurance/policies).
+3. **Kaks kataloogi ei segune.** Iga kindlustuse `packageId` algab eesliitega `insurance-`. Kindlustuspakette ei saa tellida lõpp-punkti `POST /api/esim/order` kaudu ega eSIM-i pakette lõpp-punkti `POST /api/insurance/order` kaudu.
+
+## Voog ülevaatlikult [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as Teie rakendus
+    participant R as Roamify
+    participant T as Reisija
+    App->>R: GET /api/insurance/packages
+    R-->>App: Paketid, igaüks koos oma nõuetega
+    App->>T: Kogu nõutud reisija andmed
+    App->>R: POST /api/insurance/order
+    R-->>App: Tellimus, iga poliisi kohta üks policyId
+    App->>R: POST /api/insurance/apply
+    R-->>App: Väljastatud poliis koos policyLinkiga
+    App->>T: Saada policyLink
+```
+
+## Integratsiooni sammud [#recommended-steps-to-use-insurance-api]
+Iga samm viitab oma viitelehele, kus on päringu ja vastuse täielikud skeemid.
+
+### 1. Hankige juurdepääsuluba [#step-1-authentication]
+Iga päring peale riikide loendi vajab teie juurdepääsuluba. Hankige see [Partner Portalist](https://partner.getroamify.com/sign-in), kus seda nimetatakse API võtmeks (API Key). Kui teil pole kontot, [registreeruge](https://partner.getroamify.com/sign-up) või võtke ühendust aadressil [support@getroamify.com](mailto:support@getroamify.com).
+
+Saatke luba Bearer-loana päises `Authorization`. Vt [Autentimine](/authentication).
+
+### 2. Loetlege toetatud riigid [#step-2-get-supported-countries]
+Kutsuge välja `GET /api/insurance/countries`, et näha, milliseid riike kindlustuskataloog katab. See lõpp-punkt ei nõua juurdepääsuluba.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Täielikku viidet vt lehelt [Riigid](/insurance/countries).
+
+### 3. Leidke pakett [#step-3-get-insurance-packages]
+Kutsuge välja `GET /api/insurance/packages`, et loetleda kindlustuspaketid. Riigi järgi filtreerimiseks kasutage 2. sammu väärtust: riigi väärtust `name` parameetrina `country` või selle väärtust `code` parameetrina `countryCode`. Samuti saate filtreerida parameetritega `geography`, `day` ja `packageId`.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+Lugege läbi selle paketi objekt `requirements`, mida kavatsete müüa. See näitab, milliseid reisija andmeid peate koguma, enne kui saate 5. sammus poliisi väljastada.
+</Callout>
+
+Täielikku viidet vt lehelt [Paketid](/insurance/packages).
+
+### 4. Reserveerige poliisid tellimusega [#step-4-submit-an-insurance-order]
+Poliiside reserveerimiseks kutsuge välja `POST /api/insurance/order`. Tellimuse summa arvatakse maha teie partneri saldost.
+
+| Sisu väli | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `items` | `array` | Jah | Tellitavad paketid, vähemalt üks element. |
+| `items[].packageId` | `string` | Jah | Kindlustuspaketi ID. Peab algama eesliitega `insurance-`. |
+| `items[].quantity` | `integer` | Jah | Mitu poliisi selle paketi jaoks reserveerida, vähemalt `1`. Tellimuses võib olla kokku kuni 5 poliisi. |
+| `referenceId` | `string` | Ei | Teie enda viide tellimusele. Ei tohi kattuda ühegi teie varasema tellimusega. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Vastuses on iga reserveeritud poliisi kohta üks element, igaühel oma `policyId`. Kui `quantity` on `2`, tagastatakse kaks elementi kahe erineva väärtusega `policyId`. Täielikku viidet vt lehelt [Tellimused](/insurance/orders).
+
+### 5. Väljastage iga poliis [#step-5-apply-insurance]
+Reserveeritud poliisil pole veel reisijat. Selle väljastamiseks kutsuge välja `POST /api/insurance/apply` 4. sammu väärtusega `policyId` ja reisija andmetega.
+
+| Sisu väli | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `policyId` | `string` | Jah | Reserveeritud poliisi ID. |
+| `startDate` | `string` | Jah | Kindlustuskaitse alguskuupäev, `DD/MM/YYYY`. |
+| `endDate` | `string` | Jah | Kindlustuskaitse lõppkuupäev, `DD/MM/YYYY`. |
+| `mobile` | `string` | Jah | Reisija mobiilinumber: 8 kuni 15 numbrit rahvusvahelises vormingus, ilma alguses oleva märgita `+`. |
+| `email` | `string` | Jah | Reisija e-posti aadress. |
+| `insurer` | `object` | Jah | Peamine kindlustatud reisija. `firstName`, `lastName` ja `nationality` on alati kohustuslikud. `dateOfBirth`, `idNumber` ja `passportNumber` on kohustuslikud, kui paketi `requirements` neid nõuab. |
+
+<Callout type="warn">
+Kindlustuskaitse ei saa alata täna. `startDate` peab olema vähemalt 1 päev tulevikus, `endDate` peab olema pärast kuupäeva `startDate` ja periood peab mahtuma paketiga kaetud päevade sisse.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Õnnestumise korral on vastus väljastatud poliis. Selle objekt `policy` sisaldab kindlustusandja poliisinumbrit `policyNo` ja väärtust `policyLink`, mille saate kliendile saata. Täielikku viidet vt lehelt [Poliisid](/insurance/policies), sealhulgas [milliseid reisija välju nõutakse](/insurance/policies#which-traveller-fields-are-required).
+
+### 6. Kontrollige poliisi [#step-6-get-policy]
+Poliisi praeguse oleku lugemiseks kutsuge välja `GET /api/insurance/policy` väärtusega `policyId`.
+
+<Callout type="info">
+Kui `POST /api/insurance/apply` tagastab `409` teatega, et poliisi alles väljastatakse, ärge kutsuge apply-päringut uuesti. Pärige korduvalt `GET /api/insurance/policy?policyId=...`, kuni `status` on `ISSUED`.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Täielikku viidet ja [poliiside olekute](/insurance/policies#policy-statuses) loendit vt lehelt [Poliisid](/insurance/policies).
+
+## Abi saamine [#the-end]
+Sellega on integratsioon valmis. Kui teil on küsimusi, võtke ühendust aadressil [support@getroamify.com](mailto:support@getroamify.com).

@@ -1,0 +1,119 @@
+---
+title: "ٹاپ اپ کا طریقہ"
+sidebarTitle: "ٹاپ اپ کا طریقہ"
+description: "اپنے کسٹمر کے پاس پہلے سے موجود eSIM میں ڈیٹا شامل کریں: چیک کریں کہ یہ ٹاپ اپس کو سپورٹ کرتا ہے، موافق پیکیج منتخب کریں، ٹاپ اپ آرڈر دیں اور اس کی تصدیق کریں۔"
+---
+
+<Callout type="idea">
+یہ درخواستیں API حوالہ میں اپنے ایکسیس ٹوکن کے ساتھ لائیو آزمائیں:
+
+- [eSIM کے موافق ٹاپ اپس حاصل کریں](/api-reference/esims/get-compatible-top-up-packages/)
+- [ٹاپ اپ آرڈر بنائیں](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+اس طریقے پر اس وقت عمل کریں جب کسی کسٹمر کے پاس پہلے سے Roamify eSIM ہو اور اسے مزید ڈیٹا یا مزید دن درکار ہوں۔ ٹاپ اپ موجودہ eSIM میں ایک پیکیج شامل کرتا ہے، اور eSIM کا ICCID وہی رہتا ہے۔
+
+## یہ طریقہ کب استعمال کریں [#when-to-use-this-flow]
+اسے اس وقت استعمال کریں جب یہ سب باتیں درست ہوں:
+
+- eSIM پروفائل بن چکا ہو۔ اگر نہیں تو پہلے [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) کو کال کریں۔
+- eSIM ٹاپ اپس کو سپورٹ کرتا ہو: `withTopUp` کی قدر `true` ہو۔ آپ یہ فروخت سے پہلے پیکیج پر، اور بعد میں eSIM پر دیکھ سکتے ہیں۔
+- آپ کو eSIM کا `iccid` معلوم ہو۔ یہ `/apply` اور [`GET /api/esim`](/esims/esims) کے رسپانس میں ہوتا ہے۔
+
+اگر eSIM ٹاپ اپس کو سپورٹ نہیں کرتا تو اس کے بجائے اپنے کسٹمر کو نیا eSIM فروخت کریں۔
+
+## طریقہ ایک نظر میں [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp is true?"}
+    B -- No --> X["Offer a new eSIM"]
+    B -- Yes --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Any packages?"}
+    D -- No --> X
+    D -- Yes --> E["POST /api/esim/order/topup"]
+    E --> F{"status is COMPLETED?"}
+    F -- Not yet --> G["Wait, then GET /api/esim/order"]
+    G --> F
+    F -- Yes --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## مرحلہ وار [#step-by-step-flow]
+
+### 1. چیک کریں کہ eSIM ٹاپ اپس کو سپورٹ کرتا ہے [#step-1-verify-esim-eligibility]
+`GET /api/esim?iccid=...` کو کال کریں اور چیک کریں کہ رسپانس میں `withTopUp` کی قدر `true` ہے۔ اگر یہ `false` ہو تو یہیں رک جائیں: اس eSIM کے لیے ٹاپ اپ آرڈر ناکام ہو جائے گا۔
+
+### 2. موافق ٹاپ اپ پیکیجز تلاش کریں [#step-2-find-compatible-top-up-packages]
+`GET /api/esim/topup/packages?iccid=...` کو کال کریں۔ یہ صرف وہ پیکیجز واپس کرتا ہے جو اس eSIM میں شامل کیے جا سکتے ہیں، `data` میں ایک array کی صورت میں۔ خالی array کا مطلب ہے کہ اس کے لیے کوئی ٹاپ اپ دستیاب نہیں۔
+
+| کوئری پیرامیٹر | قسم | لازمی | تفصیل |
+| --- | --- | --- | --- |
+| `iccid` | string | ہاں | eSIM کا ICCID۔ |
+| `days` | number | نہیں | صرف وہ پیکیجز جو بالکل اتنے دنوں کے لیے درست ہوں۔ |
+| `gbs` | number | نہیں | صرف وہ پیکیجز جن میں بالکل اتنا ڈیٹا ہو، GB میں۔ |
+| `isUnlimited` | boolean | نہیں | صرف لامحدود ڈیٹا والے پیکیجز کے لیے `true` بھیجیں۔ |
+| `packageId` | string | نہیں | صرف اس ID والا پیکیج۔ |
+
+اختیارات اپنے کسٹمر کو دکھائیں اور ان کا منتخب کردہ `packageId` محفوظ رکھیں۔ رسپانس فیلڈز کی تفصیل [eSIM کے موافق ٹاپ اپس حاصل کریں](/esims/esims#get-esim-compatible-top-ups) میں ہے۔
+
+### 3. ٹاپ اپ آرڈر دیں [#step-3-create-top-up-order]
+`POST /api/esim/order/topup` کو ان کے ساتھ کال کریں:
+
+| باڈی فیلڈ | قسم | لازمی | تفصیل |
+| --- | --- | --- | --- |
+| `iccid` | string | ہاں | جس eSIM کو ٹاپ اپ کرنا ہے اس کا ICCID۔ |
+| `packageId` | string | ہاں | وہ `packageId` جو آپ نے مرحلہ 2 میں منتخب کیا۔ |
+| `referenceId` | string | نہیں | اس آرڈر کے لیے آپ کی اپنی منفرد ID۔ پُرزور سفارش کی جاتی ہے۔ |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+آرڈر کی ادائیگی آپ کے [اکاؤنٹ بیلنس](/esims/balance) سے ہوتی ہے۔ مکمل رسپانس کے لیے [ٹاپ اپ آرڈر بنائیں](/esims/orders#create-top-up-order) دیکھیں۔
+
+### 4. آرڈر کے اسٹیٹس کی تصدیق کریں [#step-4-confirm-order-status]
+آرڈر رسپانس میں `status` چیک کریں۔ اگر یہ `COMPLETED` ہو تو مرحلہ 5 پر جائیں۔ ورنہ انتظار کریں اور `GET /api/esim/order?orderId=...` (یا `?referenceId=...`) کو اس وقت تک کال کریں جب تک یہ مکمل نہ ہو جائے، کالز کے درمیان وقفہ بڑھاتے ہوئے۔ [آرڈر اسٹیٹسز](/esims/orders#order-statuses) آرڈرز کے صفحے پر درج ہیں۔
+
+### 5. نئے الاؤنس کی تصدیق کریں [#step-5-confirm-updated-usage]
+ٹاپ اپ کے بعد eSIM کا ڈیٹا چیک کرنے کے لیے `GET /api/esim/usage?iccid=...` کو کال کریں، اور اپنے کسٹمر کو بتائیں کہ یہ تیار ہے۔ جن پیکیجز میں `withUsageCheck` کی قدر `false` ہو ان کے لیے یہ مرحلہ چھوڑ دیں، کیونکہ ان کا استعمال دستیاب نہیں ہوتا۔
+
+## خرابیوں سے نمٹنا [#error-handling]
+| HTTP | کب | کیا کریں |
+| --- | --- | --- |
+| `400` | کوئی لازمی فیلڈ جیسے `iccid` یا `packageId` موجود نہیں۔ | درخواست درست کریں۔ |
+| `401`, `403`, `404` | ایکسیس ٹوکن موجود نہیں، غیر فعال ہے، اسے یہ کال کرنے کی اجازت نہیں، یا پہچانا نہیں گیا۔ | دیکھیں [تصدیق](/authentication#response-and-error-handling)۔ |
+| `404` | آپ کے اکاؤنٹ میں اس ICCID والا کوئی eSIM موجود نہیں (پیغام: "eSIM not found...")۔ | ICCID چیک کریں۔ |
+| `409` | `referenceId` پہلے استعمال ہو چکی ہے، یا آپ کا بیلنس آرڈر کے لیے کافی نہیں۔ | اگر `referenceId` استعمال ہو چکی ہے تو آرڈر پہلے سے موجود ہے: دوبارہ آرڈر دینے کے بجائے اسے تلاش کریں۔ اگر بیلنس کم ہے تو فنڈز شامل کریں۔ |
+| `500` | eSIM ٹاپ اپس کو سپورٹ نہیں کرتا (پیغام: "eSIM topup is unavailable for this eSIM...")۔ | دوبارہ کوشش نہ کریں۔ نیا eSIM پیش کریں۔ |
+| `500` | کوئی اور اندرونی خرابی۔ | آرڈر دوبارہ بھیجنے سے پہلے اسے `referenceId` سے تلاش کریں تاکہ آپ ٹاپ اپ دو بار نہ خریدیں۔ پھر backoff کے ساتھ دوبارہ کوشش کریں۔ |
+
+دیکھیں [API خرابیاں](/errors) اور [دوبارہ کوششیں اور idempotency](/guides/retries-and-idempotency)۔
+
+## متعلقہ اینڈپوائنٹس [#related-endpoints]
+- [eSIMs کا انتظام](/esims/esims): کوئی eSIM تلاش کریں، استعمال چیک کریں اور موافق ٹاپ اپس کی فہرست دیکھیں۔
+- [آرڈرز](/esims/orders): ٹاپ اپ آرڈرز دیں اور تلاش کریں۔
+- [eSIM API کا جائزہ](/esims/overview): انٹیگریشن کا مکمل طریقہ۔

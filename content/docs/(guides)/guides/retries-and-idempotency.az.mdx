@@ -1,0 +1,52 @@
+---
+title: "Təkrar cəhdlər və idempotentlik"
+description: "Roamify API sorğularını təhlükəsiz təkrarlayın: hansı xətalar müvəqqətidir, referenceId təkrar sifarişlərin və vauçerlərin qarşısını necə alır və sığortanı niyə kor-koranə təkrarlamamaq lazımdır."
+---
+
+Şəbəkə çağırışları uğursuz olur və vaxtı bitmiş sorğu əslində uğurlu ola bilər. Bu bələdçi Roamify API sorğularını təkrar sifariş, vauçer partiyası və ya sığorta polisi yaratmadan necə təkrarlamağı göstərir.
+
+## Yalnız müvəqqəti xətalarda təkrar cəhd edin [#retry-only-temporary-errors]
+
+`429`, `500` və `503` cavablarında eksponensial gecikmə (backoff) ilə təkrar cəhd edin və problem davam edərsə dəstəklə əlaqə saxlayın. `400`, `404` və `422` sorğunun özündəki problemi təsvir edir, ona görə də sorğunu təkrarlamaq əvəzinə onu düzəldin. Təkrar cəhd etməzdən əvvəl `409` cavabını oxuyun: bu, resursun artıq sorğunuzla ziddiyyət təşkil edən vəziyyətdə olduğunu bildirir, çox vaxt əvvəlki cəhd uğurlu olduğuna görə. Tam siyahı [API xətaları](/errors#which-errors-to-retry) səhifəsindədir.
+
+## referenceId istifadə edin [#use-a-referenceid]
+
+Sifarişlər və vauçer partiyaları sizin öz məcburi olmayan `referenceId` dəyərinizi qəbul edir. Onu hər dəfə göndərin. API eyni `referenceId` ilə ikinci sorğunu `409` ilə rədd edir, beləliklə təkrar cəhd dublikat yarada bilmir və siz birinci cəhdin nə yaratdığını axtara bilərsiniz.
+
+Yaratma sorğusunun vaxtı bitdikdə və ya `5xx` ilə uğursuz olduqda onu yenidən göndərməzdən əvvəl `referenceId` üzrə axtarın:
+
+```mermaid
+flowchart TD
+    A["Yaratma sorğusunun vaxtı bitir və ya 5xx ilə uğursuz olur"] --> B["Onu referenceId üzrə axtarın"]
+    B -->|"Tapıldı"| C["Birinci cəhdin yaratdığından istifadə edin"]
+    B -->|"Tapılmadı"| D["Onu eyni referenceId ilə yenidən göndərin"]
+```
+
+- **eSIM sifarişləri** (`POST /api/esim/order`, `POST /api/esim/order/instant` və `POST /api/esim/order/topup`): `referenceId` sığorta sifarişləri də daxil olmaqla bütün sifarişləriniz arasında unikal olmalıdır. Təkrar sorğu `409` "Order with the same referenceId already exists" qaytarır. Sifarişi `GET /api/esim/order?referenceId=...` ilə axtarın. [Sifarişlər](/esims/orders) səhifəsinə baxın.
+- **Sığorta sifarişləri** (`POST /api/insurance/order`): eyni qayda tətbiq olunur və təkrar sorğu `409` qaytarır. [Sığorta sifarişləri](/insurance/orders) səhifəsinə baxın.
+- **Vauçerlər** (`POST /api/esim/vouchers`): `referenceId` olmayan sorğu idempotent deyil və təkrar cəhd tamamilə ikinci partiya yaradır. `referenceId` ilə artıq yaradılmış partiyanın təkrarı `409` qaytarır və həmin partiyanı `GET /api/esim/vouchers?referenceId=...` ilə əldə edə bilərsiniz. [Vauçerlər](/esims/vouchers) səhifəsinə baxın.
+
+### Ani sifarişlər [#instant-orders]
+
+`POST /api/esim/order/instant` sifarişi yaradır, sonra isə eyni çağırışda onun eSIM-lərini yaradır; bu, bir qədər vaxt apara bilər. Müştəri tərəfində vaxt limitini ən azı 60 saniyə təyin edin.
+
+Çağırışın vaxtı bitərsə, təkrar cəhd etməzdən əvvəl sifarişi `referenceId` üzrə axtarın. Sifariş mövcuddursa, yenidən sifariş verməyin: hər elementin `esimId` dəyərini oxuyun, eSIM-i `GET /api/esim?esimId=...` ilə əldə edin və hələ hazır olmayan istənilən eSIM-i [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) ilə yaradın.
+
+Eyni qayda ani sifariş `recovery` obyekti ilə `400` cavabı verdikdə də tətbiq olunur; bu, paket səyahət tarixi tələb etdikdə baş verir. Sifariş yaradılıb, ona görə də yenidən sifariş verməyin. `recovery` daxilindəki `referenceId` dəyərini ötürərək onu `POST /api/esim/apply` və `startDate` ilə tamamlayın. `referenceId` göndərməmisinizsə, `esimId` dəyərlərini `GET /api/esim/order?orderId=...` ilə alın və hər birinə apply tətbiq edin.
+
+## Sığorta polisinin rəsmiləşdirilməsi idempotent deyil [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` polis rəsmiləşdirir. Artıq `ISSUED`, `ACTIVE` və ya `EXPIRED` statusunda olan polisə apply tətbiq etmək `409` qaytarır, ona görə də onu kor-koranə təkrarlamayın. Əvəzində mesajı oxuyun:
+
+- **"currently being issued"**: polis sənədi hazır olana qədər `GET /api/insurance/policy?policyId=...` sorğulayın.
+- **"already been issued"**: polis mövcuddur və ona yenidən apply tətbiq edilə bilməz.
+
+`502` rəsmiləşdirmənin uğursuz olduğunu bildirir. Yenidən apply tətbiq etməzdən əvvəl polisi `GET /api/insurance/policy` ilə yoxlayın və mesaja əməl edin: sonra yenidən cəhd edin və ya səyahətçi məlumatlarını düzəldin. [Sığorta polisləri](/insurance/policies) səhifəsinə baxın.
+
+## Geri ödəniş sorğuları [#refund-requests]
+
+eSIM-in eyni anda yalnız bir açıq geri ödəniş sorğusu ola bilər. Biri `PENDING` və ya `PROCESSING` statusunda olarkən ikinci sorğu açıq sorğunun `refundId` dəyəri ilə `409` qaytarır, beləliklə təkrar cəhd dublikat yarada bilmir. Toplu sorğuda təkrarlanan `iccid` və ya `esimId` `DUPLICATE` kimi qayıdır və yalnız birinci qeyd saxlanılır. [Geri ödənişlər](/esims/refunds) səhifəsinə baxın.
+
+## Webhook-lar təkrarlana bilər [#webhooks-can-repeat]
+
+Roamify eyni webhook-u bir dəfədən çox çatdıra bilər, ona görə də emal edicinizi iki dəfə işləməyə təhlükəsiz edin. Endpoint-iniz 3 saniyə ərzində `200 OK` cavabı verməzsə, Roamify webhook-u artan intervallarla 3 dəfəyə qədər təkrar göndərir ([Webhook yoxlaması](/webhooks/verification) səhifəsinə baxın). Geri ödəniş hadisəsinin eyni hadisənin hər çatdırılmasında eyni olan sabit `event_id` dəyəri var, beləliklə artıq emal etdiyiniz hadisələri ata bilərsiniz. [Geri ödəniş hadisəsi](/webhooks/types/refund#handling-duplicates) səhifəsinə baxın.

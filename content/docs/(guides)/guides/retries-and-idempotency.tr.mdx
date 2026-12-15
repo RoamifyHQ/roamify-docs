@@ -1,0 +1,52 @@
+---
+title: "Yeniden denemeler ve idempotency"
+description: "Roamify API isteklerini güvenle yeniden deneyin: hangi hatalar geçicidir, referenceId mükerrer sipariş ve kuponları nasıl önler ve sigorta neden körü körüne yeniden denenmemelidir."
+---
+
+Ağ çağrıları başarısız olabilir ve zaman aşımına uğrayan bir istek yine de başarılı olmuş olabilir. Bu kılavuz, Roamify API isteklerini mükerrer bir sipariş, kupon grubu veya sigorta poliçesi oluşturmadan nasıl yeniden deneyeceğinizi gösterir.
+
+## Yalnızca geçici hataları yeniden deneyin [#retry-only-temporary-errors]
+
+`429`, `500` ve `503` yanıtlarını üstel artan beklemeyle (exponential backoff) yeniden deneyin ve devam ederse destekle iletişime geçin. `400`, `404` ve `422` istekteki bir sorunu tanımlar; bu nedenle isteği tekrarlamak yerine düzeltin. Yeniden denemeden önce `409` yanıtını okuyun: kaynağın isteğinizle çakışan bir durumda olduğu anlamına gelir ve bu genellikle önceki bir denemenin başarılı olmasından kaynaklanır. Tam liste [API hataları](/errors#which-errors-to-retry) sayfasındadır.
+
+## Bir referenceId kullanın [#use-a-referenceid]
+
+Siparişler ve kupon grupları, size ait isteğe bağlı bir `referenceId` kabul eder. Her seferinde bir tane gönderin. API, aynı `referenceId` ile yapılan ikinci bir isteği `409` ile reddeder; böylece bir yeniden deneme mükerrer kayıt oluşturamaz ve ilk denemenin ne oluşturduğunu arayabilirsiniz.
+
+Bir oluşturma isteği zaman aşımına uğradığında veya bir `5xx` ile başarısız olduğunda, yeniden göndermeden önce onu `referenceId` ile arayın:
+
+```mermaid
+flowchart TD
+    A["Oluşturma isteği zaman aşımına uğrar veya 5xx ile başarısız olur"] --> B["referenceId ile arayın"]
+    B -->|"Bulundu"| C["İlk denemenin oluşturduğunu kullanın"]
+    B -->|"Bulunamadı"| D["Aynı referenceId ile yeniden gönderin"]
+```
+
+- **eSIM siparişleri** (`POST /api/esim/order`, `POST /api/esim/order/instant` ve `POST /api/esim/order/topup`): bir `referenceId`, sigorta siparişleri dahil tüm siparişleriniz arasında benzersiz olmalıdır. Tekrar, `409` "Order with the same referenceId already exists" döndürür. Bir siparişi `GET /api/esim/order?referenceId=...` ile arayın. Bkz. [Siparişler](/esims/orders).
+- **Sigorta siparişleri** (`POST /api/insurance/order`): aynı kural geçerlidir ve tekrar `409` döndürür. Bkz. [Sigorta siparişleri](/insurance/orders).
+- **Kuponlar** (`POST /api/esim/vouchers`): `referenceId` içermeyen bir istek idempotent değildir ve yeniden deneme tamamen ikinci bir grup oluşturur. Bir `referenceId` ile, zaten oluşturulmuş bir grubun tekrarı `409` döndürür ve o grubu `GET /api/esim/vouchers?referenceId=...` ile getirebilirsiniz. Bkz. [Kuponlar](/esims/vouchers).
+
+### Anlık siparişler [#instant-orders]
+
+`POST /api/esim/order/instant`, siparişi oluşturur ve ardından aynı çağrıda eSIM'lerini oluşturur; bu biraz zaman alabilir. En az 60 saniyelik bir istemci zaman aşımı ayarlayın.
+
+Çağrı zaman aşımına uğrarsa, yeniden denemeden önce siparişi `referenceId` ile arayın. Sipariş mevcutsa yeniden sipariş vermeyin: her öğenin `esimId` değerini okuyun, eSIM'i `GET /api/esim?esimId=...` ile getirin ve henüz hazır olmayan her eSIM'i [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) ile oluşturun.
+
+Aynısı, anlık siparişin bir `recovery` nesnesiyle `400` yanıtı verdiği durum için de geçerlidir; bu, paket bir seyahat tarihi gerektirdiğinde olur. Sipariş oluşturulmuştur, bu nedenle yeniden sipariş vermeyin. `recovery` içindeki `referenceId` değerini ileterek `POST /api/esim/apply` ve bir `startDate` ile tamamlayın. `referenceId` göndermediyseniz `esimId` değerlerini `GET /api/esim/order?orderId=...` ile alın ve her birini uygulayın.
+
+## Sigorta poliçesi düzenleme idempotent değildir [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` bir poliçe düzenler. Zaten `ISSUED`, `ACTIVE` veya `EXPIRED` durumundaki bir poliçeye uygulama yapmak `409` döndürür; bu nedenle körü körüne yeniden denemeyin. Bunun yerine mesajı okuyun:
+
+- **"currently being issued"**: poliçe belgesi hazır olana kadar `GET /api/insurance/policy?policyId=...` sorgulayın.
+- **"already been issued"**: poliçe mevcuttur ve yeniden uygulanamaz.
+
+`502`, düzenlemenin başarısız olduğu anlamına gelir. Yeniden uygulamadan önce poliçeyi `GET /api/insurance/policy` ile kontrol edin ve mesajı izleyin: daha sonra tekrar deneyin veya gezgin bilgilerini düzeltin. Bkz. [Sigorta poliçeleri](/insurance/policies).
+
+## İade talepleri [#refund-requests]
+
+Bir eSIM'in aynı anda yalnızca bir açık iade talebi olabilir. Biri `PENDING` veya `PROCESSING` durumundayken yapılan ikinci bir talep, açık talebin `refundId` değeriyle `409` döndürür; böylece yeniden deneme mükerrer kayıt oluşturamaz. Toplu bir talepte, tekrarlanan bir `iccid` veya `esimId` `DUPLICATE` olarak döner ve yalnızca ilk kayıt tutulur. Bkz. [İadeler](/esims/refunds).
+
+## Webhook'lar tekrarlanabilir [#webhooks-can-repeat]
+
+Roamify aynı webhook'u birden fazla kez teslim edebilir; bu nedenle işleyicinizi iki kez çalıştırılması güvenli olacak şekilde tasarlayın. Uç noktanız 3 saniye içinde `200 OK` ile yanıt vermezse Roamify webhook'u artan aralıklarla en fazla 3 kez yeniden dener (bkz. [Webhook doğrulama](/webhooks/verification)). İade olayının, aynı olayın her teslimatında aynı olan sabit bir `event_id` değeri vardır; böylece zaten işlediğiniz olayları atlayabilirsiniz. Bkz. [İade olayı](/webhooks/types/refund#handling-duplicates).

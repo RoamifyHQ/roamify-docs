@@ -1,0 +1,153 @@
+---
+title: "שגיאות API"
+description: "שגיאות Roamify API לפי סטטוס HTTP ולפי מודול: מבני תגובה, שגיאות אימות, הזמנות eSIM, החזרים כספיים, שוברים וביטוח, ואילו מהן לשלוח שוב."
+---
+
+הדף הזה מרכז את שגיאות Roamify API במקום אחד, מקובצות לפי מודול. השתמשו בו כדי לחפש שגיאה שקיבלתם ולהחליט מה לעשות הלאה. כל דף מודול מפרט גם את השגיאות שלו לצד נקודות הקצה שלו.
+
+## קריאת שגיאה [#reading-an-error]
+
+לכל שגיאה יש קוד סטטוס HTTP בטווח `4xx` או `5xx`. פצלו את הלוגיקה קודם לפי הסטטוס, והתייחסו להודעה כטקסט קריא לבני אדם. הגוף מגיע באחד משלושה מבנים:
+
+| מבנה | מתי | דוגמה |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | רוב השגיאות. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | כל שגיאה ב[נקודות הקצה של החזרים כספיים](/esims/refunds#errors). פצלו לפי `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | פרמטר שאילתה או שדה בגוף הבקשה נכשלים באימות לפני שנקודת הקצה רצה (`400`), או שגיאת שרת לא צפויה (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+ההודעות בטבלאות שלהלן מצוטטות בדיוק כפי שה-API שולח אותן, כולל שגיאות ההקלדה שבהן.
+
+## באילו שגיאות לשלוח שוב [#which-errors-to-retry]
+
+| HTTP | מה זה אומר | מה לעשות |
+| --- | --- | --- |
+| `400`, `404`, `422` | משהו שגוי בבקשה עצמה. | תקנו את הבקשה. שליחה חוזרת שלה ללא שינוי תחזיר את אותה שגיאה. |
+| `401`, `403` | האסימון חסר, לא תקין או אינו מורשה לבצע את הפעולה. | תקנו את האסימון או בקשו מהתמיכה להפעיל את היכולת. ראו [שגיאות אימות](#authentication-errors). |
+| `409` | המשאב נמצא במצב שמתנגש עם הבקשה, למשל `referenceId` שכבר נמצא בשימוש. | קראו את ההודעה לפני שליחה חוזרת. לעתים קרובות היא אומרת שניסיון קודם כבר הצליח. |
+| `429` | הגעתם למגבלת שימוש או למגבלת קצב. | המתינו, ואז נסו שוב עם השהיה הולכת וגדלה (backoff). |
+| `500`, `503` | כשל זמני בצד של Roamify. | נסו שוב עם השהיה הולכת וגדלה, ופנו לתמיכה אם הבעיה נמשכת. |
+| `502` | רק ב-`POST /api/insurance/apply`: הנפקת הפוליסה נכשלה. | ההודעה מציינת אם לנסות שוב מאוחר יותר או לאמת את פרטי הנוסע. בדקו את הפוליסה לפני ניסיון חוזר. |
+
+שליחה חוזרת של בקשה שיוצרת משהו עלולה ליצור אותו פעמיים. קראו את [ניסיונות חוזרים ואידמפוטנטיות](/guides/retries-and-idempotency) לפני שתשלחו שוב הזמנה, אצוות שוברים או פוליסת ביטוח.
+
+## שגיאות אימות [#authentication-errors]
+
+שגיאות אלה עשויות להגיע מכל נקודת קצה הדורשת אימות. ראו [אימות](/authentication#response-and-error-handling).
+
+| HTTP | הודעה | מה לעשות |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | שלחו `Authorization: Bearer <token>`. הכותרת חסרה או שגויה במבנה, או שהאסימון מושבת. |
+| `404` | API key not found, please make sure you have provided a valid API key | האסימון אינו מזוהה. בדקו שגיאות הקלדה, והשתמשו באסימון הנוכחי: אסימון שהוחלף מפסיק לעבוד מיד. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | האסימון תקף אך אינו מורשה להשתמש בנקודת הקצה הזו. פנו לתמיכה אם הוא אמור להיות מורשה. |
+| `429` | API key usage exceeded or rate limited, please try again later | המתינו, ואז נסו שוב עם השהיה הולכת וגדלה. |
+
+## שגיאות הזמנות eSIM [#esim-order-errors]
+
+מתוך [הזמנות](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` ו-`GET /api/esim/order`.
+
+| HTTP | הודעה |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+השגיאה של תאריך תחילת הנסיעה מגיעה מההזמנה המיידית, שאינה יכולה לקבל `startDate`. בשלב הזה ההזמנה כבר נוצרה, ולכן התגובה כוללת גם אובייקט `recovery` עם ה-`orderId`, ה-`referenceId` ורמז. צרו את ה-eSIM באמצעות [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) ו-`startDate` במקום להזמין שוב.
+
+## שגיאות החזרים כספיים [#refund-errors]
+
+מתוך [החזרים כספיים](/esims/refunds#errors). פצלו לפי `code`.
+
+| HTTP | `code` | משמעות |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | פרמטר חסר או לא תקין. למשל גם `iccid` וגם `esimId` או אף אחד מהם, יותר מ-20 רשומות בבקשה מרובה, או `limit` לא תקין. |
+| `400` | `REFUND_INVALID_REASON` | `reason` אינו אחת מהסיבות הנתמכות. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` הוא `OTHER` בלי `notes` של 10 תווים לפחות. |
+| `404` | `ESIM_NOT_FOUND` | לאף eSIM בחשבון שלכם אין את ה-`iccid` או ה-`esimId` האלה. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | אף בקשה אינה תואמת ל-`refundId`, ל-`esimId` או ל-`iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | ל-eSIM כבר יש בקשה פתוחה. הגוף כולל את ה-`refundId` שלה. |
+| `409` | `REFUND_INVALID_STATUS` | אפשר לבטל רק בקשה במצב `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | אי אפשר לקבל החזר עבור ה-eSIM. `reasons` מפרט מדוע, למשל `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | רק `esim` נתמך. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | כשל זמני. נסו שוב מאוחר יותר. |
+
+גם שגיאות אימות בנקודות הקצה של החזרים כספיים כוללות `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` או `API_KEY_USAGE_EXCEEDED`.
+
+## שגיאות שוברים [#voucher-errors]
+
+מתוך [שוברים](/esims/vouchers). נקודות הקצה של השוברים מופעלות לפי אסימון גישה, עבור שותפים נבחרים.
+
+| HTTP | הודעה | נקודות קצה |
+| --- | --- | --- |
+| `400` | "packageId" is required | יצירת שוברים |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | יצירת שוברים |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | יצירת שוברים |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | הצגת שוברים |
+| `400` | "limit" must be greater than or equal to 1 | הצגת שוברים |
+| `401` | Unauthorized, please make sure your have provided the correct api key | כל נקודות הקצה של השוברים |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | כל נקודות הקצה של השוברים |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | יצירת שוברים |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | קבלה, קבלה לפי קוד, ביטול |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | יצירת שוברים |
+| `409` | Voucher has already been redeemed and can no longer be revoked | ביטול |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | ביטול |
+| `500` | Failed to create, get or revoke vouchers, please try again later | כל נקודות הקצה של השוברים |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | יצירת שוברים |
+
+הודעות ה-`400` שבמירכאות הן שגיאות אימות, ולכן הן מגיעות בשדה `error`. שובר ששייך לשותף אחר מחזיר `404`, לא `403`.
+
+## שגיאות ביטוח [#insurance-errors]
+
+מתוך [הזמנות ביטוח](/insurance/orders#errors), [פוליסות](/insurance/policies#errors) ו[חבילות](/insurance/packages#errors). ביטוח זמין לנוסעים שהם אזרחים או תושבים של ערב הסעודית.
+
+### הזמנות [#orders]
+
+| HTTP | הודעה |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+מזהה של הזמנת eSIM מחזיר `404` בנקודת הקצה של הזמנות ביטוח, אף שההזמנה קיימת.
+
+### החלה וקריאה של פוליסות [#applying-and-reading-policies]
+
+| HTTP | הודעה |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+פוליסה ששייכת לשותף אחר מחזירה `404`, לא `403`.
+
+### חבילות [#packages]
+
+| HTTP | הודעה |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

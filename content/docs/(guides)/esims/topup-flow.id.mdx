@@ -1,0 +1,119 @@
+---
+title: "Alur top-up"
+sidebarTitle: "Alur Top-up"
+description: "Tambahkan data ke eSIM yang sudah dimiliki pelanggan Anda: periksa apakah eSIM mendukung top-up, pilih paket yang kompatibel, buat pesanan top-up, dan konfirmasikan."
+---
+
+<Callout type="idea">
+Coba permintaan berikut secara langsung di referensi API, dengan token akses Anda sendiri:
+
+- [Dapatkan top-up yang kompatibel dengan eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Buat pesanan top-up](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Ikuti alur ini saat pelanggan sudah memiliki eSIM Roamify dan membutuhkan tambahan data atau hari. Top-up menambahkan paket ke eSIM yang sudah ada, dan ICCID-nya tetap sama.
+
+## Kapan menggunakan alur ini [#when-to-use-this-flow]
+Gunakan alur ini jika semua kondisi berikut terpenuhi:
+
+- Profil eSIM sudah dibuat. Jika belum, panggil [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) terlebih dahulu.
+- eSIM mendukung top-up: `withTopUp` bernilai `true`. Anda dapat melihatnya pada paket sebelum menjualnya, dan pada eSIM setelahnya.
+- Anda mengetahui `iccid` eSIM. Nilai ini ada di respons `/apply` dan [`GET /api/esim`](/esims/esims).
+
+Jika eSIM tidak mendukung top-up, jual eSIM baru kepada pelanggan Anda.
+
+## Gambaran singkat alur [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp bernilai true?"}
+    B -- Tidak --> X["Tawarkan eSIM baru"]
+    B -- Ya --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Ada paket?"}
+    D -- Tidak --> X
+    D -- Ya --> E["POST /api/esim/order/topup"]
+    E --> F{"status bernilai COMPLETED?"}
+    F -- Belum --> G["Tunggu, lalu GET /api/esim/order"]
+    G --> F
+    F -- Ya --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Langkah demi langkah [#step-by-step-flow]
+
+### 1. Periksa apakah eSIM mendukung top-up [#step-1-verify-esim-eligibility]
+Panggil `GET /api/esim?iccid=...` dan periksa apakah respons memiliki `withTopUp` bernilai `true`. Jika bernilai `false`, berhenti di sini: pesanan top-up untuk eSIM ini akan gagal.
+
+### 2. Cari paket top-up yang kompatibel [#step-2-find-compatible-top-up-packages]
+Panggil `GET /api/esim/topup/packages?iccid=...`. Endpoint ini hanya mengembalikan paket yang dapat ditambahkan ke eSIM ini, sebagai array di `data`. Array kosong berarti tidak ada top-up yang tersedia untuk eSIM tersebut.
+
+| Parameter kueri | Tipe | Wajib | Deskripsi |
+| --- | --- | --- | --- |
+| `iccid` | string | Ya | ICCID eSIM. |
+| `days` | number | Tidak | Hanya paket yang berlaku tepat selama jumlah hari ini. |
+| `gbs` | number | Tidak | Hanya paket dengan jumlah data tepat sebesar ini, dalam GB. |
+| `isUnlimited` | boolean | Tidak | Kirim `true` untuk hanya mengembalikan paket data tanpa batas. |
+| `packageId` | string | Tidak | Hanya paket dengan ID ini. |
+
+Tampilkan pilihan kepada pelanggan Anda dan simpan `packageId` yang mereka pilih. Field respons dijelaskan di [Dapatkan top-up yang kompatibel dengan eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Buat pesanan top-up [#step-3-create-top-up-order]
+Panggil `POST /api/esim/order/topup` dengan:
+
+| Field body | Tipe | Wajib | Deskripsi |
+| --- | --- | --- | --- |
+| `iccid` | string | Ya | ICCID eSIM yang akan di-top-up. |
+| `packageId` | string | Ya | `packageId` yang Anda pilih di langkah 2. |
+| `referenceId` | string | Tidak | ID unik milik Anda sendiri untuk pesanan ini. Sangat disarankan. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Pesanan dibayar dari [saldo akun](/esims/balance) Anda. Lihat [Buat pesanan top-up](/esims/orders#create-top-up-order) untuk respons lengkapnya.
+
+### 4. Konfirmasi status pesanan [#step-4-confirm-order-status]
+Periksa `status` di respons pesanan. Jika bernilai `COMPLETED`, lanjutkan ke langkah 5. Jika tidak, tunggu lalu panggil `GET /api/esim/order?orderId=...` (atau `?referenceId=...`) hingga statusnya `COMPLETED`, dengan jeda yang makin panjang di antara panggilan. [Status pesanan](/esims/orders#order-statuses) tercantum di halaman Pesanan.
+
+### 5. Konfirmasi kuota baru [#step-5-confirm-updated-usage]
+Panggil `GET /api/esim/usage?iccid=...` untuk memeriksa data eSIM setelah top-up, lalu beri tahu pelanggan bahwa eSIM sudah siap. Lewati langkah ini untuk paket dengan `withUsageCheck` bernilai `false`, karena data penggunaan tidak tersedia untuk paket tersebut.
+
+## Penanganan error [#error-handling]
+| HTTP | Kapan | Yang perlu dilakukan |
+| --- | --- | --- |
+| `400` | Field wajib seperti `iccid` atau `packageId` tidak ada. | Perbaiki permintaan. |
+| `401`, `403`, `404` | Token akses tidak ada, dinonaktifkan, tidak diizinkan melakukan panggilan ini, atau tidak dikenali. | Lihat [Autentikasi](/authentication#response-and-error-handling). |
+| `404` | Tidak ada eSIM dengan ICCID ini di akun Anda (pesan: "eSIM not found..."). | Periksa ICCID. |
+| `409` | `referenceId` sudah digunakan, atau saldo Anda tidak cukup untuk pesanan. | Jika `referenceId` sudah digunakan, pesanan sudah ada: cari pesanan tersebut alih-alih memesan lagi. Jika saldo rendah, tambahkan dana. |
+| `500` | eSIM tidak mendukung top-up (pesan: "eSIM topup is unavailable for this eSIM..."). | Jangan coba ulang. Tawarkan eSIM baru. |
+| `500` | Error internal lainnya. | Sebelum mencoba ulang pesanan, cari pesanan berdasarkan `referenceId` agar Anda tidak membeli top-up dua kali. Lalu coba ulang dengan backoff. |
+
+Lihat [Error API](/errors) dan [Retry dan idempotensi](/guides/retries-and-idempotency).
+
+## Endpoint terkait [#related-endpoints]
+- [Kelola eSIM](/esims/esims): cari eSIM, periksa penggunaan, dan cantumkan top-up yang kompatibel.
+- [Pesanan](/esims/orders): buat dan cari pesanan top-up.
+- [Ikhtisar eSIM API](/esims/overview): alur integrasi lengkap.

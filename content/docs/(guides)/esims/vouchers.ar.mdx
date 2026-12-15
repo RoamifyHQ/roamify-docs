@@ -1,0 +1,520 @@
+---
+title: "واجهة eSIM API: القسائم"
+sidebarTitle: "القسائم"
+description: "أنشئ دفعات من رموز القسائم القابلة للاستبدال، يمنح كلٌّ منها شريحة eSIM واحدة لمن يستبدله. متاحة لشركاء مختارين، وتُفعَّل لكل رمز وصول على حدة."
+---
+
+استخدم القسائم عندما تريد توزيع شرائح eSIM دون أن تعرف مَن سيستخدمها. تُنشئ دفعة من الرموز، وتوزّعها بالطريقة التي تناسبك، ويتحوّل كل رمز إلى شريحة eSIM واحدة للشخص الذي يستبدله.
+
+<Callout type="idea">
+جرّب هذه الطلبات مباشرةً في مرجع API باستخدام رمز الوصول الخاص بك:
+
+- [إنشاء القسائم](/api-reference/vouchers/create-vouchers/)
+- [استرجاع القسائم](/api-reference/vouchers/list-vouchers/)
+- [استرجاع قسيمة](/api-reference/vouchers/get-voucher/)
+- [استرجاع قسيمة حسب الرمز](/api-reference/vouchers/get-voucher-by-code/)
+- [إبطال قسيمة](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**لشركاء مختارين فقط.** نقاط نهاية القسائم ليست جزءًا من API الشركاء القياسية. تفعّلها Roamify لكل رمز وصول على حدة (يسمّيه Partner Portal مفتاح API)، مع قائمة سماح بالباقات المحددة التي يجوز لهذا الرمز إنشاء قسائم لها. إذا لم تكن الميزة مفعّلة على رمزك، فإن كل نقطة نهاية في هذه الصفحة تُرجع `403`. تواصل مع [support@getroamify.com](mailto:support@getroamify.com) لتفعيلها.
+</Callout>
+
+## آلية عمل القسائم [#how-vouchers-work]
+القسيمة رمز قابل للاستبدال قيمته شريحة eSIM واحدة. وخلافًا لـ[الطلب](/esims/orders)، لا ترتبط القسيمة بمسافر عند إنشائها. تُنشئ دفعة، وتوزّع الرموز (بطاقات الهدايا، والحملات، وتسجيل الوصول في الفنادق، وتعويضات الدعم)، ويحصل الشخص الذي يستبدل الرمز على شريحة eSIM.
+
+تُنشئ Roamify شريحة eSIM الخاصة بكل قسيمة عند إنشائك لها، لذا يقتصر حجم الدفعة على 10 قسائم كحد أقصى. لكل قسيمة `code` و`redeemUrl` بالشكل `https://www.getroamify.com/voucher/{code}`. أعطِ عميلك الرمز إذا كان سيكتبه بنفسه، أو عنوان URL إذا كنت ترسل رابطًا.
+
+```mermaid
+sequenceDiagram
+    participant App as تطبيقك
+    participant R as Roamify
+    participant C as العميل
+    App->>R: POST /api/esim/vouchers
+    R-->>App: قسائم مع code وredeemUrl
+    App->>C: إرسال code أو redeemUrl
+    C->>R: الاستبدال على موقع Roamify
+    Note over R: تصبح حالة القسيمة REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: القسيمة مع حالتها الحالية
+```
+
+## متطلبات الوصول [#access-requirements]
+يُجرى فحصان على طلبات القسائم، وكلاهما مرتبط برمز الوصول الخاص بك:
+
+| الفحص | ينطبق على | الخطأ عند الإخفاق |
+| --- | --- | --- |
+| ميزة القسائم مفعّلة على رمزك | كل نقاط نهاية القسائم | `403` Voucher creation is not enabled for this API key |
+| قيمة `packageId` موجودة في قائمة السماح الخاصة برمزك | [إنشاء القسائم](#create-vouchers) فقط | `403` This packageId is not allowed for voucher creation with this API key |
+
+تمنح قائمة السماح الوصول، ولا تعمل عامل تصفية. الرمز الذي لا تحتوي قائمته على أي باقة لا يمكنه إنشاء أي شيء. تتفق مع Roamify على الباقات المسموح بها عند تفعيل الميزة. لا تُرجع API هذه القائمة، لذا احتفظ بنسخة منها لديك.
+
+## إنشاء القسائم [#create-vouchers]
+يُنشئ دفعة من القسائم لباقة واحدة.
+
+`POST /api/esim/vouchers`. يتطلب رمز الوصول الخاص بك.
+
+| حقل النص الأساسي | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `packageId` | `string` | نعم | باقة eSIM المراد إنشاء قسائم لها. يجب أن تكون في قائمة السماح الخاصة برمزك. |
+| `quantity` | `integer` | لا | عدد القسائم المراد إنشاؤها، من `1` إلى `10`. القيمة الافتراضية `1`. |
+| `referenceId` | `string` | لا | معرّفك الخاص للدفعة. يجب ألا يكون فارغًا، وألا يطابق دفعة سابقة. |
+| `notes` | `string` | لا | ملاحظة نصية حرة تُخزَّن على كل قسيمة في الدفعة. يجوز أن تكون سلسلة فارغة. |
+
+<Callout type="warn">
+**أرسل دائمًا `referenceId`.** إنشاء القسائم ليس عديم التكرار بحد ذاته: الطلب المُعاد دون `referenceId` يُنشئ دفعة ثانية. ومع `referenceId`، يُرجع تكرار دفعة سبق تنفيذها `409`، ويمكنك جلب القسائم التي أنشأتها باستخدام [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### مثال على الطلب [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### نموذج الاستجابة [#sample-response]
+يُرجع الطلب الناجح `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### حقول الاستجابة [#response-fields]
+
+| الحقل | النوع | الوصف |
+| --- | --- | --- |
+| `referenceId` | `string` | قيمة `referenceId` التي أرسلتها، أو سلسلة فارغة إذا لم ترسل أي قيمة. |
+| `requestedQuantity` | `integer` | عدد القسائم التي طلبتها. |
+| `quantity` | `integer` | عدد القسائم التي أُنشئت فعليًا. |
+| `vouchers` | `array` | القسائم التي أُنشئت. راجع [كائن القسيمة](#the-voucher-object). |
+
+<Callout type="warn">
+تمتد الدفعة عبر عدة طلبات eSIM، لذا قد تكون قيمة `quantity` أقل من `requestedQuantity` إذا توقفت الدفعة في منتصفها. قارن القيمتين في كل استجابة. لا تُعِد إرسال الطلب نفسه لتعويض الفرق: فالقسائم التي أُنشئت أصبحت ملكك بالفعل، ويمكنك جلبها باستخدام `referenceId`. أنشئ العدد الناقص في دفعة جديدة بقيمة `referenceId` جديدة.
+</Callout>
+
+### الأخطاء [#errors]
+
+| رمز حالة HTTP | الرسالة |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## استرجاع القسائم [#get-vouchers]
+يعرض قائمة قسائمك، بدءًا من الأحدث، مع عوامل تصفية اختيارية.
+
+`GET /api/esim/vouchers`. يتطلب رمز الوصول الخاص بك.
+
+| معامل الاستعلام | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | لا | يُرجع القسائم التي أُنشئت بقيمة `referenceId` هذه فقط. |
+| `status` | `string` | لا | يُرجع القسائم ذات هذه الحالة فقط: `ACTIVE` أو `REDEEMED` أو `CANCELLED`، بأحرف كبيرة. راجع [حالات القسائم](#voucher-statuses). |
+| `packageId` | `string` | لا | يُرجع القسائم الخاصة بهذه الباقة فقط. |
+| `limit` | `integer` | لا | الحد الأقصى لعدد القسائم المُرجعة، بحد أدنى `1`. |
+
+تُرتَّب النتائج حسب `createdAt`، بدءًا من الأحدث. يُطبَّق `limit` بعد الترتيب، لذا يُرجع أحدث القسائم. ودون `limit`، تحصل على كل القسائم المطابقة.
+
+<Callout type="info">
+نقطة النهاية هذه لا تدعم التقسيم إلى صفحات. إذا كنت تُنشئ كميات كبيرة، فصفِّ النتائج حسب `referenceId` لقراءة دفعة واحدة في كل مرة.
+</Callout>
+
+### مثال على الطلب [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### نموذج الاستجابة [#sample-response-1]
+يُعيد `data.referenceId` قيمة `referenceId` التي صفّيت بها، أو يكون سلسلة فارغة إذا لم تصفِّ بها.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### الأخطاء [#errors-1]
+
+| رمز حالة HTTP | الرسالة |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## استرجاع قسيمة [#get-voucher]
+يُرجع قسيمة واحدة حسب معرّفها.
+
+`GET /api/esim/voucher/{voucherId}`. يتطلب رمز الوصول الخاص بك.
+
+| معامل المسار | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | نعم | قيمة `id` الخاصة بالقسيمة. |
+
+### مثال على الطلب [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### نموذج الاستجابة [#sample-response-2]
+تم استبدال هذه القسيمة، لذا فإن `redeemedAt` محدَّد.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### الأخطاء [#errors-2]
+تُرجع القسيمة التابعة لشريك آخر `404`، وليس `403`.
+
+| رمز حالة HTTP | الرسالة |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## استرجاع قسيمة حسب الرمز [#get-voucher-by-code]
+يُرجع قسيمة واحدة حسب الرمز الذي وزّعته. استخدمه عندما يتواصل معك عميل ولا يملك سوى الرمز.
+
+`GET /api/esim/voucher/code/{code}`. يتطلب رمز الوصول الخاص بك.
+
+| معامل المسار | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `code` | `string` | نعم | رمز القسيمة. |
+
+تُوحّد Roamify صيغة الرمز قبل مطابقته: فهي تحذف المسافات البيضاء من طرفيه، وتحوّله إلى أحرف كبيرة، وتزيل كل حرف ليس حرفًا أو رقمًا. لذا فإن `r7k2-m9qx-4b1d` و`R7K2M9QX4B1D` يعثران على القسيمة نفسها. بعد التوحيد، يجب أن يتكوّن الرمز من **12 حرفًا ورقمًا** بالضبط؛ وأي شيء آخر يُرجع `404`.
+
+### مثال على الطلب [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### نموذج الاستجابة [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### الأخطاء [#errors-3]
+
+| رمز حالة HTTP | الرسالة |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## إبطال قسيمة [#revoke-voucher]
+يُلغي قسيمة وشريحة eSIM الخاصة بها. استخدمه لرمز أُرسل عن طريق الخطأ، أو تسرّب، أو لم يعد مطلوبًا.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. يتطلب رمز الوصول الخاص بك. دون نص أساسي للطلب.
+
+| معامل المسار | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | نعم | قيمة `id` للقسيمة المراد إبطالها. |
+
+<Callout type="warn">
+الإبطال نهائي: فهو يُلغي الرمز وشريحة eSIM الخاصة به معًا. لا يمكنك إبطال إلا القسائم بالحالة `ACTIVE`. ولا يمكن استرجاع قسيمة استبدلها عميل بالفعل، وتُرجع `409`.
+</Callout>
+
+### مثال على الطلب [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### نموذج الاستجابة [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### الأخطاء [#errors-4]
+
+| رمز حالة HTTP | الرسالة |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## كائن القسيمة [#the-voucher-object]
+تُرجع كلٌّ من إنشاء القسائم واسترجاع القسائم واسترجاع قسيمة واسترجاع قسيمة حسب الرمز القسائمَ بهذا الشكل.
+
+| الحقل | النوع | الوصف |
+| --- | --- | --- |
+| `id` | `string` | معرّف القسيمة. استخدمه مع [استرجاع قسيمة](#get-voucher) و[إبطال قسيمة](#revoke-voucher). |
+| `code` | `string` | الرمز المكوّن من 12 حرفًا الذي تعطيه لعميلك. |
+| `redeemUrl` | `string` | رابط الاستبدال، `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | حالة القسيمة. راجع [حالات القسائم](#voucher-statuses). |
+| `referenceId` | `string` | قيمة `referenceId` الخاصة بالدفعة، أو سلسلة فارغة. |
+| `packageId` | `string` | باقة eSIM التي تساويها القسيمة. |
+| `package` | `string` | اسم العرض للباقة، على سبيل المثال `1 GB - 365 Days`. |
+| `destination` | `string` | البلد أو المنطقة التي تغطيها الباقة. |
+| `price` | `number` | سعر الباقة. |
+| `currency` | `string` | عملة `price`. دائمًا `USD`. |
+| `esimId` | `string` | معرّف شريحة eSIM الخاصة بالقسيمة. |
+| `orderId` | `string` | معرّف الطلب الذي أُنشئت شريحة eSIM ضمنه. |
+| `notes` | `string` | الملاحظة التي خزّنتها على الدفعة، أو سلسلة فارغة. |
+| `redeemedAt` | `number \| null` | الطابع الزمني بتنسيق Unix للاستبدال، أو `null` إذا لم تُستبدل بعد. |
+| `createdAt` | `number` | الطابع الزمني بتنسيق Unix لوقت إنشاء القسيمة. |
+| `updatedAt` | `number` | الطابع الزمني بتنسيق Unix لآخر تغيير على القسيمة. |
+
+## حالات القسائم [#voucher-statuses]
+
+| الحالة | المعنى |
+| --- | --- |
+| `ACTIVE` | أُنشئت ولم يُطالَب بها بعد. يمكن استبدال الرمز، ويمكنك إبطال القسيمة. |
+| `REDEEMED` | طالب عميل بالقسيمة. `redeemedAt` محدَّد، ولم يعد بإمكانك إبطالها. |
+| `CANCELLED` | أبطلت القسيمة. لم يعد الرمز وشريحة eSIM الخاصة به يعملان. |

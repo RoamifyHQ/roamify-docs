@@ -1,0 +1,119 @@
+---
+title: "Papildināšanas plūsma"
+sidebarTitle: "Papildināšanas plūsma"
+description: "Pievienojiet datus klienta jau esošai eSIM: pārbaudiet, vai tā atbalsta papildināšanu, izvēlieties saderīgu paketi, veiciet papildināšanas pasūtījumu un apstipriniet to."
+---
+
+<Callout type="idea">
+Izmēģiniet šos pieprasījumus reāllaikā API atsaucē ar savu piekļuves marķieri:
+
+- [Ar eSIM saderīgo papildināšanas pakešu iegūšana](/api-reference/esims/get-compatible-top-up-packages/)
+- [Papildināšanas pasūtījuma izveide](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Izmantojiet šo plūsmu, ja klientam jau ir Roamify eSIM un nepieciešams vairāk datu vai dienu. Papildināšana pievieno paketi esošajai eSIM, kas saglabā savu ICCID.
+
+## Kad izmantot šo plūsmu [#when-to-use-this-flow]
+Izmantojiet to, ja izpildās visi šie nosacījumi:
+
+- eSIM profils ir ģenerēts. Ja nav, vispirms izsauciet [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM atbalsta papildināšanu: `withTopUp` ir `true`. To var redzēt paketē pirms pārdošanas un eSIM pēc tam.
+- Jūs zināt eSIM `iccid`. Tas ir `/apply` un [`GET /api/esim`](/esims/esims) atbildē.
+
+Ja eSIM neatbalsta papildināšanu, pārdodiet klientam jaunu eSIM.
+
+## Plūsmas pārskats [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp ir true?"}
+    B -- Nē --> X["Piedāvājiet jaunu eSIM"]
+    B -- Jā --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Ir paketes?"}
+    D -- Nē --> X
+    D -- Jā --> E["POST /api/esim/order/topup"]
+    E --> F{"status ir COMPLETED?"}
+    F -- Vēl nav --> G["Uzgaidiet, tad GET /api/esim/order"]
+    G --> F
+    F -- Jā --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Soli pa solim [#step-by-step-flow]
+
+### 1. Pārbaudiet, vai eSIM atbalsta papildināšanu [#step-1-verify-esim-eligibility]
+Izsauciet `GET /api/esim?iccid=...` un pārbaudiet, vai atbildē `withTopUp` ir `true`. Ja tas ir `false`, apstājieties: papildināšanas pasūtījums šai eSIM neizdosies.
+
+### 2. Atrodiet saderīgas papildināšanas paketes [#step-2-find-compatible-top-up-packages]
+Izsauciet `GET /api/esim/topup/packages?iccid=...`. Tas atgriež tikai tās paketes, ko var pievienot šai eSIM, kā masīvu laukā `data`. Tukšs masīvs nozīmē, ka tai papildināšana nav pieejama.
+
+| Vaicājuma parametrs | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `iccid` | string | Jā | eSIM ICCID. |
+| `days` | number | Nē | Tikai paketes, kas derīgas tieši šādu dienu skaitu. |
+| `gbs` | number | Nē | Tikai paketes ar tieši šādu datu apjomu GB. |
+| `isUnlimited` | boolean | Nē | Nosūtiet `true`, lai atgrieztu tikai neierobežotu datu paketes. |
+| `packageId` | string | Nē | Tikai pakete ar šo ID. |
+
+Parādiet iespējas klientam un saglabājiet viņa izvēlēto `packageId`. Atbildes lauki ir aprakstīti sadaļā [Ar eSIM saderīgo papildināšanas pakešu iegūšana](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Veiciet papildināšanas pasūtījumu [#step-3-create-top-up-order]
+Izsauciet `POST /api/esim/order/topup` ar:
+
+| Pamatteksta lauks | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `iccid` | string | Jā | Papildināmās eSIM ICCID. |
+| `packageId` | string | Jā | `packageId`, ko izvēlējāties 2. solī. |
+| `referenceId` | string | Nē | Jūsu pašu unikālais šī pasūtījuma ID. Ļoti ieteicams. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Pasūtījums tiek apmaksāts no jūsu [konta bilances](/esims/balance). Pilnu atbildi skatiet sadaļā [Papildināšanas pasūtījuma izveide](/esims/orders#create-top-up-order).
+
+### 4. Apstipriniet pasūtījuma statusu [#step-4-confirm-order-status]
+Pārbaudiet `status` pasūtījuma atbildē. Ja tas ir `COMPLETED`, pārejiet uz 5. soli. Pretējā gadījumā uzgaidiet un izsauciet `GET /api/esim/order?orderId=...` (vai `?referenceId=...`), līdz tas ir sasniegts, palielinot aizturi starp izsaukumiem. [Pasūtījumu statusi](/esims/orders#order-statuses) ir uzskaitīti lapā Pasūtījumi.
+
+### 5. Apstipriniet jauno apjomu [#step-5-confirm-updated-usage]
+Izsauciet `GET /api/esim/usage?iccid=...`, lai pārbaudītu eSIM datus pēc papildināšanas, un pasakiet klientam, ka tā ir gatava. Izlaidiet šo soli paketēm, kurām `withUsageCheck` ir `false`, jo tām lietojums nav pieejams.
+
+## Kļūdu apstrāde [#error-handling]
+| HTTP | Kad | Kas jādara |
+| --- | --- | --- |
+| `400` | Trūkst obligāta lauka, piemēram, `iccid` vai `packageId`. | Izlabojiet pieprasījumu. |
+| `401`, `403`, `404` | Piekļuves marķieris trūkst, ir atspējots, tam nav atļauts veikt šo izsaukumu vai tas netiek atpazīts. | Skatiet [Autentifikācija](/authentication#response-and-error-handling). |
+| `404` | Jūsu kontā nav eSIM ar šo ICCID (ziņojums: "eSIM not found..."). | Pārbaudiet ICCID. |
+| `409` | `referenceId` jau ir izmantots, vai jūsu bilance nevar segt pasūtījumu. | Ja `referenceId` ir izmantots, pasūtījums jau eksistē: atrodiet to, nevis pasūtiet vēlreiz. Ja bilance ir zema, pievienojiet līdzekļus. |
+| `500` | eSIM neatbalsta papildināšanu (ziņojums: "eSIM topup is unavailable for this eSIM..."). | Neatkārtojiet. Piedāvājiet jaunu eSIM. |
+| `500` | Jebkura cita iekšēja kļūda. | Pirms atkārtojat pasūtījumu, atrodiet to pēc `referenceId`, lai nenopirktu papildināšanu divreiz. Pēc tam atkārtojiet ar pieaugošu aizturi. |
+
+Skatiet [API kļūdas](/errors) un [Atkārtoti mēģinājumi un idempotence](/guides/retries-and-idempotency).
+
+## Saistītie galapunkti [#related-endpoints]
+- [eSIM pārvaldība](/esims/esims): atrodiet eSIM, pārbaudiet lietojumu un iegūstiet saderīgo papildināšanas pakešu sarakstu.
+- [Pasūtījumi](/esims/orders): veiciet un atrodiet papildināšanas pasūtījumus.
+- [eSIM API pārskats](/esims/overview): pilna integrācijas plūsma.

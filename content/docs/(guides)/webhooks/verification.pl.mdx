@@ -1,0 +1,102 @@
+---
+title: "Weryfikacja webhooków"
+sidebarTitle: "Weryfikacja"
+description: "Sprawdzaj nagłówek X-Roamify-Signature w każdym webhooku Roamify i spełnij wymagania dotyczące HTTPS oraz odpowiedzi w ciągu 3 sekund."
+---
+
+Każdy, kto zna URL Twojego webhooka, może wysłać na niego żądanie. Weryfikuj nagłówek `X-Roamify-Signature` w każdym żądaniu, aby reagować tylko na zdarzenia, które naprawdę pochodzą od Roamify i nie zostały zmienione po drodze. Ta strona opisuje, co musi robić Twój endpoint, i pokazuje, jak sprawdzić podpis.
+
+## Wymagania wobec endpointu [#pre-requisites]
+
+1. **HTTPS.** Twój endpoint webhooków musi być dostępny przez HTTPS, aby dane były szyfrowane podczas przesyłania.
+2. **Ważny certyfikat SSL.** Certyfikat musi być ważny i zaufany.
+3. **Szybka odpowiedź.** Odpowiedz `200 OK` w ciągu 3 sekund, aby potwierdzić webhook. Jeśli Twój endpoint nie odpowie w tym czasie, Roamify ponawia webhook do 3 razy w rosnących odstępach.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Twój endpoint
+    R->>E: POST zdarzenia
+    alt 200 OK w ciągu 3 sekund
+        E-->>R: 200 OK
+        Note over R: Dostarczono, bez ponowień
+    else Brak odpowiedzi na czas
+        loop Do 3 ponowień, w rosnących odstępach
+            R->>E: Ponowny POST tego samego zdarzenia
+        end
+    end
+```
+
+Z powodu ponowień to samo zdarzenie może do Ciebie dotrzeć więcej niż raz. Zadbaj o idempotentność przetwarzania.
+
+## Proces weryfikacji [#verification-process]
+
+`X-Roamify-Signature` to zakodowany szesnastkowo HMAC-SHA256 surowej treści żądania, obliczony przy użyciu klucza tajnego webhooka. Gdy tylko żądanie dotrze do Twojego endpointu:
+
+1. Odczytaj surową treść żądania jako bajty, przed jakimkolwiek parsowaniem JSON.
+2. Odczytaj nagłówek `X-Roamify-Signature`.
+3. Oblicz HMAC-SHA256 surowej treści przy użyciu klucza tajnego webhooka, w postaci ciągu szesnastkowego.
+4. Porównaj go z nagłówkiem, stosując porównanie w stałym czasie.
+5. Jeśli się nie zgadzają, odrzuć żądanie, na przykład kodem `401`. Jeśli się zgadzają, zwróć `200 OK` i przetwórz zdarzenie.
+
+<Callout type="warn">
+Obliczaj podpis na podstawie dokładnie tych bajtów, które otrzymano. Sparsowanie JSON i ponowna serializacja mogą zmienić odstępy lub kolejność kluczy, a wtedy podpis przestanie się zgadzać.
+</Callout>
+
+### Przykładowy kod weryfikacji [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Kompletny handler, który weryfikuje, potwierdza i dodaje zdarzenie do kolejki, znajdziesz w [przykładowym handlerze](/webhooks/overview#sample-webhook-flow).

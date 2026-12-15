@@ -1,0 +1,344 @@
+---
+title: "Forsikringsbestillinger"
+sidebarTitle: "Bestillinger"
+description: "Legg inn en forsikringsbestilling for å reservere poliser mot partnersaldoen din, og slå deretter opp én bestilling eller list forsikringsbestillingene dine."
+---
+
+Bruk disse endepunktene til å kjøpe forsikring og slå opp hva du har kjøpt. En bestilling reserverer poliser og belaster partnersaldoen din. Deretter utsteder du hver reserverte polise for en navngitt reisende på siden [Poliser](/insurance/policies).
+
+<Callout type="idea">
+Prøv disse forespørslene live i API-referansen med ditt eget tilgangstoken:
+
+- [Opprett forsikringsbestilling](/api-reference/insurance/create-insurance-order/)
+- [Hent forsikringsbestilling](/api-reference/insurance/get-insurance-order/)
+- [Hent forsikringsbestillinger](/api-reference/insurance/list-insurance-orders/)
+</Callout>
+
+<Callout type="warn">
+**Hvem som kan kjøpe: bare statsborgere av og bosatte i Saudi-Arabia.** Du kan bare selge forsikringspakker til reisende som er statsborgere av eller bosatt i Saudi-Arabia.
+</Callout>
+
+## Slik fungerer en forsikringsbestilling [#how-an-insurance-order-works]
+
+Bestilling og utstedelse er to separate trinn. Bestillingen reserverer én polise for hver enhet av `quantity` og returnerer en `policyId` for hver. Ingenting utstedes før du sender opplysningene om den reisende for den `policyId`.
+
+```mermaid
+sequenceDiagram
+    participant App as Appen din
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: Belaster partnersaldoen din og reserverer én polise per enhet
+    R-->>App: Bestilling med én policyId per reservert polise
+    loop For hver policyId
+        App->>R: POST /api/insurance/apply med opplysningene om den reisende
+        R-->>App: Utstedt polise med lenke til polisedokumentet
+    end
+```
+
+## Opprett forsikringsbestilling [#create-insurance-order]
+
+Reserver én eller flere forsikringspoliser og belast dem partnersaldoen din.
+
+`POST /api/insurance/order`
+
+**Autentisering:** tilgangstoken i `Authorization: Bearer`-headeren. Se [Autentisering](/authentication).
+
+### Parametere [#parameters]
+
+Send en JSON-body.
+
+| Navn | Type | Påkrevd | Beskrivelse |
+| --- | --- | --- | --- |
+| `items` | object[] | Ja | Pakkene som skal bestilles. Minst ett element. |
+| `items[].packageId` | string | Ja | Pakke-ID-en fra [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages). Må starte med `insurance-`. |
+| `items[].quantity` | integer | Ja | Antall poliser som skal reserveres for denne pakken. Minst `1`. |
+| `referenceId` | string | Nei | Din egen referanse for bestillingen. Må være unik på tvers av alle bestillingene dine, inkludert eSIM-bestillinger. |
+
+Begrensninger:
+
+- Den totale `quantity` for alle elementer i én bestilling kan ikke overstige `5`.
+- Hver `packageId` må starte med `insurance-`. Bestill eSIM-pakker med `POST /api/esim/order` i stedet. Det motsatte gjelder også: endepunktene for eSIM-bestillinger avviser forsikringspakker.
+
+<Callout type="info">
+Send en `referenceId` med hver bestilling. Gjenbruk returnerer `409`, så en forespørsel som prøves på nytt, avvises i stedet for å opprette en ny bestilling. Hvis en forespørsel får tidsavbrudd, slår du opp bestillingen med `referenceId` før du sender den på nytt. Se [Nye forsøk og idempotens](/guides/retries-and-idempotency).
+</Callout>
+
+### Eksempel på forespørsel [#usage---create-an-insurance-order]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+        {
+            "packageId": "insurance-saudi-arabia-individual-7days",
+            "quantity": 1
+        }
+    ],
+    "referenceId": "ref-123456"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'insurance-saudi-arabia-individual-7days',
+            quantity: 1
+        }
+    ],
+    referenceId: 'ref-123456'
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Eksempel på svar [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### Felt i svaret [#response-fields]
+
+Alle tre endepunktene på denne siden returnerer bestillinger i denne formen.
+
+| Felt | Type | Beskrivelse |
+| --- | --- | --- |
+| `id` | string | Bestillings-ID-en. |
+| `referenceId` | string | Referansen du sendte, eller en tom streng. |
+| `orderType` | string | Hvordan bestillingen ble lagt inn. Alltid `api` for bestillinger opprettet via dette endepunktet. |
+| `status` | string | Bestillingsstatusen, for eksempel `COMPLETED`. |
+| `total` | number | Totalbeløpet som er belastet for bestillingen. |
+| `currency` | string | Valutaen for `total`. |
+| `createdAt` | number | Unix-tidsstempel for når bestillingen ble opprettet. |
+| `updatedAt` | number | Unix-tidsstempel for når bestillingen sist ble oppdatert. |
+| `items` | object[] | Én oppføring per reservert polise. |
+| `items[].policyId` | string | ID-en til den reserverte polisen. Send den til [`POST /api/insurance/apply`](/insurance/policies#apply-insurance). |
+| `items[].packageId` | string | ID-en til pakken som er bestilt. |
+| `items[].package` | string | Visningsnavnet til pakken. |
+| `items[].type` | string | Tjenestetypen. Alltid `insurance`. |
+| `items[].price` | number | Prisen på pakken. |
+| `items[].currency` | string | Valutaen for `price`. Alltid `USD`. |
+| `items[].createdAt` | number | Unix-tidsstempel for når bestillingen ble opprettet. |
+| `items[].updatedAt` | number | Unix-tidsstempel for når bestillingen sist ble oppdatert. |
+
+<Callout type="info">
+`items` har én oppføring per polise, ikke per pakke. En `quantity` på `2` gir to oppføringer med samme `packageId`, hver med sin egen `policyId`. Utsted hver av dem separat.
+</Callout>
+
+### Feil [#errors]
+
+| HTTP-status | Melding |
+| --- | --- |
+| `400` | En valideringsmelding for forespørselen i `error`-feltet, for eksempel `"items" is required` eller `"quantity" must be greater than or equal to 1` |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Autentiseringsfeil (`401`, `403`) er oppført i [API-feil](/errors#authentication-errors).
+
+## Hent forsikringsbestilling [#get-insurance-order]
+
+Hent én forsikringsbestilling etter ID-en eller etter `referenceId`, for eksempel for å finne `policyId`-verdiene igjen etter et tidsavbrudd.
+
+`GET /api/insurance/order`
+
+**Autentisering:** tilgangstoken i `Authorization: Bearer`-headeren. Se [Autentisering](/authentication).
+
+### Parametere [#parameters-1]
+
+Send nøyaktig én av disse spørreparameterne. Sender du begge, eller ingen, returneres `400`.
+
+| Navn | Type | Påkrevd | Beskrivelse |
+| --- | --- | --- | --- |
+| `orderId` | string | Én av de to | Bestillings-ID-en som ble returnert da du opprettet bestillingen. |
+| `referenceId` | string | Én av de to | `referenceId` du sendte da du opprettet bestillingen. |
+
+### Eksempel på forespørsel [#usage---fetch-an-insurance-order]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Eksempel på svar [#sample-response-1]
+
+Feltene er de samme som i [Felt i svaret](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### Feil [#errors-1]
+
+| HTTP-status | Melding |
+| --- | --- |
+| `400` | En valideringsmelding for forespørselen i `error`-feltet, for eksempel når du sender både `orderId` og `referenceId` |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+<Callout type="info">
+Dette endepunktet finner bare forsikringsbestillinger. En bestillings-ID for eSIM returnerer `404` her, selv om bestillingen finnes. Bruk `GET /api/esim/order` for eSIM-bestillinger.
+</Callout>
+
+## Hent forsikringsbestillinger [#get-insurance-orders]
+
+List forsikringsbestillingene dine, med de nyeste først.
+
+`GET /api/insurance/orders`
+
+**Autentisering:** tilgangstoken i `Authorization: Bearer`-headeren. Se [Autentisering](/authentication).
+
+### Parametere [#parameters-2]
+
+Alle parametere er valgfrie spørreparametere.
+
+| Navn | Type | Påkrevd | Beskrivelse |
+| --- | --- | --- | --- |
+| `status` | string | Nei | Returner bare bestillinger med denne statusen, for eksempel `COMPLETED`. Eksakt og skiller mellom store og små bokstaver. |
+| `limit` | number | Nei | Det høyeste antallet bestillinger som returneres. Standard er `50`. |
+
+Bestillingene sorteres etter `createdAt`, med de nyeste først. Listen inneholder bare bestillinger du har lagt inn via API-et.
+
+### Eksempel på forespørsel [#usage---fetch-a-list-of-insurance-orders]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Eksempel på svar [#sample-response-2]
+
+`data.orders` er en liste over bestillinger med feltene i [Felt i svaret](#response-fields). Den er en tom matrise når ingenting samsvarer.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"orders": [
+			{
+				"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"referenceId": "ref-123456",
+				"orderType": "api",
+				"status": "COMPLETED",
+				"total": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539,
+				"items": [
+					{
+						"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+						"packageId": "insurance-saudi-arabia-individual-7days",
+						"package": "Individual - 7 Days",
+						"type": "insurance",
+						"price": 12,
+						"currency": "USD",
+						"createdAt": 1731837535,
+						"updatedAt": 1731837539
+					}
+				]
+			}
+		]
+	}
+}
+```

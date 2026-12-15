@@ -1,0 +1,520 @@
+---
+title: "eSIM API: voucher-yada"
+sidebarTitle: "Voucher-yada"
+description: "Samee dufcado koodh voucher ah oo la isticmaali karo, kuwaas oo mid kastaa hal eSIM siiyo qofka isticmaala. Waxaa heli kara lammaanayaal la doortay, waxaana loo furaa access token kasta."
+---
+
+Isticmaal voucher-yada marka aad rabto inaad bixiso eSIM-yo adigoon garanayn cidda isticmaali doonta. Waxaad samaysaa dufcad koodho ah, u qaybisaa sida aad doonto, koodh kastana wuxuu hal eSIM u noqdaa qofka isticmaala.
+
+<Callout type="idea">
+Codsiyadan si toos ah ugu tijaabi tixraaca API, adigoo isticmaalaya access token-kaaga:
+
+- [Samee voucher-yo](/api-reference/vouchers/create-vouchers/)
+- [Hel voucher-yada](/api-reference/vouchers/list-vouchers/)
+- [Hel voucher](/api-reference/vouchers/get-voucher/)
+- [Hel voucher adigoo isticmaalaya koodh](/api-reference/vouchers/get-voucher-by-code/)
+- [Baaji voucher](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Lammaanayaal la doortay oo keliya.** Endpoint-yada voucher-ku kama mid aha API-ga caadiga ah ee lammaanaha. Roamify waxay u furtaa access token kasta (Partner Portal wuxuu ugu yeeraa API Key), iyadoo la socota liis-oggolaansho oo ah baakadaha saxda ah ee token-kaasi u samayn karo voucher-yo. Haddii sifadan aan laga furin token-kaaga, endpoint kasta oo boggan ku jira wuxuu soo celiyaa `403`. La xiriir [support@getroamify.com](mailto:support@getroamify.com) si laguu furo.
+</Callout>
+
+## Sida voucher-yadu u shaqeeyaan [#how-vouchers-work]
+Voucher waa koodh la isticmaali karo oo u dhigma hal eSIM. Si ka duwan [dalab](/esims/orders), voucher-ku kuma xirna socoto marka aad samayso. Waxaad samaysaa dufcad, qaybisaa koodhadhka (kaarar hadiyad ah, ololeyaal, is-diiwaangelinta hoteelka, raalli-gelinta taageerada), qofka isticmaala koodh-na wuxuu qaataa eSIM-ka.
+
+Roamify waxay abuurtaa eSIM-ka ka dambeeya voucher kasta marka aad samayso, sidaas darteed dufcaddu waxay ku eg tahay 10 voucher. Voucher kastaa wuxuu leeyahay `code` iyo `redeemUrl` oo qaabkiisu yahay `https://www.getroamify.com/voucher/{code}`. Macmiilkaaga sii koodhka haddii uu qori doono, ama URL-ka haddii aad link u dirayso.
+
+```mermaid
+sequenceDiagram
+    participant App as App-kaaga
+    participant R as Roamify
+    participant C as Macmiil
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Voucher-yo leh code iyo redeemUrl
+    App->>C: U dir code-ka ama redeemUrl
+    C->>R: Ku isticmaal website-ka Roamify
+    Note over R: Xaaladda voucher-ku waxay noqotaa REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Voucher-ka iyo xaaladdiisa hadda
+```
+
+## Shuruudaha helitaanka [#access-requirements]
+Laba hubin ayaa lagu sameeyaa codsiyada voucher-ka, labaduba waxay ku xiran yihiin access token-kaaga:
+
+| Hubin | Waxay khusaysaa | Khaladka marka ay fashilanto |
+| --- | --- | --- |
+| Sifada voucher-ka waa laga furay token-kaaga | Endpoint kasta oo voucher ah | `403` Voucher creation is not enabled for this API key |
+| `packageId` wuxuu ku jiraa liis-oggolaanshaha token-kaaga | [Samee voucher-yo](#create-vouchers) oo keliya | `403` This packageId is not allowed for voucher creation with this API key |
+
+Liis-oggolaanshuhu wuxuu bixiyaa oggolaansho; ma sifeeyo. Token aan liiskiisa baakad ku jirin waxba ma samayn karo. Baakadaha la oggol yahay waxaad ku heshiisaan Roamify marka sifada la daaro. API-gu ma soo celiyo liiska, sidaas darteed nuqul ka hayso dhinacaaga.
+
+## Samee voucher-yo [#create-vouchers]
+Wuxuu sameeyaa dufcad voucher-yo ah oo hal baakad ah.
+
+`POST /api/esim/vouchers`. Wuxuu u baahan yahay access token-kaaga.
+
+| Goobta body-ga | Nooc | Qasab | Sharaxaad |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Haa | Baakadda eSIM ee voucher-yada loo samaynayo. Waa inay ku jirtaa liis-oggolaanshaha token-kaaga. |
+| `quantity` | `integer` | Maya | Inta voucher ee la samaynayo, laga bilaabo `1` ilaa `10`. Caadi ahaan waa `1`. |
+| `referenceId` | `string` | Maya | Aqoonsigaaga gaarka ah ee dufcadda. Waa inaanu madhnaan, waana inaanu la mid noqon dufcad hore. |
+| `notes` | `string` | Maya | Qoraal xor ah oo lagu kaydiyo voucher kasta oo dufcadda ku jira. Wuxuu noqon karaa string madhan. |
+
+<Callout type="warn">
+**Had iyo jeer dir `referenceId`.** Samaynta voucher-yadu iskeed ma aha idempotent: codsi dib loogu celiyay oo aan lahayn `referenceId` wuxuu sameeyaa dufcad labaad. Marka `referenceId` la diro, ku celinta dufcad horay u dhacday waxay soo celisaa `409`, waxaadna ku heli kartaa voucher-yadii ay samaysay [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Tusaale codsi [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Tusaale jawaab [#sample-response]
+Codsi guulaysta wuxuu soo celiyaa `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Goobaha jawaabta [#response-fields]
+
+| Goob | Nooc | Sharaxaad |
+| --- | --- | --- |
+| `referenceId` | `string` | `referenceId` ee aad dirtay, ama string madhan haddii aadan midna dirin. |
+| `requestedQuantity` | `integer` | Inta voucher ee aad codsatay. |
+| `quantity` | `integer` | Inta voucher ee dhab ahaan la sameeyay. |
+| `vouchers` | `array` | Voucher-yada la sameeyay. Eeg [shayga voucher-ka](#the-voucher-object). |
+
+<Callout type="warn">
+Dufcaddu waxay ku fidsan tahay dhowr dalab eSIM, sidaas darteed `quantity` wuxuu ka yaraan karaa `requestedQuantity` haddii dufcaddu bartamaha ku istaagto. Labada barbardhig jawaab kasta. Ha ku celin isla codsiga si aad u buuxiso farqiga: voucher-yadii la sameeyay horay ayay kuu yihiin, waxaadna ku heli kartaa `referenceId`. Inta dhimman u samee dufcad cusub oo leh `referenceId` cusub.
+</Callout>
+
+### Khaladaadka [#errors]
+
+| Xaaladda HTTP | Fariin |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Hel voucher-yada [#get-vouchers]
+Wuxuu liis gareeyaa voucher-yadaaga, kuwa ugu cusub marka hore, oo leh sifeeyayaal ikhtiyaari ah.
+
+`GET /api/esim/vouchers`. Wuxuu u baahan yahay access token-kaaga.
+
+| Halbeegga query | Nooc | Qasab | Sharaxaad |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Maya | Soo celi oo keliya voucher-yada lagu sameeyay `referenceId`-kan. |
+| `status` | `string` | Maya | Soo celi oo keliya voucher-yada xaaladdan ku jira: `ACTIVE`, `REDEEMED` ama `CANCELLED`, xarfo waaweyn. Eeg [xaaladaha voucher-ka](#voucher-statuses). |
+| `packageId` | `string` | Maya | Soo celi oo keliya voucher-yada baakaddan. |
+| `limit` | `integer` | Maya | Tirada ugu badan ee voucher-yada la soo celinayo, ugu yaraan `1`. |
+
+Natiijooyinka waxaa lagu kala horraysiiyaa `createdAt`, kuwa ugu cusub marka hore. `limit` wuxuu dhaqan galaa kadib kala horraysiinta, sidaas darteed wuxuu soo celiyaa voucher-yada ugu dambeeyay. La'aanta `limit`, waxaad helaysaa voucher kasta oo ku habboon.
+
+<Callout type="info">
+Endpoint-kan bogag looma kala qaybiyo. Haddii aad samayso tiro badan, ku sifee `referenceId` si aad hal dufcad mar u akhrido.
+</Callout>
+
+### Tusaale codsi [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Tusaale jawaab [#sample-response-1]
+`data.referenceId` wuxuu ku celiyaa `referenceId` ee aad ku sifaysay, ama waa string madhan haddii aadan midna ku sifayn.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Khaladaadka [#errors-1]
+
+| Xaaladda HTTP | Fariin |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Hel voucher [#get-voucher]
+Wuxuu soo celiyaa hal voucher iyadoo la raacayo aqoonsigiisa.
+
+`GET /api/esim/voucher/{voucherId}`. Wuxuu u baahan yahay access token-kaaga.
+
+| Halbeegga path | Nooc | Qasab | Sharaxaad |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Haa | `id` ee voucher-ka. |
+
+### Tusaale codsi [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Tusaale jawaab [#sample-response-2]
+Voucher-kan waa la isticmaalay, sidaas darteed `redeemedAt` waa la dhigay.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Khaladaadka [#errors-2]
+Voucher uu leeyahay lammaane kale wuxuu soo celiyaa `404`, ma aha `403`.
+
+| Xaaladda HTTP | Fariin |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Hel voucher adigoo isticmaalaya koodh [#get-voucher-by-code]
+Wuxuu soo celiyaa hal voucher iyadoo la raacayo koodhka aad bixisay. Isticmaal marka macmiil kula soo xiriiro isagoo haysta koodh oo keliya.
+
+`GET /api/esim/voucher/code/{code}`. Wuxuu u baahan yahay access token-kaaga.
+
+| Halbeegga path | Nooc | Qasab | Sharaxaad |
+| --- | --- | --- | --- |
+| `code` | `string` | Haa | Koodhka voucher-ka. |
+
+Roamify waxay koodhka habaysaa ka hor intaanay is barbardhigin: waxay ka gooysaa meelaha bannaan, waxay u beddeshaa xarfo waaweyn, waxayna ka saartaa xaraf kasta oo aan ahayn xaraf ama god. Sidaas darteed `r7k2-m9qx-4b1d` iyo `R7K2M9QX4B1D` waxay helaan isla voucher-ka. Kadib habaynta, koodhku waa inuu noqdaa si sax ah **12 xaraf iyo god**; wax kasta oo kale wuxuu soo celiyaa `404`.
+
+### Tusaale codsi [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Tusaale jawaab [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Khaladaadka [#errors-3]
+
+| Xaaladda HTTP | Fariin |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Baaji voucher [#revoke-voucher]
+Wuxuu baajiyaa voucher iyo eSIM-ka ka dambeeya. U isticmaal koodh si khalad ah loo diray, la fidiyay, ama aan la sii rabin.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Wuxuu u baahan yahay access token-kaaga. Ma jiro body codsi.
+
+| Halbeegga path | Nooc | Qasab | Sharaxaad |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Haa | `id` ee voucher-ka la baajinayo. |
+
+<Callout type="warn">
+Baajintu waa joogto: waxay baajisaa labadaba koodhka iyo eSIM-ka ka dambeeya. Waxaad baajin kartaa oo keliya voucher-yada `ACTIVE` ah. Voucher uu macmiil horay u isticmaalay dib looma qaadan karo wuxuuna soo celiyaa `409`.
+</Callout>
+
+### Tusaale codsi [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Tusaale jawaab [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Khaladaadka [#errors-4]
+
+| Xaaladda HTTP | Fariin |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Shayga voucher-ka [#the-voucher-object]
+Samee voucher-yo, hel voucher-yada, hel voucher iyo hel voucher adigoo isticmaalaya koodh dhammaantood waxay voucher-yada ku soo celiyaan qaabkan.
+
+| Goob | Nooc | Sharaxaad |
+| --- | --- | --- |
+| `id` | `string` | Aqoonsiga voucher-ka. La isticmaal [hel voucher](#get-voucher) iyo [baaji voucher](#revoke-voucher). |
+| `code` | `string` | Koodhka 12-ka xaraf ah ee aad siiso macmiilkaaga. |
+| `redeemUrl` | `string` | Link-ga isticmaalka, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Xaaladda voucher-ka. Eeg [xaaladaha voucher-ka](#voucher-statuses). |
+| `referenceId` | `string` | `referenceId` ee dufcadda, ama string madhan. |
+| `packageId` | `string` | Baakadda eSIM ee uu voucher-ku u dhigmo. |
+| `package` | `string` | Magaca muuqda ee baakadda, tusaale ahaan `1 GB - 365 Days`. |
+| `destination` | `string` | Waddanka ama gobolka ay baakaddu daboosho. |
+| `price` | `number` | Qiimaha baakadda. |
+| `currency` | `string` | Lacagta `price`. Had iyo jeer `USD`. |
+| `esimId` | `string` | Aqoonsiga eSIM-ka ka dambeeya voucher-ka. |
+| `orderId` | `string` | Aqoonsiga dalabka lagu abuuray eSIM-ka. |
+| `notes` | `string` | Qoraalka aad ku kaydisay dufcadda, ama string madhan. |
+| `redeemedAt` | `number \| null` | Unix timestamp-ka isticmaalka, ama `null` haddii aan weli la isticmaalin. |
+| `createdAt` | `number` | Unix timestamp-ka markii voucher-ka la abuuray. |
+| `updatedAt` | `number` | Unix timestamp-ka isbeddelkii ugu dambeeyay ee voucher-ka. |
+
+## Xaaladaha voucher-ka [#voucher-statuses]
+
+| Xaalad | Macnaha |
+| --- | --- |
+| `ACTIVE` | Waa la sameeyay oo weli lama qaadan. Koodhka waa la isticmaali karaa, voucher-kana waad baajin kartaa. |
+| `REDEEMED` | Macmiil ayaa qaatay voucher-ka. `redeemedAt` waa la dhigay, mana baajin kartid mar dambe. |
+| `CANCELLED` | Adiga ayaa baajiyay voucher-ka. Koodhka iyo eSIM-ka ka dambeeya ma shaqeeyaan mar dambe. |

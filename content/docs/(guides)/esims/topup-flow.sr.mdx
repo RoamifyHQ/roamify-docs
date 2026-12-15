@@ -1,0 +1,119 @@
+---
+title: "Ток допуне"
+sidebarTitle: "Ток допуне"
+description: "Додајте податке eSIM картици коју ваш клијент већ има: проверите да ли подржава допуне, изаберите компатибилан пакет, направите поруџбину допуне и потврдите је."
+---
+
+<Callout type="idea">
+Испробајте ове захтеве уживо у API референци, са сопственим приступним токеном:
+
+- [Преузимање допуна компатибилних са eSIM картицом](/api-reference/esims/get-compatible-top-up-packages/)
+- [Креирање поруџбине допуне](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Пратите овај ток када клијент већ има Roamify eSIM и треба му више података или више дана. Допуна додаје пакет постојећој eSIM картици, која задржава свој ICCID.
+
+## Када користити овај ток [#when-to-use-this-flow]
+Користите га када је све од наведеног испуњено:
+
+- eSIM профил је генерисан. Ако није, прво позовите [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+- eSIM подржава допуне: `withTopUp` је `true`. То можете видети на пакету пре продаје, а на eSIM картици после ње.
+- Знате `iccid` eSIM картице. Налази се у одговору `/apply` и [`GET /api/esim`](/esims/esims).
+
+Ако eSIM не подржава допуне, уместо тога продајте клијенту нову eSIM картицу.
+
+## Преглед тока [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp is true?"}
+    B -- No --> X["Offer a new eSIM"]
+    B -- Yes --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Any packages?"}
+    D -- No --> X
+    D -- Yes --> E["POST /api/esim/order/topup"]
+    E --> F{"status is COMPLETED?"}
+    F -- Not yet --> G["Wait, then GET /api/esim/order"]
+    G --> F
+    F -- Yes --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Корак по корак [#step-by-step-flow]
+
+### 1. Проверите да ли eSIM подржава допуне [#step-1-verify-esim-eligibility]
+Позовите `GET /api/esim?iccid=...` и проверите да ли одговор има `withTopUp` постављено на `true`. Ако је `false`, станите овде: поруџбина допуне за ову eSIM картицу неће успети.
+
+### 2. Пронађите компатибилне пакете за допуну [#step-2-find-compatible-top-up-packages]
+Позовите `GET /api/esim/topup/packages?iccid=...`. Враћа само пакете који могу да се додају овој eSIM картици, као низ у `data`. Празан низ значи да за њу нема доступне допуне.
+
+| Параметар упита | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `iccid` | string | Да | ICCID eSIM картице. |
+| `days` | number | Не | Само пакети који важе тачно овај број дана. |
+| `gbs` | number | Не | Само пакети са тачно оволико података, у GB. |
+| `isUnlimited` | boolean | Не | Пошаљите `true` да бисте добили само пакете са неограниченим подацима. |
+| `packageId` | string | Не | Само пакет са овим ID-јем. |
+
+Прикажите опције клијенту и сачувајте `packageId` који изабере. Поља одговора описана су у [Преузимање допуна компатибилних са eSIM картицом](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Направите поруџбину допуне [#step-3-create-top-up-order]
+Позовите `POST /api/esim/order/topup` са:
+
+| Поље тела | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `iccid` | string | Да | ICCID eSIM картице коју допуњујете. |
+| `packageId` | string | Да | `packageId` који сте изабрали у кораку 2. |
+| `referenceId` | string | Не | Ваш сопствени јединствени ID за ову поруџбину. Топло препоручено. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Поруџбина се плаћа са вашег [салда налога](/esims/balance). Погледајте [Креирање поруџбине допуне](/esims/orders#create-top-up-order) за комплетан одговор.
+
+### 4. Потврдите статус поруџбине [#step-4-confirm-order-status]
+Проверите `status` у одговору на поруџбину. Ако је `COMPLETED`, пређите на корак 5. У супротном, сачекајте и позивајте `GET /api/esim/order?orderId=...` (или `?referenceId=...`) док не буде, уз постепено одлагање између позива. [Статуси поруџбине](/esims/orders#order-statuses) наведени су на страници Поруџбине.
+
+### 5. Потврдите нову количину података [#step-5-confirm-updated-usage]
+Позовите `GET /api/esim/usage?iccid=...` да проверите податке eSIM картице после допуне и обавестите клијента да је спремна. Прескочите овај корак за пакете где је `withUsageCheck` `false`, јер за њих потрошња није доступна.
+
+## Обрада грешака [#error-handling]
+| HTTP | Када | Шта урадити |
+| --- | --- | --- |
+| `400` | Недостаје обавезно поље као што је `iccid` или `packageId`. | Исправите захтев. |
+| `401`, `403`, `404` | Приступни токен недостаје, онемогућен је, нема дозволу за овај позив или није препознат. | Погледајте [Аутентификација](/authentication#response-and-error-handling). |
+| `404` | У вашем налогу не постоји eSIM са овим ICCID-јем (порука: "eSIM not found..."). | Проверите ICCID. |
+| `409` | `referenceId` је већ искоришћен или ваш салдо не може да покрије поруџбину. | Ако је `referenceId` искоришћен, поруџбина већ постоји: потражите је уместо да поново поручујете. Ако је салдо низак, додајте средства. |
+| `500` | eSIM не подржава допуне (порука: "eSIM topup is unavailable for this eSIM..."). | Не понављајте. Понудите нову eSIM картицу. |
+| `500` | Било која друга интерна грешка. | Пре него што поновите поруџбину, потражите је по `referenceId` да не бисте двапут купили допуну. Затим поновите са постепеним одлагањем. |
+
+Погледајте [Грешке API-ја](/errors) и [Понављање захтева и идемпотентност](/guides/retries-and-idempotency).
+
+## Повезане крајње тачке [#related-endpoints]
+- [Управљање eSIM картицама](/esims/esims): потражите eSIM, проверите потрошњу и прегледајте компатибилне допуне.
+- [Поруџбине](/esims/orders): креирајте и потражите поруџбине допуне.
+- [Преглед eSIM API-ја](/esims/overview): комплетан ток интеграције.

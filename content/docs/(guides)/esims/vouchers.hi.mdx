@@ -1,0 +1,520 @@
+---
+title: "eSIM API: वाउचर"
+sidebarTitle: "वाउचर"
+description: "रिडीम किए जा सकने वाले वाउचर कोड के बैच बनाएँ, जिनमें से हर कोड रिडीम करने वाले व्यक्ति को एक eSIM देता है। चुनिंदा पार्टनर के लिए उपलब्ध, हर एक्सेस टोकन पर अलग से सक्षम।"
+---
+
+वाउचर का उपयोग तब करें जब आप यह जाने बिना eSIM देना चाहते हैं कि उनका उपयोग कौन करेगा। आप कोड का एक बैच बनाते हैं, उन्हें जैसे चाहें बाँटते हैं, और हर कोड उसे रिडीम करने वाले व्यक्ति के लिए एक eSIM बन जाता है।
+
+<Callout type="idea">
+इन अनुरोधों को अपने एक्सेस टोकन के साथ API संदर्भ में लाइव आज़माएँ:
+
+- [वाउचर बनाएँ](/api-reference/vouchers/create-vouchers/)
+- [वाउचर की सूची प्राप्त करें](/api-reference/vouchers/list-vouchers/)
+- [वाउचर प्राप्त करें](/api-reference/vouchers/get-voucher/)
+- [कोड से वाउचर प्राप्त करें](/api-reference/vouchers/get-voucher-by-code/)
+- [वाउचर रद्द करें](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**केवल चुनिंदा पार्टनर के लिए।** वाउचर एंडपॉइंट मानक पार्टनर API का हिस्सा नहीं हैं। Roamify इन्हें हर एक्सेस टोकन (Partner Portal इसे API Key कहता है) पर अलग से सक्षम करता है, उन सटीक पैकेज की अनुमति-सूची के साथ जिनके लिए वह टोकन वाउचर बना सकता है। अगर आपके टोकन पर यह सुविधा सक्षम नहीं है, तो इस पेज का हर एंडपॉइंट `403` लौटाता है। इसे सक्षम करवाने के लिए [support@getroamify.com](mailto:support@getroamify.com) से संपर्क करें।
+</Callout>
+
+## वाउचर कैसे काम करते हैं [#how-vouchers-work]
+वाउचर एक eSIM के मूल्य का रिडीम किया जा सकने वाला कोड है। [ऑर्डर](/esims/orders) के विपरीत, वाउचर बनाते समय वह किसी यात्री से जुड़ा नहीं होता। आप एक बैच बनाते हैं, कोड बाँटते हैं (गिफ़्ट कार्ड, कैंपेन, होटल चेक-इन, सपोर्ट में सद्भावना के रूप में), और कोड रिडीम करने वाला व्यक्ति eSIM प्राप्त करता है।
+
+वाउचर बनाते समय Roamify हर वाउचर के पीछे का eSIM बना देता है, इसलिए एक बैच में अधिकतम 10 वाउचर हो सकते हैं। हर वाउचर में एक `code` और `https://www.getroamify.com/voucher/{code}` रूप का एक `redeemUrl` होता है। अगर आपका ग्राहक कोड टाइप करेगा तो उसे कोड दें, या अगर आप लिंक भेज रहे हैं तो URL दें।
+
+```mermaid
+sequenceDiagram
+    participant App as आपका ऐप
+    participant R as Roamify
+    participant C as ग्राहक
+    App->>R: POST /api/esim/vouchers
+    R-->>App: code और redeemUrl के साथ वाउचर
+    App->>C: code या redeemUrl भेजें
+    C->>R: Roamify वेबसाइट पर रिडीम करता है
+    Note over R: वाउचर की स्थिति REDEEMED हो जाती है
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: मौजूदा स्थिति के साथ वाउचर
+```
+
+## एक्सेस की आवश्यकताएँ [#access-requirements]
+वाउचर अनुरोधों पर दो जाँचें होती हैं, दोनों आपके एक्सेस टोकन से जुड़ी हैं:
+
+| जाँच | किस पर लागू | विफल होने पर त्रुटि |
+| --- | --- | --- |
+| आपके टोकन पर वाउचर सुविधा सक्षम है | हर वाउचर एंडपॉइंट | `403` Voucher creation is not enabled for this API key |
+| `packageId` आपके टोकन की अनुमति-सूची में है | केवल [वाउचर बनाएँ](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+अनुमति-सूची एक्सेस देती है; यह फ़िल्टर नहीं करती। जिस टोकन की सूची में कोई पैकेज नहीं है, वह कुछ भी नहीं बना सकता। सुविधा चालू होने पर आप Roamify के साथ अनुमत पैकेज तय करते हैं। API यह सूची नहीं लौटाता, इसलिए इसकी एक कॉपी अपने पास रखें।
+
+## वाउचर बनाएँ [#create-vouchers]
+एक पैकेज के लिए वाउचर का एक बैच बनाता है।
+
+`POST /api/esim/vouchers`। आपका एक्सेस टोकन ज़रूरी है।
+
+| बॉडी फ़ील्ड | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `packageId` | `string` | हाँ | वह eSIM पैकेज जिसके लिए वाउचर बनाने हैं। यह आपके टोकन की अनुमति-सूची में होना चाहिए। |
+| `quantity` | `integer` | नहीं | कितने वाउचर बनाने हैं, `1` से `10` तक। डिफ़ॉल्ट `1` है। |
+| `referenceId` | `string` | नहीं | बैच के लिए आपकी अपनी पहचान। यह खाली नहीं होनी चाहिए, और किसी पिछले बैच से मेल नहीं खानी चाहिए। |
+| `notes` | `string` | नहीं | बैच के हर वाउचर पर स्टोर किया जाने वाला फ़्री-टेक्स्ट नोट। यह खाली स्ट्रिंग हो सकता है। |
+
+<Callout type="warn">
+**हमेशा एक `referenceId` भेजें।** वाउचर बनाना अपने आप में आइडेम्पोटेंट नहीं है: `referenceId` के बिना दोबारा भेजा गया अनुरोध दूसरा बैच बना देता है। `referenceId` के साथ, पहले से पूरे हो चुके बैच को दोहराने पर `409` मिलता है, और आप उसके द्वारा बनाए गए वाउचर [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers) से प्राप्त कर सकते हैं।
+</Callout>
+
+### अनुरोध का उदाहरण [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### रिस्पॉन्स का नमूना [#sample-response]
+सफल अनुरोध `201 Created` लौटाता है।
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### रिस्पॉन्स फ़ील्ड [#response-fields]
+
+| फ़ील्ड | टाइप | विवरण |
+| --- | --- | --- |
+| `referenceId` | `string` | आपके द्वारा भेजा गया `referenceId`, या खाली स्ट्रिंग अगर आपने कोई नहीं भेजा। |
+| `requestedQuantity` | `integer` | आपने कितने वाउचर माँगे। |
+| `quantity` | `integer` | असल में कितने वाउचर बने। |
+| `vouchers` | `array` | बनाए गए वाउचर। [वाउचर ऑब्जेक्ट](#the-voucher-object) देखें। |
+
+<Callout type="warn">
+एक बैच कई eSIM ऑर्डर में फैला होता है, इसलिए अगर बैच बीच में रुक गया तो `quantity`, `requestedQuantity` से कम हो सकती है। हर रिस्पॉन्स पर दोनों की तुलना करें। अंतर पूरा करने के लिए वही अनुरोध दोबारा न भेजें: जो वाउचर बन चुके हैं वे पहले से आपके हैं, और आप उन्हें `referenceId` से प्राप्त कर सकते हैं। कमी को एक नए `referenceId` के साथ नए बैच के रूप में बनाएँ।
+</Callout>
+
+### त्रुटियाँ [#errors]
+
+| HTTP स्टेटस | मैसेज |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## वाउचर की सूची प्राप्त करें [#get-vouchers]
+आपके वाउचर की सूची देता है, सबसे नए पहले, वैकल्पिक फ़िल्टर के साथ।
+
+`GET /api/esim/vouchers`। आपका एक्सेस टोकन ज़रूरी है।
+
+| क्वेरी पैरामीटर | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | नहीं | केवल इस `referenceId` के तहत बनाए गए वाउचर लौटाएँ। |
+| `status` | `string` | नहीं | केवल इस स्थिति वाले वाउचर लौटाएँ: `ACTIVE`, `REDEEMED` या `CANCELLED`, कैपिटल अक्षरों में। [वाउचर की स्थितियाँ](#voucher-statuses) देखें। |
+| `packageId` | `string` | नहीं | केवल इस पैकेज के वाउचर लौटाएँ। |
+| `limit` | `integer` | नहीं | लौटाए जाने वाले वाउचर की अधिकतम संख्या, कम से कम `1`। |
+
+नतीजे `createdAt` के अनुसार, सबसे नए पहले क्रमबद्ध होते हैं। `limit` क्रमबद्ध करने के बाद लागू होता है, इसलिए यह सबसे हाल के वाउचर लौटाता है। `limit` के बिना, आपको हर मेल खाता वाउचर मिलता है।
+
+<Callout type="info">
+यह एंडपॉइंट पेजिनेटेड नहीं है। अगर आप बड़ी संख्या में वाउचर बनाते हैं, तो एक बार में एक बैच पढ़ने के लिए `referenceId` से फ़िल्टर करें।
+</Callout>
+
+### अनुरोध का उदाहरण [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### रिस्पॉन्स का नमूना [#sample-response-1]
+`data.referenceId` वही `referenceId` लौटाता है जिससे आपने फ़िल्टर किया था, या खाली स्ट्रिंग होता है अगर आपने उससे फ़िल्टर नहीं किया।
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### त्रुटियाँ [#errors-1]
+
+| HTTP स्टेटस | मैसेज |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## वाउचर प्राप्त करें [#get-voucher]
+किसी एक वाउचर को उसकी ID से लौटाता है।
+
+`GET /api/esim/voucher/{voucherId}`। आपका एक्सेस टोकन ज़रूरी है।
+
+| पाथ पैरामीटर | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | हाँ | वाउचर की `id`। |
+
+### अनुरोध का उदाहरण [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### रिस्पॉन्स का नमूना [#sample-response-2]
+यह वाउचर रिडीम हो चुका है, इसलिए `redeemedAt` सेट है।
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### त्रुटियाँ [#errors-2]
+किसी दूसरे पार्टनर का वाउचर `404` लौटाता है, `403` नहीं।
+
+| HTTP स्टेटस | मैसेज |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## कोड से वाउचर प्राप्त करें [#get-voucher-by-code]
+आपके द्वारा बाँटे गए कोड से किसी एक वाउचर को लौटाता है। इसका उपयोग तब करें जब कोई ग्राहक केवल एक कोड के साथ आपसे संपर्क करे।
+
+`GET /api/esim/voucher/code/{code}`। आपका एक्सेस टोकन ज़रूरी है।
+
+| पाथ पैरामीटर | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `code` | `string` | हाँ | वाउचर कोड। |
+
+मिलान करने से पहले Roamify कोड को सामान्य रूप में बदलता है: यह आगे-पीछे के स्पेस हटाता है, कोड को कैपिटल अक्षरों में बदलता है और हर वह कैरेक्टर हटाता है जो अक्षर या अंक नहीं है। इसलिए `r7k2-m9qx-4b1d` और `R7K2M9QX4B1D` एक ही वाउचर खोजते हैं। सामान्य रूप में बदलने के बाद, कोड में ठीक **12 अक्षर और अंक** होने चाहिए; इसके अलावा कुछ भी `404` लौटाता है।
+
+### अनुरोध का उदाहरण [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### रिस्पॉन्स का नमूना [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### त्रुटियाँ [#errors-3]
+
+| HTTP स्टेटस | मैसेज |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## वाउचर रद्द करें [#revoke-voucher]
+किसी वाउचर और उसके पीछे के eSIM को रद्द करता है। इसका उपयोग ऐसे कोड के लिए करें जो गलती से भेजा गया, लीक हो गया, या अब नहीं चाहिए।
+
+`PUT /api/esim/voucher/{voucherId}/revoke`। आपका एक्सेस टोकन ज़रूरी है। कोई अनुरोध बॉडी नहीं।
+
+| पाथ पैरामीटर | टाइप | आवश्यक | विवरण |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | हाँ | रद्द किए जाने वाले वाउचर की `id`। |
+
+<Callout type="warn">
+रद्द करना स्थायी है: यह कोड और उसके पीछे का eSIM, दोनों रद्द कर देता है। आप केवल `ACTIVE` वाउचर रद्द कर सकते हैं। जिस वाउचर को ग्राहक पहले ही रिडीम कर चुका है, उसे वापस नहीं लिया जा सकता और वह `409` लौटाता है।
+</Callout>
+
+### अनुरोध का उदाहरण [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### रिस्पॉन्स का नमूना [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### त्रुटियाँ [#errors-4]
+
+| HTTP स्टेटस | मैसेज |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## वाउचर ऑब्जेक्ट [#the-voucher-object]
+वाउचर बनाएँ, वाउचर की सूची प्राप्त करें, वाउचर प्राप्त करें और कोड से वाउचर प्राप्त करें, ये सभी इसी आकार में वाउचर लौटाते हैं।
+
+| फ़ील्ड | टाइप | विवरण |
+| --- | --- | --- |
+| `id` | `string` | वाउचर ID। इसका उपयोग [वाउचर प्राप्त करें](#get-voucher) और [वाउचर रद्द करें](#revoke-voucher) के साथ करें। |
+| `code` | `string` | 12 कैरेक्टर वाला कोड जो आप अपने ग्राहक को देते हैं। |
+| `redeemUrl` | `string` | रिडीम करने का लिंक, `https://www.getroamify.com/voucher/{code}`। |
+| `status` | `string` | वाउचर की स्थिति। [वाउचर की स्थितियाँ](#voucher-statuses) देखें। |
+| `referenceId` | `string` | बैच का `referenceId`, या खाली स्ट्रिंग। |
+| `packageId` | `string` | वह eSIM पैकेज जिसके मूल्य का वाउचर है। |
+| `package` | `string` | पैकेज का दिखाया जाने वाला नाम, उदाहरण के लिए `1 GB - 365 Days`। |
+| `destination` | `string` | वह देश या क्षेत्र जिसे पैकेज कवर करता है। |
+| `price` | `number` | पैकेज की कीमत। |
+| `currency` | `string` | `price` की मुद्रा। हमेशा `USD`। |
+| `esimId` | `string` | वाउचर के पीछे के eSIM की ID। |
+| `orderId` | `string` | उस ऑर्डर की ID जिसके तहत eSIM बना था। |
+| `notes` | `string` | बैच पर आपके द्वारा स्टोर किया गया नोट, या खाली स्ट्रिंग। |
+| `redeemedAt` | `number \| null` | रिडीम होने का Unix टाइमस्टैम्प, या `null` अगर अभी रिडीम नहीं हुआ। |
+| `createdAt` | `number` | वाउचर बनने का Unix टाइमस्टैम्प। |
+| `updatedAt` | `number` | वाउचर में आखिरी बदलाव का Unix टाइमस्टैम्प। |
+
+## वाउचर की स्थितियाँ [#voucher-statuses]
+
+| स्थिति | अर्थ |
+| --- | --- |
+| `ACTIVE` | बनाया गया है और अभी क्लेम नहीं हुआ। कोड रिडीम किया जा सकता है, और आप वाउचर रद्द कर सकते हैं। |
+| `REDEEMED` | किसी ग्राहक ने वाउचर क्लेम कर लिया है। `redeemedAt` सेट है, और आप इसे अब रद्द नहीं कर सकते। |
+| `CANCELLED` | आपने वाउचर रद्द कर दिया। कोड और उसके पीछे का eSIM अब काम नहीं करते। |

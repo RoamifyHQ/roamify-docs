@@ -1,0 +1,455 @@
+---
+title: "Polițe de asigurare"
+sidebarTitle: "Polițe"
+description: "Emiteți o poliță de asigurare rezervată pentru un călător nominalizat, apoi citiți o poliță sau listați polițele și statusurile lor."
+---
+
+Folosiți aceste endpointuri după ce ați [plasat o comandă de asigurare](/insurance/orders#create-insurance-order). Comanda vă oferă câte un `policyId` pentru fiecare poliță rezervată. Aplicați fiecare `policyId` cu datele călătorului pentru a emite polița, apoi citiți polița pentru a obține documentul poliței pentru client.
+
+<Callout type="idea">
+Încercați aceste cereri în timp real în referința API, cu propriul token de acces:
+
+- [Aplicarea asigurării](/api-reference/insurance/apply-insurance/)
+- [Obținerea unei polițe de asigurare](/api-reference/insurance/get-insurance-policy/)
+- [Obținerea polițelor de asigurare](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Eligibilitate: doar cetățeni și rezidenți ai Arabiei Saudite.** Puteți vinde pachete de asigurare doar călătorilor care sunt cetățeni sau rezidenți ai Arabiei Saudite. Validarea Roamify este în mod intenționat mai permisivă decât regulile oricărui furnizor, așa că un călător neeligibil poate trece de validarea de aici și poate fi totuși respins de furnizor la emiterea poliței.
+</Callout>
+
+## Aplicarea asigurării [#apply-insurance]
+
+Emiteți o poliță rezervată pentru un călător nominalizat. Acesta este pasul care creează polița de asigurare propriu-zisă.
+
+`POST /api/insurance/apply`
+
+**Autentificare:** tokenul de acces în headerul `Authorization: Bearer`. Consultați [Autentificare](/authentication).
+
+### Parametri [#parameters]
+
+Trimiteți un corp JSON. Toate datele calendaristice folosesc formatul `DD/MM/YYYY`.
+
+| Nume | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `policyId` | string | Da | ID-ul poliței rezervate, din `items` de la [`POST /api/insurance/order`](/insurance/orders#create-insurance-order). |
+| `startDate` | string | Da | Prima zi de acoperire. |
+| `endDate` | string | Da | Ultima zi de acoperire. |
+| `mobile` | string | Da | Numărul de telefon mobil al călătorului. |
+| `email` | string | Da | Adresa de e-mail a călătorului. |
+| `insurer` | object | Da | Călătorul asigurat. |
+| `insurer.firstName` | string | Da | Prenumele călătorului. |
+| `insurer.lastName` | string | Da | Numele de familie al călătorului. |
+| `insurer.nationality` | string | Da | Naționalitatea călătorului. |
+| `insurer.dateOfBirth` | string | Dacă pachetul o cere | Data nașterii călătorului. |
+| `insurer.idNumber` | string | Dacă pachetul o cere | Numărul de identificare al călătorului. |
+| `insurer.passportNumber` | string | Dacă pachetul o cere | Numărul pașaportului călătorului. |
+
+### Ce câmpuri despre călător sunt obligatorii [#which-traveller-fields-are-required]
+
+Pachetul comandat decide, prin indicatorii săi `requirements`, dacă `dateOfBirth`, `idNumber`, `passportNumber` și `mobile` sunt obligatorii. Indicatorii sunt copiați pe poliță la plasarea comenzii. Citiți-i din [`GET /api/insurance/packages`](/insurance/packages#requirements) înainte de a construi formularul de checkout sau din [`GET /api/insurance/policy`](#get-insurance-policy) pentru o poliță pe care o aveți deja.
+
+| Indicator `requirements` | Câmpul pe care îl controlează | Când este `true` |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | Trebuie trimis |
+| `idNumber` | `insurer.idNumber` | Trebuie trimis |
+| `passportNumber` | `insurer.passportNumber` | Trebuie trimis |
+| `phoneNumber` | `mobile` | Trebuie trimis |
+
+Un câmp pe care pachetul nu îl cere este ignorat. Un câmp pe care îl cere trebuie să fie prezent și corect formatat.
+
+<Callout type="warn">
+`mobile` și `email` sunt obligatorii la **fiecare** apel apply, indiferent de indicatorii `requirements`. Furnizorul are nevoie de o modalitate de a contacta călătorul pentru a emite polița.
+</Callout>
+
+### Reguli de validare [#validation-rules]
+
+| Câmp | Regulă |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, cu cel puțin o zi în viitor. Acoperirea nu poate începe în ziua curentă. Datele sunt comparate în UTC. |
+| `endDate` | `DD/MM/YYYY`, strict după `startDate` și în limita valorii `day` a pachetului comandat. |
+| `mobile` | Între 8 și 15 cifre, în format internațional, fără `+` la început. De exemplu `966512345678`. |
+| `email` | O adresă de e-mail validă. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, în trecut și cu cel mult 120 de ani în urmă. |
+| `insurer.idNumber` | Între 5 și 20 de litere sau cifre. |
+| `insurer.passportNumber` | Între 5 și 20 de litere sau cifre. |
+
+API-ul se oprește la prima problemă găsită, așa că o cerere cu mai multe greșeli le raportează pe rând.
+
+<Callout type="info">
+Aceste reguli sunt intenționat mai largi decât ceea ce acceptă orice furnizor individual. De exemplu, furnizorul actual pentru Arabia Saudită acceptă doar un ID saudit din 10 cifre și un număr mobil cu prefixul `966` și verifică singur acest lucru la emitere. Trecerea de validarea Roamify nu garantează că furnizorul emite polița.
+</Callout>
+
+### Exemplu de cerere [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Exemplu de răspuns [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+Răspunsurile privind polițele nu returnează niciodată datele personale ale călătorului. Numărul de identificare, numărul pașaportului, data nașterii, naționalitatea, numărul de mobil și adresa de e-mail trimise nu sunt returnate. Primiți doar `insurerName` și documentul poliței emise.
+</Callout>
+
+### Câmpurile răspunsului [#response-fields]
+
+Toate cele trei endpointuri de pe această pagină returnează polițele în această formă.
+
+| Câmp | Tip | Descriere |
+| --- | --- | --- |
+| `policyId` | string | ID-ul poliței. |
+| `orderId` | string | ID-ul comenzii care a rezervat polița. |
+| `packageId` | string | ID-ul pachetului de asigurare. |
+| `package` | string | Numele afișat al pachetului. |
+| `countryName` | string | Țara pentru care este polița. |
+| `type` | string | Tipul serviciului. Întotdeauna `insurance`. |
+| `status` | string | Statusul poliței. Consultați [Statusurile polițelor](#policy-statuses). |
+| `startDate` | string | Data de început a acoperirii, `DD/MM/YYYY`. Gol până la aplicare. |
+| `endDate` | string | Data de sfârșit a acoperirii, `DD/MM/YYYY`. Gol până la aplicare. |
+| `insurerName` | string | Numele complet al călătorului asigurat. Gol până la aplicare. |
+| `requirements` | object | Câmpurile despre călător cerute de pachetul acestei polițe. Consultați [Ce câmpuri despre călător sunt obligatorii](#which-traveller-fields-are-required). |
+| `coverage` | object | Rezumatul acoperirii: `insuredType`, `day` și `benefits`. |
+| `policy` | object sau null | Documentul poliței emise sau `null` până când furnizorul o emite. |
+| `policy.policyNo` | string | Numărul poliței de la furnizor. |
+| `policy.policyIssuanceDate` | string | Data la care furnizorul a emis polița. |
+| `policy.policyLink` | string | Un link către documentul poliței. Oferiți-l clientului. |
+| `createdAt` | number | Timestamp Unix al momentului în care a fost rezervată polița. |
+| `updatedAt` | number | Timestamp Unix al ultimei actualizări a poliței. |
+| `expiredAt` | number | Timestamp Unix al momentului în care expiră acoperirea sau `-1` dacă nu este încă setat. |
+
+### Erori [#errors]
+
+| Status HTTP | Mesaj |
+| --- | --- |
+| `400` | Un mesaj de validare a cererii în câmpul `error`, de exemplu `"mobile" is required` sau `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Erorile de autentificare (`401`, `403`) sunt listate în [Erori API](/errors#authentication-errors).
+
+### Când un apel apply eșuează [#when-an-apply-call-fails]
+
+Emiterea unei polițe nu este idempotentă, așa că nu reîncercați niciodată orbește `POST /api/insurance/apply`. O poliță care este deja `ISSUED`, `ACTIVE` sau `EXPIRED` returnează `409`. Citiți codul de status și mesajul și verificați polița cu [`GET /api/insurance/policy`](#get-insurance-policy) înainte de a încerca din nou.
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Cod de status}
+    B -->|200| C["Oferiți-i clientului policy.policyLink"]
+    B -->|400| D[Corectați datele călătorului și aplicați din nou]
+    B -->|"409: în curs de emitere"| E["Interogați periodic GET /api/insurance/policy"]
+    E -->|policy este setat| C
+    B -->|"409: deja emisă"| F["Citiți-o cu GET /api/insurance/policy"]
+    B -->|502| G["Verificați GET /api/insurance/policy, apoi reîncercați sau contactați asistența"]
+```
+
+Consultați [Reîncercări și idempotență](/guides/retries-and-idempotency) pentru a vedea cum se integrează acest lucru cu restul API-ului.
+
+## Obținerea unei polițe de asigurare [#get-insurance-policy]
+
+Citiți o poliță: statusul, `requirements` și documentul poliței, după ce este emisă.
+
+`GET /api/insurance/policy`
+
+**Autentificare:** tokenul de acces în headerul `Authorization: Bearer`. Consultați [Autentificare](/authentication).
+
+### Parametri [#parameters-1]
+
+| Nume | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `policyId` | string | Da | ID-ul poliței. |
+
+Folosiți acest endpoint pentru a citi `requirements` ale unei polițe pe care o aveți deja și pentru a interoga periodic documentul poliței după un `409` care indică faptul că emiterea este în curs.
+
+### Exemplu de cerere [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Exemplu de răspuns [#sample-response-1]
+
+Această poliță a fost rezervată, dar nu a fost încă aplicată, așa că câmpurile despre călător sunt goale, iar `policy` este `null`. Câmpurile sunt aceleași ca în [Câmpurile răspunsului](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Erori [#errors-1]
+
+| Status HTTP | Mesaj |
+| --- | --- |
+| `400` | Un mesaj de validare a cererii în câmpul `error`, de exemplu `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+O poliță care aparține altui partener returnează `404`, nu `403`.
+</Callout>
+
+## Obținerea polițelor de asigurare [#get-insurance-policies]
+
+Listați polițele de asigurare, de la cea mai recentă la cea mai veche, opțional pentru o anumită comandă sau un anumit status.
+
+`GET /api/insurance/policies`
+
+**Autentificare:** tokenul de acces în headerul `Authorization: Bearer`. Consultați [Autentificare](/authentication).
+
+### Parametri [#parameters-2]
+
+Toți parametrii sunt parametri de query opționali.
+
+| Nume | Tip | Obligatoriu | Descriere |
+| --- | --- | --- | --- |
+| `orderId` | string | Nu | Returnează doar polițele rezervate de această comandă. |
+| `status` | string | Nu | Returnează doar polițele cu acest status, de exemplu `ISSUED`. Potrivire exactă, care ține cont de majuscule. Consultați [Statusurile polițelor](#policy-statuses). |
+| `limit` | number | Nu | Numărul maxim de polițe returnate. Implicit `50`. |
+
+Polițele sunt sortate după `createdAt`, de la cea mai recentă la cea mai veche.
+
+### Exemplu de cerere [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Exemplu de răspuns [#sample-response-2]
+
+`data.policies` este o listă de polițe cu câmpurile din [Câmpurile răspunsului](#response-fields). Este un array gol când nu se potrivește nimic.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Statusurile polițelor [#policy-statuses]
+
+`status` al unei polițe are una dintre aceste valori.
+
+| Status | Semnificație |
+| --- | --- |
+| `NEW` | Rezervată printr-o comandă și încă neemisă. Gata pentru `POST /api/insurance/apply`. |
+| `PENDING` | Emiterea este în curs. |
+| `ISSUED` | Furnizorul a emis polița, iar obiectul `policy` este completat. |
+| `ACTIVE` | Acoperirea este în vigoare. |
+| `EXPIRED` | Acoperirea s-a încheiat. |
+| `CANCELLED` | Polița a fost anulată. |
+| `REQUIRE_ACTION` | Polița necesită atenție înainte de a putea continua. |
+| `UNKNOWN` | Statusul nu a putut fi determinat. |
+
+`POST /api/insurance/apply` returnează `409` pentru o poliță care este `ISSUED`, `ACTIVE` sau `EXPIRED`.

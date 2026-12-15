@@ -1,0 +1,87 @@
+---
+title: "วิธีขาย eSIM ในแอปของคุณ"
+sidebarTitle: "ขาย eSIM ในแอปของคุณ"
+description: "คู่มือทีละขั้นตอนสำหรับการขาย eSIM สำหรับการเดินทางในแอปของคุณด้วย Roamify API: ค้นหาแพ็กเกจ สั่งซื้อ สร้างโปรไฟล์ แชร์ และติดตามการใช้งาน"
+---
+
+คู่มือนี้จะพาคุณผ่านเส้นทางที่สั้นที่สุด ตั้งแต่การมี access token ไปจนถึง eSIM ที่ลูกค้าของคุณติดตั้งได้ คู่มือนี้ใช้ endpoint เดียวกับหน้าเอกสารอ้างอิง ดังนั้นให้ตามลิงก์เพื่อดูรายละเอียดของทุกฟิลด์และการตอบกลับ
+
+```mermaid
+sequenceDiagram
+    participant App as Your app
+    participant API as Roamify API
+    participant C as Customer
+    App->>API: GET /api/esim/packages
+    API-->>App: Packages
+    App->>API: POST /api/esim/order
+    API-->>App: Order with an esimId per eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM profile
+    App->>API: POST /api/esim/link
+    API-->>App: Install link and access code
+    App->>C: Send the install link
+    API--)App: Webhooks for status and usage
+```
+
+## ก่อนเริ่มต้น [#before-you-start]
+
+1. สมัครใช้งานที่ [Roamify Partner Portal](https://partner.getroamify.com/sign-up) แล้วคัดลอก access token ของคุณจาก **API Keys** (ใน Partner Portal เรียกว่า API Key)
+2. พัฒนากับสภาพแวดล้อม development คือ `https://api-dev.getroamify.com` แล้วเปลี่ยนเป็น `https://api.getroamify.com` เมื่อเปิดใช้งานจริง
+3. ส่ง `Authorization: Bearer <token>` ในทุกคำขอ ดู [การยืนยันตัวตน](/authentication)
+
+## 1. ค้นหาแพ็กเกจ [#1-find-the-package]
+
+เรียก [`GET /api/esim/countries`](/esims/countries) เพื่อแสดงรายการปลายทางที่คุณขายได้ จากนั้นเรียก [`GET /api/esim/packages`](/esims/packages) โดยส่ง `name` ที่ได้รับกลับมาเป็น `country` หรือส่ง `code` ที่ได้รับกลับมาเป็น `countryCode`
+
+แพ็กเกจมีการแบ่งหน้า: ส่ง `page` และ `pageSize` และวนดึงข้อมูลเมื่อต้องการแคตตาล็อกทั้งหมด คุณยังกรองด้วย `geography`, `days`, `gbs` และ `isUnlimited` ได้ด้วย เก็บ `packageId` ของแพ็กเกจที่ลูกค้าเลือกไว้
+
+หากต้องการแสดงราคาในสกุลเงินของลูกค้า ให้ใช้ [API อัตราแลกเปลี่ยน](/exchange-rates/overview)
+
+## 2. สั่งซื้อ [#2-place-the-order]
+
+คุณสั่งซื้อได้สองวิธี ทั้งสองวิธีรับอาร์เรย์ `items` ของ `{ packageId, quantity }` และ `referenceId` ของคุณเอง (ไม่บังคับ)
+
+| | สั่งซื้อแล้ว apply | คำสั่งซื้อทันที |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order` แล้ว `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| จำนวนการเรียก | สองครั้ง | หนึ่งครั้ง: การตอบกลับมี eSIM อยู่แล้ว |
+| ใช้เมื่อ | คุณต้องการสร้าง eSIM ภายหลัง หรือแพ็กเกจต้องใช้วันเดินทาง | คุณต้องการ eSIM ทันที |
+| หมายเหตุ | ส่งกลับ `esimId` ของแต่ละ eSIM ซึ่งคุณส่งต่อให้ `/apply` | ตั้งค่า timeout ฝั่งไคลเอนต์อย่างน้อย 60 วินาที เพราะเวลาในการดำเนินการขึ้นอยู่กับสิ่งที่คุณสั่ง |
+
+คำสั่งซื้อจะชำระจากยอดเงินคงเหลือของพาร์ทเนอร์ ตรวจสอบได้ด้วย [`GET /api/balance`](/esims/balance) หรือสมัครรับ [webhook ยอดเงินคงเหลือของพาร์ทเนอร์](/webhooks/types/partner-balance)
+
+<Callout type="info">
+ส่ง `referenceId` ไปกับทุกคำสั่งซื้อ ค่านี้ต้องไม่ซ้ำกันในคำสั่งซื้อทั้งหมดของคุณ (การส่งซ้ำจะได้ `409`) และคุณค้นหาคำสั่งซื้อได้ด้วย `GET /api/esim/order?referenceId=...` หากคำขอหมดเวลา ให้ค้นหาคำสั่งซื้อก่อนส่งอีกครั้ง ดู [การลองใหม่และ idempotency](/guides/retries-and-idempotency)
+</Callout>
+
+## 3. สร้างโปรไฟล์ eSIM [#3-generate-the-esim-profile]
+
+ข้ามขั้นตอนนี้หากคุณใช้คำสั่งซื้อทันที
+
+มิฉะนั้น ให้เรียก [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) พร้อม `esimId` จากรายการในคำสั่งซื้อ หรือพร้อม `referenceId` ของคำสั่งซื้อเพื่อสร้าง eSIM ทั้งหมดในคราวเดียว การตอบกลับจะมีโปรไฟล์ eSIM
+
+หากแพ็กเกจต้องใช้วันเดินทาง (`requirements.travelDate` เป็น `true`) ให้ส่ง `startDate` ในรูปแบบ `YYYY-MM-DD` ด้วย คำสั่งซื้อทันทีรับ `startDate` ไม่ได้ ดังนั้นให้ใช้วิธีสั่งซื้อแล้ว apply สำหรับแพ็กเกจเหล่านี้ หากคุณสั่งซื้อทันทีสำหรับแพ็กเกจดังกล่าว คำสั่งซื้อจะยังถูกสร้าง: การตอบกลับ `400` จะมีออบเจ็กต์ `recovery` ที่มี `orderId` และ `referenceId` และคุณทำให้เสร็จได้ด้วย `POST /api/esim/apply`
+
+## 4. ส่ง eSIM ให้ลูกค้า [#4-give-the-customer-the-esim]
+
+สร้างลิงก์ติดตั้งด้วย [`POST /api/esim/link`](/esims/esims-link) แล้วส่งให้ลูกค้าของคุณ การตอบกลับจะมีลิงก์ รหัสเข้าถึง และ URL สำหรับแชร์ผ่าน WhatsApp ที่เตรียมไว้ให้แล้ว
+
+หากต้องการตรวจสอบว่าโทรศัพท์ของลูกค้ารองรับ eSIM หรือไม่ ให้ใช้ [`GET /api/compatible-devices`](/esims/compatible-devices)
+
+## 5. ติดตามการใช้งานและท็อปอัพ [#5-track-usage-and-top-up]
+
+ดูปริมาณดาต้าที่เหลือด้วย `GET /api/esim/usage?iccid=...` และรายละเอียดรายวันด้วย `GET /api/esim/usage/details?iccid=...` ดู [eSIM](/esims/esims)
+
+เมื่อลูกค้าต้องการดาต้าเพิ่ม ให้ทำตาม [ขั้นตอนการท็อปอัพ](/esims/topup-flow) การท็อปอัพใช้ได้เฉพาะกับ eSIM ที่รองรับเท่านั้น (`withTopUp` เป็น `true`)
+
+## 6. รับฟังอีเวนต์ [#6-listen-for-events]
+
+แทนการเรียก API ซ้ำ ๆ ให้ตั้งค่า webhook URL แล้วให้ Roamify แจ้งเตือนคุณ Roamify จะส่งอีเวนต์ที่มีลายเซ็นสำหรับ [สถานะ eSIM](/webhooks/types/esim-status) [การใช้งาน eSIM](/webhooks/types/esim-usage) [ยอดเงินคงเหลือของพาร์ทเนอร์](/webhooks/types/partner-balance) [คำสั่งซื้อแอฟฟิลิเอต](/webhooks/types/affiliate-orders) และ [การคืนเงิน](/webhooks/types/refund) ดู [Webhook](/webhooks/overview)
+
+ตรวจสอบทุกคำขอด้วยเฮดเดอร์ `X-Roamify-Signature` (HMAC-SHA256) และตอบ `200 OK` ภายใน 3 วินาที ดู [การตรวจสอบ webhook](/webhooks/verification)
+
+## หากเกิดปัญหา [#if-something-goes-wrong]
+
+- ค้นหาสถานะและข้อความได้ใน [ข้อผิดพลาดของ API](/errors)
+- หากลูกค้าใช้ eSIM ไม่ได้ ให้ส่ง [คำขอคืนเงิน](/esims/refunds) ฝ่ายสนับสนุนของ Roamify จะตรวจสอบ และการคืนเงินจะเกิดขึ้นหลังได้รับการอนุมัติเท่านั้น
+- สำหรับเรื่องอื่น ๆ ส่งอีเมลไปที่ [support@getroamify.com](mailto:support@getroamify.com) หรือดู [คำถามที่พบบ่อย](/faq)

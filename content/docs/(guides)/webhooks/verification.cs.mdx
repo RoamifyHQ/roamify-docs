@@ -1,0 +1,102 @@
+---
+title: "Ověření webhooků"
+sidebarTitle: "Ověření"
+description: "Kontrolujte hlavičku X-Roamify-Signature u každého webhooku Roamify a splňte požadavky na HTTPS a odpověď do 3 sekund."
+---
+
+Požadavek na URL vašeho webhooku může poslat kdokoli, kdo ji zná. U každého požadavku ověřte hlavičku `X-Roamify-Signature`, abyste reagovali jen na události, které skutečně pocházejí od Roamify a nebyly cestou změněny. Tato stránka uvádí, co musí váš endpoint splňovat, a ukazuje, jak podpis zkontrolovat.
+
+## Požadavky na endpoint [#pre-requisites]
+
+1. **HTTPS.** Endpoint webhooku musí být dostupný přes HTTPS, aby byla data při přenosu šifrovaná.
+2. **Platný certifikát SSL.** Certifikát musí být platný a důvěryhodný.
+3. **Rychlá odpověď.** Přijetí webhooku potvrďte odpovědí `200 OK` do 3 sekund. Pokud váš endpoint v této době neodpoví, Roamify webhook zopakuje až 3krát s prodlužujícími se intervaly.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Váš endpoint
+    R->>E: POST události
+    alt 200 OK do 3 sekund
+        E-->>R: 200 OK
+        Note over R: Doručeno, bez opakování
+    else Žádná odpověď včas
+        loop Až 3 opakování s prodlužujícími se intervaly
+            R->>E: Opětovný POST téže události
+        end
+    end
+```
+
+Kvůli opakování k vám může stejná událost dorazit vícekrát. Zpracování proto navrhněte jako idempotentní.
+
+## Postup ověření [#verification-process]
+
+`X-Roamify-Signature` je HMAC-SHA256 nezpracovaného těla požadavku v šestnáctkovém kódování, vypočtený pomocí tajného klíče vašeho webhooku. Jakmile požadavek dorazí na váš endpoint:
+
+1. Načtěte nezpracované tělo požadavku jako bajty, ještě před jakýmkoli parsováním JSON.
+2. Načtěte hlavičku `X-Roamify-Signature`.
+3. Vypočtěte HMAC-SHA256 nezpracovaného těla s tajným klíčem webhooku jako šestnáctkový řetězec.
+4. Porovnejte ho s hlavičkou pomocí porovnání v konstantním čase.
+5. Pokud se neshodují, požadavek odmítněte, například s kódem `401`. Pokud se shodují, vraťte `200 OK` a událost zpracujte.
+
+<Callout type="warn">
+Podpis počítejte z přesně těch bajtů, které jste přijali. Parsování JSON a jeho opětovná serializace může změnit mezery nebo pořadí klíčů a podpis pak již nebude odpovídat.
+</Callout>
+
+### Ukázkový kód ověření [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Kompletní obslužnou rutinu, která událost ověří, potvrdí a zařadí do fronty, najdete v [ukázkové obslužné rutině](/webhooks/overview#sample-webhook-flow).

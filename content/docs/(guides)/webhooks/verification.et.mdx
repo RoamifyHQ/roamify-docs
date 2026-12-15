@@ -1,0 +1,102 @@
+---
+title: "Webhookide kontrollimine"
+sidebarTitle: "Kontrollimine"
+description: "Kontrollige iga Roamify webhooki päist X-Roamify-Signature ning täitke HTTPS-i ja 3-sekundilise vastuse nõuded."
+---
+
+Igaüks, kes teab teie webhooki URL-i, saab sellele päringu saata. Kontrollige iga päringu päist `X-Roamify-Signature`, et tegutseda ainult sündmuste põhjal, mis tulevad tõesti Roamifylt ja mida teel ei muudetud. Sellel lehel on loetletud, mida teie lõpp-punkt peab tegema, ja näidatakse, kuidas allkirja kontrollida.
+
+## Lõpp-punkti nõuded [#pre-requisites]
+
+1. **HTTPS.** Teie webhooki lõpp-punkt peab olema kättesaadav HTTPS-i kaudu, et andmed oleksid edastamise ajal krüpteeritud.
+2. **Kehtiv SSL-sertifikaat.** Sertifikaat peab olema kehtiv ja usaldusväärne.
+3. **Kiire vastus.** Vastake webhooki kättesaamise kinnitamiseks koodiga `200 OK` 3 sekundi jooksul. Kui teie lõpp-punkt selle aja jooksul ei vasta, saadab Roamify webhooki uuesti kuni 3 korda kasvavate vahedega.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Teie lõpp-punkt
+    R->>E: POST sündmus
+    alt 200 OK 3 sekundi jooksul
+        E-->>R: 200 OK
+        Note over R: Kohale toimetatud, kordust pole
+    else Õigel ajal vastust pole
+        loop Kuni 3 kordust kasvavate vahedega
+            R->>E: POST sama sündmus uuesti
+        end
+    end
+```
+
+Korduste tõttu võib sama sündmus teieni jõuda rohkem kui üks kord. Muutke oma töötlus idempotentseks.
+
+## Kontrolliprotsess [#verification-process]
+
+`X-Roamify-Signature` on päringu toore sisu HMAC-SHA256 kuueteistkümnendsüsteemis kujul, mis on arvutatud teie webhooki salavõtmega. Niipea kui päring jõuab teie lõpp-punkti:
+
+1. Lugege päringu toores sisu baitidena enne mis tahes JSON-i parsimist.
+2. Lugege päis `X-Roamify-Signature`.
+3. Arvutage toore sisu HMAC-SHA256 oma webhooki salavõtmega kuueteistkümnendsüsteemi stringina.
+4. Võrrelge seda päisega konstantse ajaga võrdluse abil.
+5. Kui need ei kattu, lükake päring tagasi, näiteks koodiga `401`. Kui need kattuvad, tagastage `200 OK` ja töödelge sündmust.
+
+<Callout type="warn">
+Arvutage allkiri täpselt nende baitide põhjal, mille saite. JSON-i parsimine ja uuesti serialiseerimine võib muuta tühikuid või võtmete järjekorda ning allkiri ei kattu enam.
+</Callout>
+
+### Näidiskood kontrollimiseks [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Täieliku käsitleja kohta, mis kontrollib, kinnitab ja paneb sündmuse järjekorda, vt [näidiskäsitleja](/webhooks/overview#sample-webhook-flow).

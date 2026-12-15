@@ -1,0 +1,52 @@
+---
+title: "Sake gwadawa da idempotency"
+description: "Sake gwada buƙatun Roamify API cikin aminci: waɗanne kurakurai ne na wucin gadi, yadda referenceId ke hana oda da baucoci biyu, da dalilin da ya sa ba za a sake gwada inshora ba tare da dubawa ba."
+---
+
+Kiran hanyar sadarwa yana gazawa, kuma buƙatar da ta ƙare lokaci za ta iya kasancewa ta yi nasara. Wannan jagora tana nuna muku yadda za ku sake gwada buƙatun Roamify API ba tare da ƙirƙirar oda, rukunin baucoci ko takardar inshora sau biyu ba.
+
+## Sake gwada kurakurai na wucin gadi kawai [#retry-only-temporary-errors]
+
+Sake gwada amsoshin `429`, `500` da `503` tare da jinkiri mai ƙaruwa ninki-ninki (exponential backoff), kuma ku tuntuɓi tallafi idan suka ci gaba. `400`, `404` da `422` suna bayyana matsala a cikin buƙatar, don haka ku gyara buƙatar maimakon maimaita ta. Karanta `409` kafin ku sake gwadawa: yana nufin albarkatun ya riga ya kasance a yanayin da ya saɓa wa buƙatarku, sau da yawa saboda wani yunƙuri na baya ya yi nasara. Cikakken jerin yana cikin [Kurakuran API](/errors#which-errors-to-retry).
+
+## Yi amfani da referenceId [#use-a-referenceid]
+
+Oda da rukunin baucoci suna karɓar `referenceId` naku na zaɓi. Aika ɗaya kowane lokaci. API yana ƙin buƙata ta biyu mai `referenceId` iri ɗaya da `409`, don haka sake gwadawa ba zai iya ƙirƙirar kwafi ba, kuma za ku iya nemo abin da yunƙurin farko ya ƙirƙira.
+
+Idan buƙatar ƙirƙira ta ƙare lokaci ko ta gaza da `5xx`, nemo ta da `referenceId` kafin ku sake aika ta:
+
+```mermaid
+flowchart TD
+    A["Buƙatar ƙirƙira ta ƙare lokaci ko ta gaza da 5xx"] --> B["Nemo ta da referenceId"]
+    B -->|"An samu"| C["Yi amfani da abin da yunƙurin farko ya ƙirƙira"]
+    B -->|"Ba a samu ba"| D["Sake aika ta da referenceId iri ɗaya"]
+```
+
+- **Odar eSIM** (`POST /api/esim/order`, `POST /api/esim/order/instant` da `POST /api/esim/order/topup`): dole ne `referenceId` ya zama na musamman a cikin dukkan odojinku, har da odar inshora. Maimaitawa tana dawo da `409` "Order with the same referenceId already exists". Nemo oda da `GET /api/esim/order?referenceId=...`. Duba [Oda](/esims/orders).
+- **Odar inshora** (`POST /api/insurance/order`): doka iri ɗaya ce, kuma maimaitawa tana dawo da `409`. Duba [Odar inshora](/insurance/orders).
+- **Baucoci** (`POST /api/esim/vouchers`): buƙata ba tare da `referenceId` ba ba ta da idempotency, kuma sake gwadawa yana ƙirƙirar cikakken rukuni na biyu. Da `referenceId`, maimaita rukunin da aka riga aka ƙirƙira yana dawo da `409`, kuma za ku iya samo wannan rukunin da `GET /api/esim/vouchers?referenceId=...`. Duba [Baucoci](/esims/vouchers).
+
+### Oda nan take [#instant-orders]
+
+`POST /api/esim/order/instant` yana ƙirƙirar odar sannan ya ƙirƙiri eSIMs ɗinta a cikin kira ɗaya, wanda zai iya ɗaukar ɗan lokaci. Saita lokacin jira na client na aƙalla daƙiƙa 60.
+
+Idan kiran ya ƙare lokaci, nemo odar da `referenceId` kafin ku sake gwadawa. Idan odar tana nan, kada ku sake yin oda: karanta `esimId` na kowane abu, samo eSIM ɗin da `GET /api/esim?esimId=...`, kuma ku ƙirƙiri duk eSIM da bai shirya ba tukuna da [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Haka yake idan oda nan take ta amsa da `400` tare da abu na `recovery`, wanda ke faruwa idan fakitin yana buƙatar ranar tafiya. An ƙirƙiri odar, don haka kada ku sake yin oda. Kammala ta da `POST /api/esim/apply` da `startDate`, kuna aika `referenceId` daga `recovery`. Idan ba ku aika `referenceId` ba, samo `esimId`s da `GET /api/esim/order?orderId=...` kuma ku yi apply ga kowanne.
+
+## Ba da inshora ba shi da idempotency [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` yana ba da takardar inshora. Yin apply ga takardar inshora da ta riga ta kasance `ISSUED`, `ACTIVE` ko `EXPIRED` yana dawo da `409`, don haka kada ku sake gwada shi ba tare da dubawa ba. Maimakon haka, karanta saƙon:
+
+- **"currently being issued"**: tambayi `GET /api/insurance/policy?policyId=...` akai-akai har sai takardar inshorar ta shirya.
+- **"already been issued"**: takardar inshorar tana nan kuma ba za a iya sake yin apply ba.
+
+`502` yana nufin ba da takardar ya gaza. Duba takardar inshorar da `GET /api/insurance/policy` kafin ku sake yin apply, kuma ku bi saƙon: sake gwadawa daga baya, ko gyara bayanan matafiyi. Duba [Takardun inshora](/insurance/policies).
+
+## Buƙatun mayar da kuɗi [#refund-requests]
+
+eSIM zai iya samun buƙatar mayar da kuɗi ɗaya kawai a buɗe a lokaci ɗaya. Buƙata ta biyu yayin da ɗaya ke `PENDING` ko `PROCESSING` tana dawo da `409` tare da `refundId` na buƙatar da ke buɗe, don haka sake gwadawa ba zai iya ƙirƙirar kwafi ba. A cikin buƙata ta da yawa, `iccid` ko `esimId` da aka maimaita yana dawowa a matsayin `DUPLICATE` kuma shigarwa ta farko kaɗai ake ajiyewa. Duba [Mayar da kuɗi](/esims/refunds).
+
+## Webhooks za su iya maimaituwa [#webhooks-can-repeat]
+
+Roamify zai iya isar da webhook iri ɗaya fiye da sau ɗaya, don haka ku sa mai sarrafa ku (handler) ya kasance lafiya idan ya gudana sau biyu. Idan endpoint ɗinku bai amsa da `200 OK` cikin daƙiƙa 3 ba, Roamify yana sake aika webhook har sau 3 a tazarar lokaci mai ƙaruwa (duba [Tabbatar da webhook](/webhooks/verification)). Abin mayar da kuɗi yana da `event_id` mai tsayayye wanda iri ɗaya ne a kowace isarwa ta abu ɗaya, don haka za ku iya watsar da abubuwan da kuka riga kuka sarrafa. Duba [Abin mayar da kuɗi](/webhooks/types/refund#handling-duplicates).

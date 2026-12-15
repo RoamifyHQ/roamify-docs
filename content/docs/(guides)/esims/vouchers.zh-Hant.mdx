@@ -1,0 +1,520 @@
+---
+title: "eSIM API：兌換券"
+sidebarTitle: "兌換券"
+description: "批次產生可兌換的兌換券代碼，每個代碼可讓兌換者取得一張 eSIM。僅開放給特定合作夥伴，並需針對個別存取權杖啟用。"
+---
+
+當您想贈送 eSIM，但不知道使用者是誰時，請使用兌換券。您可以批次產生代碼，以任何方式發放，而每個代碼都會成為兌換者的一張 eSIM。
+
+<Callout type="idea">
+您可以在 API 參考中使用自己的存取權杖即時試用以下請求：
+
+- [建立兌換券](/api-reference/vouchers/create-vouchers/)
+- [取得兌換券清單](/api-reference/vouchers/list-vouchers/)
+- [取得兌換券](/api-reference/vouchers/get-voucher/)
+- [依代碼取得兌換券](/api-reference/vouchers/get-voucher-by-code/)
+- [撤銷兌換券](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**僅限特定合作夥伴。** 兌換券端點不屬於標準合作夥伴 API。Roamify 會針對個別存取權杖（Partner Portal 將其稱為 API Key）啟用此功能，並一併設定該權杖可產生兌換券的確切方案許可清單。若您的權杖未啟用此功能，本頁的所有端點都會傳回 `403`。請聯絡 [support@getroamify.com](mailto:support@getroamify.com) 申請啟用。
+</Callout>
+
+## 兌換券的運作方式 [#how-vouchers-work]
+兌換券是可兌換一張 eSIM 的代碼。與[訂單](/esims/orders)不同，兌換券在建立時並未綁定任何旅客。您批次產生兌換券、發放代碼（禮品卡、行銷活動、飯店入住、客服補償），由兌換代碼的人領取 eSIM。
+
+Roamify 會在您產生兌換券時建立其背後的 eSIM，因此每批最多只能有 10 張兌換券。每張兌換券都有一個 `code` 與一個 `redeemUrl`，格式為 `https://www.getroamify.com/voucher/{code}`。若客戶會自行輸入，請提供代碼；若您要傳送連結，則提供 URL。
+
+```mermaid
+sequenceDiagram
+    participant App as 您的 App
+    participant R as Roamify
+    participant C as 客戶
+    App->>R: POST /api/esim/vouchers
+    R-->>App: 附 code 與 redeemUrl 的兌換券
+    App->>C: 傳送 code 或 redeemUrl
+    C->>R: 在 Roamify 網站上兌換
+    Note over R: 兌換券狀態變為 REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: 兌換券及其目前狀態
+```
+
+## 存取條件 [#access-requirements]
+兌換券請求會執行兩項檢查，兩者都與您的存取權杖相關：
+
+| 檢查項目 | 適用範圍 | 未通過時的錯誤 |
+| --- | --- | --- |
+| 您的權杖已啟用兌換券功能 | 所有兌換券端點 | `403` Voucher creation is not enabled for this API key |
+| `packageId` 位於您權杖的許可清單中 | 僅限[建立兌換券](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+許可清單的作用是授予權限，而非篩選結果。許可清單中沒有任何方案的權杖無法產生任何兌換券。啟用此功能時，您需要與 Roamify 議定允許的方案。API 不會傳回此清單，因此請自行保留一份。
+
+## 建立兌換券 [#create-vouchers]
+為單一方案批次產生兌換券。
+
+`POST /api/esim/vouchers`。需要您的存取權杖。
+
+| 主體欄位 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `packageId` | `string` | 是 | 要產生兌換券的 eSIM 方案。必須位於您權杖的許可清單中。 |
+| `quantity` | `integer` | 否 | 要產生的兌換券數量，範圍為 `1` 至 `10`。預設為 `1`。 |
+| `referenceId` | `string` | 否 | 您為此批次自訂的識別碼。不得為空值，且不得與先前的批次相同。 |
+| `notes` | `string` | 否 | 儲存在此批次每張兌換券上的自由文字備註。可以是空字串。 |
+
+<Callout type="warn">
+**請務必傳送 `referenceId`。** 建立兌換券本身不具冪等性：未附 `referenceId` 的重試請求會產生第二批兌換券。附上 `referenceId` 時，重複傳送已完成的批次會傳回 `409`，您可以使用 [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers) 取得該批次建立的兌換券。
+</Callout>
+
+### 請求範例 [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### 回應範例 [#sample-response]
+請求成功時會傳回 `201 Created`。
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### 回應欄位 [#response-fields]
+
+| 欄位 | 類型 | 說明 |
+| --- | --- | --- |
+| `referenceId` | `string` | 您傳送的 `referenceId`；若未傳送則為空字串。 |
+| `requestedQuantity` | `integer` | 您要求的兌換券數量。 |
+| `quantity` | `integer` | 實際建立的兌換券數量。 |
+| `vouchers` | `array` | 已建立的兌換券。請參閱[兌換券物件](#the-voucher-object)。 |
+
+<Callout type="warn">
+一個批次會涵蓋多筆 eSIM 訂單，因此若批次中途停止，`quantity` 可能會小於 `requestedQuantity`。請在每次回應中比較這兩個值。請勿重試相同的請求來補足差額：已建立的兌換券已經屬於您，您可以依 `referenceId` 取得。請以新的 `referenceId` 另外建立一批來補足不足的數量。
+</Callout>
+
+### 錯誤 [#errors]
+
+| HTTP 狀態 | 訊息 |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## 取得兌換券清單 [#get-vouchers]
+列出您的兌換券，最新的排在最前面，並可選擇篩選條件。
+
+`GET /api/esim/vouchers`。需要您的存取權杖。
+
+| 查詢參數 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | 否 | 只傳回以此 `referenceId` 產生的兌換券。 |
+| `status` | `string` | 否 | 只傳回處於此狀態的兌換券：`ACTIVE`、`REDEEMED` 或 `CANCELLED`，須為大寫。請參閱[兌換券狀態](#voucher-statuses)。 |
+| `packageId` | `string` | 否 | 只傳回此方案的兌換券。 |
+| `limit` | `integer` | 否 | 要傳回的兌換券數量上限，至少為 `1`。 |
+
+結果依 `createdAt` 排序，最新的排在最前面。`limit` 會在排序後套用，因此會傳回最新的兌換券。若未設定 `limit`，則會傳回所有符合條件的兌換券。
+
+<Callout type="info">
+此端點不分頁。若您大量產生兌換券，請依 `referenceId` 篩選，一次讀取一個批次。
+</Callout>
+
+### 請求範例 [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### 回應範例 [#sample-response-1]
+`data.referenceId` 會回傳您用來篩選的 `referenceId`；若未依此篩選，則為空字串。
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### 錯誤 [#errors-1]
+
+| HTTP 狀態 | 訊息 |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## 取得兌換券 [#get-voucher]
+依 ID 傳回單張兌換券。
+
+`GET /api/esim/voucher/{voucherId}`。需要您的存取權杖。
+
+| 路徑參數 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | 是 | 兌換券的 `id`。 |
+
+### 請求範例 [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### 回應範例 [#sample-response-2]
+此兌換券已被兌換，因此已設定 `redeemedAt`。
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### 錯誤 [#errors-2]
+屬於其他合作夥伴的兌換券會傳回 `404`，而不是 `403`。
+
+| HTTP 狀態 | 訊息 |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## 依代碼取得兌換券 [#get-voucher-by-code]
+依您發放的代碼傳回單張兌換券。當客戶只提供代碼與您聯絡時，可使用此端點。
+
+`GET /api/esim/voucher/code/{code}`。需要您的存取權杖。
+
+| 路徑參數 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `code` | `string` | 是 | 兌換券代碼。 |
+
+Roamify 會在比對前先將代碼正規化：移除前後空白、轉為大寫，並移除所有非英文字母或數字的字元。因此 `r7k2-m9qx-4b1d` 與 `R7K2M9QX4B1D` 會找到同一張兌換券。正規化後，代碼必須恰好為 **12 個英文字母與數字**；其他任何情況都會傳回 `404`。
+
+### 請求範例 [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### 回應範例 [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### 錯誤 [#errors-3]
+
+| HTTP 狀態 | 訊息 |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## 撤銷兌換券 [#revoke-voucher]
+取消兌換券及其背後的 eSIM。適用於誤發、外洩或不再需要的代碼。
+
+`PUT /api/esim/voucher/{voucherId}/revoke`。需要您的存取權杖。不需要請求主體。
+
+| 路徑參數 | 類型 | 必填 | 說明 |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | 是 | 要撤銷之兌換券的 `id`。 |
+
+<Callout type="warn">
+撤銷是永久性的：代碼及其背後的 eSIM 都會被取消。您只能撤銷 `ACTIVE` 狀態的兌換券。客戶已兌換的兌換券無法收回，並會傳回 `409`。
+</Callout>
+
+### 請求範例 [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### 回應範例 [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### 錯誤 [#errors-4]
+
+| HTTP 狀態 | 訊息 |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## 兌換券物件 [#the-voucher-object]
+建立兌換券、取得兌換券清單、取得兌換券及依代碼取得兌換券，都會以此結構傳回兌換券。
+
+| 欄位 | 類型 | 說明 |
+| --- | --- | --- |
+| `id` | `string` | 兌換券 ID。請搭配[取得兌換券](#get-voucher)與[撤銷兌換券](#revoke-voucher)使用。 |
+| `code` | `string` | 您提供給客戶的 12 字元代碼。 |
+| `redeemUrl` | `string` | 兌換連結，`https://www.getroamify.com/voucher/{code}`。 |
+| `status` | `string` | 兌換券狀態。請參閱[兌換券狀態](#voucher-statuses)。 |
+| `referenceId` | `string` | 批次的 `referenceId`，或空字串。 |
+| `packageId` | `string` | 兌換券對應的 eSIM 方案。 |
+| `package` | `string` | 方案的顯示名稱，例如 `1 GB - 365 Days`。 |
+| `destination` | `string` | 方案涵蓋的國家或地區。 |
+| `price` | `number` | 方案價格。 |
+| `currency` | `string` | `price` 的幣別。一律為 `USD`。 |
+| `esimId` | `string` | 兌換券背後的 eSIM 的 ID。 |
+| `orderId` | `string` | 建立該 eSIM 之訂單的 ID。 |
+| `notes` | `string` | 您儲存在批次上的備註，或空字串。 |
+| `redeemedAt` | `number \| null` | 兌換時間的 Unix 時間戳記；若尚未兌換則為 `null`。 |
+| `createdAt` | `number` | 兌換券建立時間的 Unix 時間戳記。 |
+| `updatedAt` | `number` | 兌換券最後變更時間的 Unix 時間戳記。 |
+
+## 兌換券狀態 [#voucher-statuses]
+
+| 狀態 | 意義 |
+| --- | --- |
+| `ACTIVE` | 已產生，尚未被領取。代碼可以兌換，您也可以撤銷此兌換券。 |
+| `REDEEMED` | 客戶已領取此兌換券。已設定 `redeemedAt`，且您無法再撤銷。 |
+| `CANCELLED` | 您已撤銷此兌換券。代碼及其背後的 eSIM 皆已失效。 |

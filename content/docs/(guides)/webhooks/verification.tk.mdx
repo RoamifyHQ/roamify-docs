@@ -1,0 +1,102 @@
+---
+title: "Webhook barlagy"
+sidebarTitle: "Barlag"
+description: "Her bir Roamify webhook-ynda X-Roamify-Signature header-ini barlaň we HTTPS hem-de 3 sekuntlyk jogap talaplaryny ýerine ýetiriň."
+---
+
+Webhook URL-iňizi bilýän islendik adam oňa talap iberip biler. Diňe hakykatdan Roamify-dan gelýän we ýolda üýtgedilmedik wakalar boýunça hereket etmek üçin her talapda `X-Roamify-Signature` header-ini barlaň. Bu sahypada endpointiňiziň näme etmelidigi sanalýar we goly nädip barlamalydygy görkezilýär.
+
+## Endpoint talaplary [#pre-requisites]
+
+1. **HTTPS.** Maglumatlar geçirilende şifrlenmegi üçin webhook endpointiňiz HTTPS arkaly elýeterli bolmaly.
+2. **Hereketdäki SSL sertifikaty.** Sertifikat hereketde we ynamdar bolmaly.
+3. **Çalt jogap.** Webhook-yň alnandygyny tassyklamak üçin 3 sekundyň içinde `200 OK` bilen jogap beriň. Eger endpointiňiz şol wagtda jogap bermese, Roamify webhook-y artýan aralyklar bilen 3 gezege çenli gaýtadan iberýär.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Siziň endpointiňiz
+    R->>E: POST waka
+    alt 3 sekundyň içinde 200 OK
+        E-->>R: 200 OK
+        Note over R: Gowşuryldy, gaýtadan iberilmeýär
+    else Wagtynda jogap ýok
+        loop Artýan aralyklar bilen 3 gezege çenli gaýtadan iberiş
+            R->>E: Şol bir wakany ýene POST edýär
+        end
+    end
+```
+
+Gaýtadan iberişler sebäpli şol bir waka size birnäçe gezek gelip biler. Işläp taýýarlamagyňyzy idempotent ediň.
+
+## Barlag prosesi [#verification-process]
+
+`X-Roamify-Signature` webhook gizlin açaryňyz bilen hasaplanan, talabyň çig bedeniniň hex görnüşinde kodlanan HMAC-SHA256 bahasydyr. Talap endpointiňize gelen badyna:
+
+1. Talabyň çig bedenini islendik JSON derňewinden öň baýtlar hökmünde okaň.
+2. `X-Roamify-Signature` header-ini okaň.
+3. Webhook gizlin açaryňyz bilen çig bedeniň HMAC-SHA256 bahasyny hex setiri hökmünde hasaplaň.
+4. Ony hemişelik wagtly deňeşdirme arkaly header bilen deňeşdiriň.
+5. Eger olar gabat gelmese, talaby ret ediň, meselem, `401` bilen. Eger gabat gelse, `200 OK` gaýtaryň we wakany işläň.
+
+<Callout type="warn">
+Goly edil alan baýtlaryňyz boýunça hasaplaň. JSON-y derňäp, ony gaýtadan serializasiýa etmek boşluklary ýa-da açarlaryň tertibini üýtgedip biler we gol indi gabat gelmez.
+</Callout>
+
+### Barlag kodunyň mysaly [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Wakany barlaýan, alnandygyny tassyklaýan we nobata goýýan doly işleýji üçin [işleýji mysalyna](/webhooks/overview#sample-webhook-flow) serediň.

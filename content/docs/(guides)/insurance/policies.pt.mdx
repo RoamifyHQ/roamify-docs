@@ -1,0 +1,455 @@
+---
+title: "Apólices de seguro"
+sidebarTitle: "Apólices"
+description: "Emita uma apólice de seguro reservada para um viajante nomeado e depois consulte uma apólice ou liste as suas apólices e os respectivos status."
+---
+
+Use estes endpoints depois de [fazer um pedido de seguro](/insurance/orders#create-insurance-order). O pedido fornece um `policyId` por apólice reservada. Aplique cada um com os dados do viajante para emiti-la e depois consulte a apólice para obter o documento da apólice para o seu cliente.
+
+<Callout type="idea">
+Teste estas requisições ao vivo na referência da API, com o seu próprio token de acesso:
+
+- [Aplicar seguro](/api-reference/insurance/apply-insurance/)
+- [Obter apólice de seguro](/api-reference/insurance/get-insurance-policy/)
+- [Obter apólices de seguro](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Elegibilidade: somente cidadãos e residentes da Arábia Saudita.** Você só pode vender pacotes de seguro para viajantes que sejam cidadãos ou residentes da Arábia Saudita. A validação da Roamify é propositalmente menos rigorosa que as regras de qualquer seguradora específica, então um viajante não elegível pode passar pela validação aqui e ainda assim ser rejeitado pela seguradora quando a apólice for emitida.
+</Callout>
+
+## Aplicar seguro [#apply-insurance]
+
+Emita uma apólice reservada para um viajante nomeado. Esta é a etapa que cria a apólice de seguro de fato.
+
+`POST /api/insurance/apply`
+
+**Autenticação:** token de acesso no header `Authorization: Bearer`. Consulte [Autenticação](/authentication).
+
+### Parâmetros [#parameters]
+
+Envie um corpo JSON. Todas as datas usam o formato `DD/MM/YYYY`.
+
+| Nome | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- |
+| `policyId` | string | Sim | O ID da apólice reservada, obtido nos `items` de [`POST /api/insurance/order`](/insurance/orders#create-insurance-order). |
+| `startDate` | string | Sim | O primeiro dia de cobertura. |
+| `endDate` | string | Sim | O último dia de cobertura. |
+| `mobile` | string | Sim | O número de celular do viajante. |
+| `email` | string | Sim | O endereço de e-mail do viajante. |
+| `insurer` | object | Sim | O viajante segurado. |
+| `insurer.firstName` | string | Sim | O nome do viajante. |
+| `insurer.lastName` | string | Sim | O sobrenome do viajante. |
+| `insurer.nationality` | string | Sim | A nacionalidade do viajante. |
+| `insurer.dateOfBirth` | string | Se o pacote exigir | A data de nascimento do viajante. |
+| `insurer.idNumber` | string | Se o pacote exigir | O número de identificação do viajante. |
+| `insurer.passportNumber` | string | Se o pacote exigir | O número do passaporte do viajante. |
+
+### Quais campos do viajante são obrigatórios [#which-traveller-fields-are-required]
+
+O pacote que você pediu define se `dateOfBirth`, `idNumber`, `passportNumber` e `mobile` são obrigatórios, por meio das flags de `requirements`. As flags são copiadas para a apólice quando você faz o pedido. Leia-as em [`GET /api/insurance/packages`](/insurance/packages#requirements) antes de montar o seu formulário de checkout, ou em [`GET /api/insurance/policy`](#get-insurance-policy) para uma apólice que você já tem.
+
+| Flag de `requirements` | Campo que ela controla | Quando `true` |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | Precisa ser enviado |
+| `idNumber` | `insurer.idNumber` | Precisa ser enviado |
+| `passportNumber` | `insurer.passportNumber` | Precisa ser enviado |
+| `phoneNumber` | `mobile` | Precisa ser enviado |
+
+Um campo que o pacote não pede é ignorado. Um campo que ele pede precisa estar presente e bem formado.
+
+<Callout type="warn">
+`mobile` e `email` são obrigatórios em **toda** chamada de apply, independentemente das flags de `requirements`. A seguradora precisa de uma forma de contatar o viajante para emitir a apólice.
+</Callout>
+
+### Regras de validação [#validation-rules]
+
+| Campo | Regra |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, pelo menos 1 dia no futuro. A cobertura não pode começar hoje. As datas são comparadas em UTC. |
+| `endDate` | `DD/MM/YYYY`, estritamente posterior a `startDate` e dentro da franquia de `day` do pacote pedido. |
+| `mobile` | De 8 a 15 dígitos no formato internacional, sem `+` inicial. Por exemplo `966512345678`. |
+| `email` | Um endereço de e-mail válido. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, no passado e há no máximo 120 anos. |
+| `insurer.idNumber` | De 5 a 20 letras ou dígitos. |
+| `insurer.passportNumber` | De 5 a 20 letras ou dígitos. |
+
+A API para no primeiro problema que encontra, então uma requisição com vários erros os informa um de cada vez.
+
+<Callout type="info">
+Estas regras são intencionalmente mais amplas do que o que qualquer seguradora específica aceita. A seguradora atual da Arábia Saudita, por exemplo, aceita apenas um ID saudita de 10 dígitos e um celular com prefixo `966`, e ela mesma verifica isso na emissão. Passar pela validação da Roamify não garante que a seguradora emita a apólice.
+</Callout>
+
+### Exemplo de requisição [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Exemplo de resposta [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+As respostas de apólice nunca retornam os dados pessoais do viajante. O número de identificação, o número do passaporte, a data de nascimento, a nacionalidade, o celular e o e-mail que você envia não são devolvidos. Você recebe apenas `insurerName` e o documento da apólice emitida.
+</Callout>
+
+### Campos da resposta [#response-fields]
+
+Os três endpoints desta página retornam apólices neste formato.
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `policyId` | string | O ID da apólice. |
+| `orderId` | string | O ID do pedido que reservou a apólice. |
+| `packageId` | string | O ID do pacote de seguro. |
+| `package` | string | O nome de exibição do pacote. |
+| `countryName` | string | O país ao qual a apólice se refere. |
+| `type` | string | O tipo de serviço. Sempre `insurance`. |
+| `status` | string | O status da apólice. Consulte [Status de apólice](#policy-statuses). |
+| `startDate` | string | A data de início da cobertura, `DD/MM/YYYY`. Vazia até você aplicar. |
+| `endDate` | string | A data de término da cobertura, `DD/MM/YYYY`. Vazia até você aplicar. |
+| `insurerName` | string | O nome completo do viajante segurado. Vazio até você aplicar. |
+| `requirements` | object | Os campos do viajante exigidos pelo pacote desta apólice. Consulte [Quais campos do viajante são obrigatórios](#which-traveller-fields-are-required). |
+| `coverage` | object | O resumo da cobertura: `insuredType`, `day` e `benefits`. |
+| `policy` | object ou null | O documento da apólice emitida, ou `null` até a seguradora emiti-la. |
+| `policy.policyNo` | string | O número da apólice na seguradora. |
+| `policy.policyIssuanceDate` | string | A data em que a seguradora emitiu a apólice. |
+| `policy.policyLink` | string | Um link para o documento da apólice. Entregue-o ao seu cliente. |
+| `createdAt` | number | Timestamp Unix de quando a apólice foi reservada. |
+| `updatedAt` | number | Timestamp Unix da última atualização da apólice. |
+| `expiredAt` | number | Timestamp Unix de quando a cobertura expira, ou `-1` se ainda não estiver definido. |
+
+### Erros [#errors]
+
+| Status HTTP | Mensagem |
+| --- | --- |
+| `400` | Uma mensagem de validação da requisição no campo `error`, por exemplo `"mobile" is required` ou `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Os erros de autenticação (`401`, `403`) estão listados em [Erros da API](/errors#authentication-errors).
+
+### Quando uma chamada de apply falha [#when-an-apply-call-fails]
+
+A emissão de uma apólice não é idempotente, então nunca repita `POST /api/insurance/apply` às cegas. Uma apólice que já está `ISSUED`, `ACTIVE` ou `EXPIRED` retorna `409`. Leia o código de status e a mensagem e verifique a apólice com [`GET /api/insurance/policy`](#get-insurance-policy) antes de tentar de novo.
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Código de status}
+    B -->|200| C["Entregue policy.policyLink ao seu cliente"]
+    B -->|400| D[Corrija os dados do viajante e aplique de novo]
+    B -->|"409: sendo emitida"| E["Consulte GET /api/insurance/policy periodicamente"]
+    E -->|policy está definido| C
+    B -->|"409: já emitida"| F["Leia-a com GET /api/insurance/policy"]
+    B -->|502| G["Verifique GET /api/insurance/policy e depois tente novamente ou fale com o suporte"]
+```
+
+Consulte [Novas tentativas e idempotência](/guides/retries-and-idempotency) para ver como isso se encaixa no restante da API.
+
+## Obter apólice de seguro [#get-insurance-policy]
+
+Leia uma apólice: o status, os `requirements` e o documento da apólice depois de emitida.
+
+`GET /api/insurance/policy`
+
+**Autenticação:** token de acesso no header `Authorization: Bearer`. Consulte [Autenticação](/authentication).
+
+### Parâmetros [#parameters-1]
+
+| Nome | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- |
+| `policyId` | string | Sim | O ID da apólice. |
+
+Use este endpoint para ler os `requirements` de uma apólice que você já tem e para consultar periodicamente o documento da apólice após um `409` informando que a emissão está em andamento.
+
+### Exemplo de requisição [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Exemplo de resposta [#sample-response-1]
+
+Esta apólice foi reservada, mas ainda não foi aplicada, então os campos do viajante estão vazios e `policy` é `null`. Os campos são os mesmos de [Campos da resposta](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Erros [#errors-1]
+
+| Status HTTP | Mensagem |
+| --- | --- |
+| `400` | Uma mensagem de validação da requisição no campo `error`, por exemplo `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+Uma apólice que pertence a outro parceiro retorna `404`, não `403`.
+</Callout>
+
+## Obter apólices de seguro [#get-insurance-policies]
+
+Liste as suas apólices de seguro, da mais recente para a mais antiga, com filtro opcional por pedido ou por status.
+
+`GET /api/insurance/policies`
+
+**Autenticação:** token de acesso no header `Authorization: Bearer`. Consulte [Autenticação](/authentication).
+
+### Parâmetros [#parameters-2]
+
+Todos os parâmetros são parâmetros de query opcionais.
+
+| Nome | Tipo | Obrigatório | Descrição |
+| --- | --- | --- | --- |
+| `orderId` | string | Não | Retorna apenas as apólices reservadas por este pedido. |
+| `status` | string | Não | Retorna apenas apólices com este status, por exemplo `ISSUED`. Correspondência exata e sensível a maiúsculas e minúsculas. Consulte [Status de apólice](#policy-statuses). |
+| `limit` | number | Não | O número máximo de apólices a retornar. Padrão: `50`. |
+
+As apólices são ordenadas por `createdAt`, da mais recente para a mais antiga.
+
+### Exemplo de requisição [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Exemplo de resposta [#sample-response-2]
+
+`data.policies` é uma lista de apólices com os campos descritos em [Campos da resposta](#response-fields). É um array vazio quando nada corresponde.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Status de apólice [#policy-statuses]
+
+O `status` de uma apólice é um destes valores.
+
+| Status | Significado |
+| --- | --- |
+| `NEW` | Reservada por um pedido e ainda não emitida. Pronta para `POST /api/insurance/apply`. |
+| `PENDING` | A emissão está em andamento. |
+| `ISSUED` | A seguradora emitiu a apólice, e o objeto `policy` está preenchido. |
+| `ACTIVE` | A cobertura está em vigor. |
+| `EXPIRED` | A cobertura terminou. |
+| `CANCELLED` | A apólice foi cancelada. |
+| `REQUIRE_ACTION` | A apólice precisa de atenção antes de prosseguir. |
+| `UNKNOWN` | Não foi possível determinar o status. |
+
+`POST /api/insurance/apply` retorna `409` para uma apólice que está `ISSUED`, `ACTIVE` ou `EXPIRED`.

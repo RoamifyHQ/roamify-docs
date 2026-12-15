@@ -1,0 +1,455 @@
+---
+title: "Полисе осигурања"
+sidebarTitle: "Полисе"
+description: "Издајте резервисану полису осигурања на име путника, а затим прочитајте једну полису или добијте листу својих полиса и њихових статуса."
+---
+
+Користите ове крајње тачке пошто [направите поруџбину осигурања](/insurance/orders#create-insurance-order). Поруџбина вам даје један `policyId` по резервисаној полиси. Примените сваки са подацима о путнику да бисте издали полису, а затим прочитајте полису да бисте добили документ полисе за клијента.
+
+<Callout type="idea">
+Испробајте ове захтеве уживо у API референци, са сопственим приступним токеном:
+
+- [Примена осигурања](/api-reference/insurance/apply-insurance/)
+- [Преузимање полисе осигурања](/api-reference/insurance/get-insurance-policy/)
+- [Преузимање полиса осигурања](/api-reference/insurance/list-insurance-policies/)
+</Callout>
+
+<Callout type="warn">
+**Услов: само држављани и резиденти Саудијске Арабије.** Пакете осигурања можете да продајете само путницима који су држављани или резиденти Саудијске Арабије. Roamify валидација је намерно блажа од правила било ког појединачног осигуравача, па путник који не испуњава услове може овде да прође валидацију, а да га осигуравач ипак одбије при издавању полисе.
+</Callout>
+
+## Примена осигурања [#apply-insurance]
+
+Издајте резервисану полису на име путника. Ово је корак у ком се креира стварна полиса осигурања.
+
+`POST /api/insurance/apply`
+
+**Аутентификација:** приступни токен у заглављу `Authorization: Bearer`. Погледајте [Аутентификација](/authentication).
+
+### Параметри [#parameters]
+
+Пошаљите JSON тело. Сви датуми користе формат `DD/MM/YYYY`.
+
+| Назив | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `policyId` | string | Да | ID резервисане полисе, из `items` одговора [`POST /api/insurance/order`](/insurance/orders#create-insurance-order). |
+| `startDate` | string | Да | Први дан покрића. |
+| `endDate` | string | Да | Последњи дан покрића. |
+| `mobile` | string | Да | Број мобилног телефона путника. |
+| `email` | string | Да | Имејл адреса путника. |
+| `insurer` | object | Да | Осигурани путник. |
+| `insurer.firstName` | string | Да | Име путника. |
+| `insurer.lastName` | string | Да | Презиме путника. |
+| `insurer.nationality` | string | Да | Држављанство путника. |
+| `insurer.dateOfBirth` | string | Ако га пакет захтева | Датум рођења путника. |
+| `insurer.idNumber` | string | Ако га пакет захтева | Идентификациони број путника. |
+| `insurer.passportNumber` | string | Ако га пакет захтева | Број пасоша путника. |
+
+### Која поља о путнику су обавезна [#which-traveller-fields-are-required]
+
+Пакет који сте поручили одређује да ли су `dateOfBirth`, `idNumber`, `passportNumber` и `mobile` обавезни, преко својих ознака `requirements`. Ознаке се копирају на полису када направите поруџбину. Прочитајте их из [`GET /api/insurance/packages`](/insurance/packages#requirements) пре него што направите образац за плаћање, или из [`GET /api/insurance/policy`](#get-insurance-policy) за полису коју већ имате.
+
+| Ознака у `requirements` | Поље на које се односи | Када је `true` |
+| --- | --- | --- |
+| `dateOfBirth` | `insurer.dateOfBirth` | Мора се послати |
+| `idNumber` | `insurer.idNumber` | Мора се послати |
+| `passportNumber` | `insurer.passportNumber` | Мора се послати |
+| `phoneNumber` | `mobile` | Мора се послати |
+
+Поље које пакет не тражи се занемарује. Поље које тражи мора бити присутно и исправно форматирано.
+
+<Callout type="warn">
+`mobile` и `email` су обавезни у **сваком** позиву apply, без обзира на ознаке `requirements`. Осигуравачу је потребан начин да контактира путника да би издао полису.
+</Callout>
+
+### Правила валидације [#validation-rules]
+
+| Поље | Правило |
+| --- | --- |
+| `startDate` | `DD/MM/YYYY`, најмање 1 дан у будућности. Покриће не може да почне данас. Датуми се пореде у UTC. |
+| `endDate` | `DD/MM/YYYY`, строго после `startDate` и у оквиру броја дана `day` порученог пакета. |
+| `mobile` | Од 8 до 15 цифара у међународном формату, без почетног `+`. На пример `966512345678`. |
+| `email` | Исправна имејл адреса. |
+| `insurer.dateOfBirth` | `DD/MM/YYYY`, у прошлости и не пре више од 120 година. |
+| `insurer.idNumber` | Од 5 до 20 слова или цифара. |
+| `insurer.passportNumber` | Од 5 до 20 слова или цифара. |
+
+API се зауставља на првом проблему који пронађе, па захтев са више грешака пријављује једну по једну.
+
+<Callout type="info">
+Ова правила су намерно шира од онога што прихвата било који појединачни осигуравач. Тренутни осигуравач за Саудијску Арабију, на пример, прихвата само саудијски ID од 10 цифара и број мобилног телефона са префиксом `966`, и то сам проверава при издавању. Пролазак Roamify валидације не гарантује да ће осигуравач издати полису.
+</Callout>
+
+### Пример захтева [#usage---issue-an-insurance-policy]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Пример одговора [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "ISSUED",
+		"startDate": "01/08/2026",
+		"endDate": "08/08/2026",
+		"insurerName": "Fahad Al Otaibi",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": {
+			"policyNo": "TRV-2026-000123",
+			"policyIssuanceDate": "2026-07-10",
+			"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+		},
+		"createdAt": 1731837535,
+		"updatedAt": 1731837987,
+		"expiredAt": 1765238400
+	}
+}
+```
+
+<Callout type="info">
+Одговори за полисе никада не враћају личне податке путника. ID број, број пасоша, датум рођења, држављанство, број мобилног телефона и имејл које пошаљете не враћају се назад. Добијате само `insurerName` и документ издате полисе.
+</Callout>
+
+### Поља одговора [#response-fields]
+
+Све три крајње тачке на овој страници враћају полисе у овом облику.
+
+| Поље | Тип | Опис |
+| --- | --- | --- |
+| `policyId` | string | ID полисе. |
+| `orderId` | string | ID поруџбине која је резервисала полису. |
+| `packageId` | string | ID пакета осигурања. |
+| `package` | string | Назив пакета за приказ. |
+| `countryName` | string | Земља за коју је полиса. |
+| `type` | string | Тип услуге. Увек `insurance`. |
+| `status` | string | Статус полисе. Погледајте [Статуси полисе](#policy-statuses). |
+| `startDate` | string | Датум почетка покрића, `DD/MM/YYYY`. Празно док не примените полису. |
+| `endDate` | string | Датум завршетка покрића, `DD/MM/YYYY`. Празно док не примените полису. |
+| `insurerName` | string | Пуно име осигураног путника. Празно док не примените полису. |
+| `requirements` | object | Поља о путнику која захтева пакет ове полисе. Погледајте [Која поља о путнику су обавезна](#which-traveller-fields-are-required). |
+| `coverage` | object | Сажетак покрића: `insuredType`, `day` и `benefits`. |
+| `policy` | object или null | Документ издате полисе, или `null` док га осигуравач не изда. |
+| `policy.policyNo` | string | Број полисе осигуравача. |
+| `policy.policyIssuanceDate` | string | Датум када је осигуравач издао полису. |
+| `policy.policyLink` | string | Линк ка документу полисе. Дајте га клијенту. |
+| `createdAt` | number | Unix временска ознака резервисања полисе. |
+| `updatedAt` | number | Unix временска ознака последњег ажурирања полисе. |
+| `expiredAt` | number | Unix временска ознака истека покрића, или `-1` ако још није постављена. |
+
+### Грешке [#errors]
+
+| HTTP статус | Порука |
+| --- | --- |
+| `400` | Порука о валидацији захтева у пољу `error`, на пример `"mobile" is required` или `"firstName" is required` |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Грешке аутентификације (`401`, `403`) наведене су у [Грешке API-ја](/errors#authentication-errors).
+
+### Када позив apply не успе [#when-an-apply-call-fails]
+
+Издавање полисе није идемпотентно, зато никада не понављајте `POST /api/insurance/apply` насумице. Полиса која је већ `ISSUED`, `ACTIVE` или `EXPIRED` враћа `409`. Прочитајте статусни код и поруку и проверите полису помоћу [`GET /api/insurance/policy`](#get-insurance-policy) пре него што покушате поново.
+
+```mermaid
+flowchart TD
+    A["POST /api/insurance/apply"] --> B{Status code}
+    B -->|200| C["Give your customer policy.policyLink"]
+    B -->|400| D[Fix the traveller details and apply again]
+    B -->|"409: being issued"| E["Poll GET /api/insurance/policy"]
+    E -->|policy is set| C
+    B -->|"409: already issued"| F["Read it with GET /api/insurance/policy"]
+    B -->|502| G["Check GET /api/insurance/policy, then retry or contact support"]
+```
+
+Погледајте [Понављање захтева и идемпотентност](/guides/retries-and-idempotency) да видите како се ово уклапа у остатак API-ја.
+
+## Преузимање полисе осигурања [#get-insurance-policy]
+
+Прочитајте једну полису: њен статус, њене `requirements` и документ полисе када буде издат.
+
+`GET /api/insurance/policy`
+
+**Аутентификација:** приступни токен у заглављу `Authorization: Bearer`. Погледајте [Аутентификација](/authentication).
+
+### Параметри [#parameters-1]
+
+| Назив | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `policyId` | string | Да | ID полисе. |
+
+Користите ову крајњу тачку да прочитате `requirements` полисе коју већ имате и да периодично проверавате документ полисе после `409` који каже да је издавање у току.
+
+### Пример захтева [#usage---fetch-an-insurance-policy]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: { policyId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Пример одговора [#sample-response-1]
+
+Ова полиса је резервисана, али још није примењена, па су њена поља о путнику празна, а `policy` је `null`. Поља су иста као у [Поља одговора](#response-fields).
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"packageId": "insurance-saudi-arabia-individual-7days",
+		"package": "Individual - 7 Days",
+		"countryName": "Saudi Arabia",
+		"type": "insurance",
+		"status": "NEW",
+		"startDate": "",
+		"endDate": "",
+		"insurerName": "",
+		"requirements": {
+			"phoneNumber": true,
+			"dateOfBirth": true,
+			"idNumber": true,
+			"passportNumber": false
+		},
+		"coverage": {
+			"insuredType": "individual",
+			"day": 7,
+			"benefits": [
+				"Emergency medical cover up to USD 50,000",
+				"24/7 assistance hotline"
+			]
+		},
+		"policy": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535,
+		"expiredAt": -1
+	}
+}
+```
+
+### Грешке [#errors-1]
+
+| HTTP статус | Порука |
+| --- | --- |
+| `400` | Порука о валидацији захтева у пољу `error`, на пример `"policyId" is required` |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+
+<Callout type="info">
+Полиса која припада другом партнеру враћа `404`, а не `403`.
+</Callout>
+
+## Преузимање полиса осигурања [#get-insurance-policies]
+
+Листа ваших полиса осигурања, од најновије, по жељи за једну поруџбину или један статус.
+
+`GET /api/insurance/policies`
+
+**Аутентификација:** приступни токен у заглављу `Authorization: Bearer`. Погледајте [Аутентификација](/authentication).
+
+### Параметри [#parameters-2]
+
+Сви параметри су опциони параметри упита.
+
+| Назив | Тип | Обавезан | Опис |
+| --- | --- | --- | --- |
+| `orderId` | string | Не | Враћа само полисе које је резервисала ова поруџбина. |
+| `status` | string | Не | Враћа само полисе са овим статусом, на пример `ISSUED`. Тачно поклапање, разликује велика и мала слова. Погледајте [Статуси полисе](#policy-statuses). |
+| `limit` | number | Не | Највећи број полиса које се враћају. Подразумевано `50`. |
+
+Полисе су сортиране по `createdAt`, од најновије.
+
+### Пример захтева [#usage---fetch-a-list-of-insurance-policies]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/policies?status=ISSUED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policies', {
+    params: { status: 'ISSUED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### Пример одговора [#sample-response-2]
+
+`data.policies` је листа полиса са пољима из [Поља одговора](#response-fields). Празан је низ када ништа не одговара.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"policies": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"countryName": "Saudi Arabia",
+				"type": "insurance",
+				"status": "ISSUED",
+				"startDate": "01/08/2026",
+				"endDate": "08/08/2026",
+				"insurerName": "Fahad Al Otaibi",
+				"requirements": {
+					"phoneNumber": true,
+					"dateOfBirth": true,
+					"idNumber": true,
+					"passportNumber": false
+				},
+				"coverage": {
+					"insuredType": "individual",
+					"day": 7,
+					"benefits": [
+						"Emergency medical cover up to USD 50,000",
+						"24/7 assistance hotline"
+					]
+				},
+				"policy": {
+					"policyNo": "TRV-2026-000123",
+					"policyIssuanceDate": "2026-07-10",
+					"policyLink": "https://provider.example.com/policies/TRV-2026-000123.pdf"
+				},
+				"createdAt": 1731837535,
+				"updatedAt": 1731837987,
+				"expiredAt": 1765238400
+			}
+		]
+	}
+}
+```
+
+## Статуси полисе [#policy-statuses]
+
+`status` полисе има једну од ових вредности.
+
+| Статус | Значење |
+| --- | --- |
+| `NEW` | Резервисана поруџбином и још није издата. Спремна за `POST /api/insurance/apply`. |
+| `PENDING` | Издавање је у току. |
+| `ISSUED` | Осигуравач је издао полису и објекат `policy` је попуњен. |
+| `ACTIVE` | Покриће је на снази. |
+| `EXPIRED` | Покриће је истекло. |
+| `CANCELLED` | Полиса је отказана. |
+| `REQUIRE_ACTION` | Полиса захтева пажњу пре него што може да се настави. |
+| `UNKNOWN` | Статус није могао да се утврди. |
+
+`POST /api/insurance/apply` враћа `409` за полису која је `ISSUED`, `ACTIVE` или `EXPIRED`.

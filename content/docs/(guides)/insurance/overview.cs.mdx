@@ -1,0 +1,276 @@
+---
+title: "Přehled Insurance API"
+sidebarTitle: "Přehled"
+description: "Jak funguje Roamify Insurance API: procházejte pojistné produkty, rezervujte pojistky objednávkou a poté každou pojistku vydejte na jmenovitého cestovatele."
+---
+
+Insurance API vám umožňuje prodávat cestovní pojištění spolu s eSIM. Přečtěte si nejprve tuto stránku: vysvětluje, čím se pojištění liší od eSIM, a provede vás celou integrací, od vyhledání balíčku po odeslání pojistky zákazníkovi.
+
+<Callout type="warn">
+**Způsobilost: pouze občané a rezidenti Saúdské Arábie.** Pojistné balíčky smíte prodávat pouze cestovatelům, kteří jsou občany nebo rezidenty Saúdské Arábie. Kontroly požadavků na straně Roamify jsou volnější než kontroly pojistitele, takže nezpůsobilý cestovatel může projít validací u `POST /api/insurance/apply` a přesto být při vydání pojistky odmítnut.
+</Callout>
+
+## Co Insurance API pokrývá [#roamify-insurance-overview]
+
+<Cards>
+<Card title="Země" href="/insurance/countries">Seznam zemí, které katalog pojištění pokrývá.</Card>
+<Card title="Balíčky" href="/insurance/packages">Procházejte pojistné produkty a údaje o cestovateli, které každý z nich vyžaduje.</Card>
+<Card title="Objednávky" href="/insurance/orders">Rezervujte pojistky a sledujte své objednávky pojištění.</Card>
+<Card title="Pojistky" href="/insurance/policies">Vydejte rezervovanou pojistku na cestovatele a zkontrolujte její stav.</Card>
+</Cards>
+
+## Čím se pojištění liší od eSIM [#how-insurance-differs-from-esims]
+Pokud již máte integrované eSIM API, tři věci fungují jinak:
+
+1. **Objednání a vydání jsou samostatné kroky.** `POST /api/insurance/order` rezervuje jednu pojistku za každou jednotku `quantity` a pro každou vrátí `policyId`. Pojistka se vydá až po zavolání `POST /api/insurance/apply` s údaji cestovatele.
+2. **Údaje o cestovateli shromažďujete před vydáním.** Každý balíček má objekt `requirements`, který uvádí pole o cestovateli, která musíte shromáždit. Viz [Pojistky](/insurance/policies).
+3. **Oba katalogy se nemíchají.** Každé `packageId` pojištění začíná na `insurance-`. Pojistné balíčky nelze objednat přes `POST /api/esim/order` a balíčky eSIM nelze objednat přes `POST /api/insurance/order`.
+
+## Postup v kostce [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as Vaše aplikace
+    participant R as Roamify
+    participant T as Cestovatel
+    App->>R: GET /api/insurance/packages
+    R-->>App: Balíčky, každý se svými requirements
+    App->>T: Shromáždění požadovaných údajů o cestovateli
+    App->>R: POST /api/insurance/order
+    R-->>App: Objednávka s jedním policyId pro každou pojistku
+    App->>R: POST /api/insurance/apply
+    R-->>App: Vydaná pojistka s policyLink
+    App->>T: Odeslání policyLink
+```
+
+## Kroky integrace [#recommended-steps-to-use-insurance-api]
+Každý krok odkazuje na svou referenční stránku s úplnými schématy požadavku a odpovědi.
+
+### 1. Získejte přístupový token [#step-1-authentication]
+Každý požadavek kromě seznamu zemí vyžaduje váš přístupový token. Získáte ho v [Partner Portal](https://partner.getroamify.com/sign-in), kde se nazývá API Key. Pokud účet nemáte, [zaregistrujte se](https://partner.getroamify.com/sign-up) nebo kontaktujte [support@getroamify.com](mailto:support@getroamify.com).
+
+Token posílejte jako Bearer token v hlavičce `Authorization`. Viz [Ověření](/authentication).
+
+### 2. Získejte seznam podporovaných zemí [#step-2-get-supported-countries]
+Zavolejte `GET /api/insurance/countries` a zjistěte, které země katalog pojištění pokrývá. Tento endpoint nevyžaduje přístupový token.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Úplnou referenci najdete v části [Země](/insurance/countries).
+
+### 3. Najděte balíček [#step-3-get-insurance-packages]
+Zavolejte `GET /api/insurance/packages` a získejte seznam pojistných balíčků. Chcete-li filtrovat podle země, použijte hodnotu z kroku 2: `name` dané země jako `country`, nebo její `code` jako `countryCode`. Filtrovat můžete také podle `geography`, `day` a `packageId`.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+Přečtěte si objekt `requirements` u balíčku, který chcete prodávat. Udává, které údaje o cestovateli musíte shromáždit, než budete moci v kroku 5 pojistku vydat.
+</Callout>
+
+Úplnou referenci najdete v části [Balíčky](/insurance/packages).
+
+### 4. Rezervujte pojistky objednávkou [#step-4-submit-an-insurance-order]
+Zavolejte `POST /api/insurance/order` a rezervujte pojistky. Objednávka se strhne z vašeho partnerského zůstatku.
+
+| Pole těla | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `items` | `array` | Ano | Objednávané balíčky, alespoň jedna položka. |
+| `items[].packageId` | `string` | Ano | ID pojistného balíčku. Musí začínat na `insurance-`. |
+| `items[].quantity` | `integer` | Ano | Kolik pojistek rezervovat pro tento balíček, alespoň `1`. Objednávka může obsahovat celkem nejvýše 5 pojistek. |
+| `referenceId` | `string` | Ne | Vaše vlastní reference objednávky. Nesmí se shodovat s žádnou z vašich dřívějších objednávek. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Odpověď obsahuje jednu položku pro každou rezervovanou pojistku, každou s vlastním `policyId`. `quantity` rovné `2` vrátí dvě položky se dvěma různými hodnotami `policyId`. Úplnou referenci najdete v části [Objednávky](/insurance/orders).
+
+### 5. Vydejte každou pojistku [#step-5-apply-insurance]
+Rezervovaná pojistka zatím nemá přiřazeného cestovatele. Chcete-li ji vydat, zavolejte `POST /api/insurance/apply` s `policyId` z kroku 4 a s údaji cestovatele.
+
+| Pole těla | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `policyId` | `string` | Ano | ID rezervované pojistky. |
+| `startDate` | `string` | Ano | Datum začátku krytí, `DD/MM/YYYY`. |
+| `endDate` | `string` | Ano | Datum konce krytí, `DD/MM/YYYY`. |
+| `mobile` | `string` | Ano | Mobilní číslo cestovatele: 8 až 15 číslic v mezinárodním formátu, bez úvodního `+`. |
+| `email` | `string` | Ano | E-mailová adresa cestovatele. |
+| `insurer` | `object` | Ano | Hlavní pojištěný cestovatel. `firstName`, `lastName` a `nationality` jsou vždy povinné. `dateOfBirth`, `idNumber` a `passportNumber` jsou povinné, když je vyžadují `requirements` balíčku. |
+
+<Callout type="warn">
+Krytí nemůže začít dnes. `startDate` musí být alespoň 1 den v budoucnosti, `endDate` musí být po `startDate` a celé období se musí vejít do počtu dní, které balíček pokrývá.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Při úspěchu odpověď obsahuje vydanou pojistku. Její objekt `policy` obsahuje číslo pojistky pojistitele `policyNo` a `policyLink`, který můžete poslat zákazníkovi. Úplnou referenci najdete v části [Pojistky](/insurance/policies), včetně toho, [která pole o cestovateli jsou povinná](/insurance/policies#which-traveller-fields-are-required).
+
+### 6. Zkontrolujte pojistku [#step-6-get-policy]
+Zavolejte `GET /api/insurance/policy` s `policyId` a zjistěte aktuální stav pojistky.
+
+<Callout type="info">
+Pokud `POST /api/insurance/apply` vrátí `409` se zprávou, že pojistka se právě vydává, nevolejte apply znovu. Dotazujte se pomocí `GET /api/insurance/policy?policyId=...`, dokud `status` nebude `ISSUED`.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Úplnou referenci najdete v části [Pojistky](/insurance/policies), včetně seznamu [stavů pojistky](/insurance/policies#policy-statuses).
+
+## Získání pomoci [#the-end]
+Tím je integrace hotová. Máte-li otázky, kontaktujte [support@getroamify.com](mailto:support@getroamify.com).

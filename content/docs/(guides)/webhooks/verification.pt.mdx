@@ -1,0 +1,102 @@
+---
+title: "Verificação de webhooks"
+sidebarTitle: "Verificação"
+description: "Verifique o header X-Roamify-Signature em todo webhook da Roamify e cumpra os requisitos de HTTPS e de resposta em 3 segundos."
+---
+
+Qualquer pessoa que conheça a URL do seu webhook pode enviar uma requisição para ela. Verifique o header `X-Roamify-Signature` em toda requisição para agir apenas sobre eventos que realmente vêm da Roamify e não foram alterados no caminho. Esta página lista o que o seu endpoint precisa fazer e mostra como verificar a assinatura.
+
+## Requisitos do endpoint [#pre-requisites]
+
+1. **HTTPS.** O seu endpoint de webhook precisa estar acessível por HTTPS, para que os dados sejam criptografados em trânsito.
+2. **Certificado SSL válido.** O certificado precisa ser válido e confiável.
+3. **Resposta rápida.** Responda com `200 OK` em até 3 segundos para confirmar o recebimento do webhook. Se o seu endpoint não responder nesse tempo, a Roamify reenvia o webhook até 3 vezes, em intervalos crescentes.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Seu endpoint
+    R->>E: POST do evento
+    alt 200 OK em até 3 segundos
+        E-->>R: 200 OK
+        Note over R: Entregue, sem nova tentativa
+    else Sem resposta a tempo
+        loop Até 3 novas tentativas, em intervalos crescentes
+            R->>E: POST do mesmo evento novamente
+        end
+    end
+```
+
+Por causa das novas tentativas, o mesmo evento pode chegar a você mais de uma vez. Torne o seu processamento idempotente.
+
+## Processo de verificação [#verification-process]
+
+`X-Roamify-Signature` é o HMAC-SHA256 codificado em hexadecimal do corpo bruto da requisição, calculado com a sua chave secreta de webhook. Assim que uma requisição chegar ao seu endpoint:
+
+1. Leia o corpo bruto da requisição como bytes, antes de qualquer parsing de JSON.
+2. Leia o header `X-Roamify-Signature`.
+3. Calcule o HMAC-SHA256 do corpo bruto com a sua chave secreta de webhook, como string hexadecimal.
+4. Compare-o com o header usando uma comparação em tempo constante.
+5. Se não forem iguais, rejeite a requisição, por exemplo com `401`. Se forem iguais, retorne `200 OK` e processe o evento.
+
+<Callout type="warn">
+Calcule a assinatura sobre exatamente os bytes que você recebeu. Fazer o parsing do JSON e serializá-lo de novo pode mudar os espaços ou a ordem das chaves, e a assinatura deixará de corresponder.
+</Callout>
+
+### Exemplo de código de verificação [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Para um handler completo que verifica, confirma o recebimento e coloca o evento em fila, consulte o [exemplo de handler](/webhooks/overview#sample-webhook-flow).

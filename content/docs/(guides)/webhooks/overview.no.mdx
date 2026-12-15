@@ -1,0 +1,153 @@
+---
+title: "Oversikt over webhooks"
+sidebarTitle: "Oversikt"
+description: "Motta hendelsesvarsler fra Roamify om eSIM-forbruk, statusendringer for eSIM, partnersaldo, affiliate-bestillinger og refusjoner."
+---
+
+Med webhooks kan Roamify gi systemet ditt beskjed når noe skjer, slik at du ikke trenger å polle API-et. Roamify sender en HTTPS-`POST` med en signert JSON-nyttelast til webhook-URL-en du konfigurerer i Roamify-dashbordet. Les denne siden for å lære hvordan en levering fungerer og hva endepunktet ditt må gjøre. Hver hendelse har sin egen side under Typer.
+
+## Hendelser [#events]
+
+Hver nyttelast har en `event_category` og en `event_type`. Rut på begge.
+
+| Hendelse | `event_category` | `event_type` | Sendes når |
+| --- | --- | --- | --- |
+| [eSIM-status](/webhooks/types/esim-status) | `esim` | `status` | Statusen til et eSIM endres, for eksempel når det installeres eller aktiveres. |
+| [eSIM-forbruk](/webhooks/types/esim-usage) | `esim` | `usage` | Hver 4. time for hvert aktivert eSIM, og når dataforbruket når 25%, 50%, 75%, 90% og 100%. |
+| [Partnersaldo](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | Saldoen din begynner å bli lav, en transaksjon overstiger saldoen din, eller du legger til midler. |
+| [Affiliate-bestillinger](/webhooks/types/affiliate-orders) | `affiliate` | `order` | En bestilling legges inn via affiliate-lenkene dine. |
+| [Refusjon](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | Roamify-support avgjør en av refusjonsforespørslene dine. |
+
+Vi legger til hendelser over tid. Bekreft og ignorer enhver `event_category` eller `event_type` som behandleren din ikke gjenkjenner, i stedet for å avvise den.
+
+## Slik fungerer en levering [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as Webhook-endepunktet ditt
+    participant W as Bakgrunnsarbeideren din
+    Note over R: En hendelse inntreffer
+    R->>E: POST JSON-nyttelast med X-Roamify-Signature-header
+    E->>E: Beregn HMAC-SHA256 av den rå bodyen på nytt og sammenlign
+    alt Signaturen samsvarer
+        E->>W: Legg hendelsen i kø
+        E-->>R: 200 OK innen 3 sekunder
+        W->>W: Behandle den etter event_category og event_type
+    else Signaturen samsvarer ikke
+        E-->>R: 401 og forkast forespørselen
+    end
+```
+
+Hvis endepunktet ditt ikke svarer innen 3 sekunder, prøver Roamify webhooken på nytt opptil 3 ganger med økende intervaller. [Verifisering](/webhooks/verification) beskriver signatursjekken og de nye forsøkene i detalj.
+
+## Obligatoriske krav [#mandatory-requirements]
+
+Webhook-endepunktet ditt må:
+
+- **Bruke HTTPS** med et gyldig SSL-sertifikat.
+- **Verifisere signaturen.** Hver forespørsel har en `X-Roamify-Signature`-header: den hex-kodede HMAC-SHA256 av den rå forespørselsbodyen, beregnet med den hemmelige webhook-nøkkelen din. Beregn den på nytt og avvis forespørselen hvis den ikke samsvarer.
+- **Svare raskt.** Returner `200 OK` innen 3 sekunder, før eventuell treg behandling.
+
+## Eksempel på behandler [#sample-webhook-flow]
+
+Disse minimale behandlerne verifiserer signaturen, bekrefter forespørselen og overlater det egentlige arbeidet til en bakgrunnsjobb. Les bodyen som rå bytes. Hvis du parser JSON-en og serialiserer den på nytt, kan bytene endres, og signaturen vil ikke samsvare.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## Anbefalt praksis [#recommended-practices]
+
+- **Bekreft først, behandle senere.** Legg hendelsen i en kø og returner `200 OK` med en gang. Gjør databaseskriving og kall til andre tjenester i en bakgrunnsarbeider.
+- **Regn med gjentakelser.** En levering som prøves på nytt, kommer med samme nyttelast, så gjør behandlingen din idempotent. Refusjonshendelser har en [`event_id`](/webhooks/types/refund#handling-duplicates) som du kan bruke til å forkaste duplikater.
+- **Logg hver forespørsel** og svaret ditt på den, slik at du kan feilsøke mislykkede eller avviste leveringer.
+- **Håndter feil i arbeideren.** Fang, logg og varsle om behandlingsfeil der, i stedet for å la webhook-forespørselen mislykkes.
+- **Test grensetilfellene:** en ugyldig signatur, en ukjent `event_type`, en treg underliggende tjeneste og den samme hendelsen levert to ganger.
+- **Hold hemmeligheten privat.** Lagre den hemmelige webhook-nøkkelen utenfor koden, for eksempel i en miljøvariabel, og logg den aldri.

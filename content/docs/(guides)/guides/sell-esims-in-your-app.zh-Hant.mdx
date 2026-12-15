@@ -1,0 +1,87 @@
+---
+title: "如何在您的 App 中銷售 eSIM"
+sidebarTitle: "在 App 中銷售 eSIM"
+description: "使用 Roamify API 在您的 App 中銷售旅遊 eSIM 的逐步指南：搜尋方案、下單、產生設定檔、分享 eSIM 及追蹤用量。"
+---
+
+本指南將帶您走過最短的路徑，從取得存取權杖到產生客戶可安裝的 eSIM。指南中使用的端點與參考頁面相同，各欄位與回應的詳細說明請點選連結查看。
+
+```mermaid
+sequenceDiagram
+    participant App as 您的 App
+    participant API as Roamify API
+    participant C as 客戶
+    App->>API: GET /api/esim/packages
+    API-->>App: 方案
+    App->>API: POST /api/esim/order
+    API-->>App: 訂單，每張 eSIM 各附一個 esimId
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM 設定檔
+    App->>API: POST /api/esim/link
+    API-->>App: 安裝連結與存取碼
+    App->>C: 傳送安裝連結
+    API--)App: 狀態與用量的 Webhook
+```
+
+## 開始之前 [#before-you-start]
+
+1. 在 [Roamify Partner Portal](https://partner.getroamify.com/sign-up) 註冊，並從 **API Keys** 複製您的存取權杖（Partner Portal 將其稱為 API Key）。
+2. 先在開發環境 `https://api-dev.getroamify.com` 中建置。正式上線時再切換至 `https://api.getroamify.com`。
+3. 每個請求都要傳送 `Authorization: Bearer <token>`。請參閱[驗證](/authentication)。
+
+## 1. 搜尋方案 [#1-find-the-package]
+
+呼叫 [`GET /api/esim/countries`](/esims/countries) 列出可銷售的目的地。接著查詢 [`GET /api/esim/packages`](/esims/packages)，將傳回的 `name` 作為 `country` 傳入，或將傳回的 `code` 作為 `countryCode` 傳入。
+
+方案採分頁方式傳回：請傳入 `page` 與 `pageSize`，需要完整目錄時再逐頁取得。您也可以依 `geography`、`days`、`gbs` 與 `isUnlimited` 篩選。請保留客戶所選方案的 `packageId`。
+
+若要以客戶的幣別顯示價格，請使用 [匯率 API](/exchange-rates/overview)。
+
+## 2. 下單 [#2-place-the-order]
+
+您可以透過兩種方式下單。兩者都接受由 `{ packageId, quantity }` 組成的 `items` 陣列，以及由您自訂的選用 `referenceId`。
+
+| | 先下單再套用 | 即時訂單 |
+| --- | --- | --- |
+| 端點 | `POST /api/esim/order`，接著 `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| 呼叫次數 | 兩次 | 一次：回應中已包含 eSIM |
+| 適用時機 | 您想稍後再產生 eSIM，或方案需要旅行日期 | 您想立即取得 eSIM |
+| 備註 | 傳回每張 eSIM 的 `esimId`，供您傳入 `/apply` | 請將用戶端逾時時間設為至少 60 秒，因為履行時間會依訂購內容而有所不同 |
+
+訂單會從您的合作夥伴餘額中扣款。您可以使用 [`GET /api/balance`](/esims/balance) 查詢餘額，或訂閱[合作夥伴餘額 Webhook](/webhooks/types/partner-balance)。
+
+<Callout type="info">
+每筆訂單都請傳送 `referenceId`。此值在您的訂單中必須是唯一的（重複傳送會傳回 `409`），您也可以使用 `GET /api/esim/order?referenceId=...` 查詢訂單。若請求逾時，請先查詢訂單，再決定是否重新傳送。請參閱[重試與冪等性](/guides/retries-and-idempotency)。
+</Callout>
+
+## 3. 產生 eSIM 設定檔 [#3-generate-the-esim-profile]
+
+若您使用的是即時訂單，請略過此步驟。
+
+否則，請以訂單項目中的 `esimId` 呼叫 [`POST /api/esim/apply`](/esims/esims#generate-esim-profile)，或使用訂單的 `referenceId` 一次產生其所有 eSIM。回應中會包含 eSIM 設定檔。
+
+若方案需要旅行日期（`requirements.travelDate` 為 `true`），請同時以 `YYYY-MM-DD` 格式傳送 `startDate`。即時訂單無法接受 `startDate`，因此這類方案請使用「先下單再套用」的方式。若您仍以即時訂單訂購這類方案，訂單依然會建立：`400` 回應會附上包含 `orderId` 與 `referenceId` 的 `recovery` 物件，您可以使用 `POST /api/esim/apply` 完成訂單。
+
+## 4. 將 eSIM 交給客戶 [#4-give-the-customer-the-esim]
+
+使用 [`POST /api/esim/link`](/esims/esims-link) 建立安裝連結並傳送給客戶。回應中包含連結、存取碼及現成的 WhatsApp 分享 URL。
+
+若要確認客戶的手機是否支援 eSIM，請使用 [`GET /api/compatible-devices`](/esims/compatible-devices)。
+
+## 5. 追蹤用量與加值 [#5-track-usage-and-top-up]
+
+使用 `GET /api/esim/usage?iccid=...` 讀取剩餘數據量，並使用 `GET /api/esim/usage/details?iccid=...` 取得每日明細。請參閱 [eSIM](/esims/esims)。
+
+當客戶需要更多數據時，請依照[加值流程](/esims/topup-flow)操作。加值僅適用於支援加值的 eSIM（`withTopUp` 為 `true`）。
+
+## 6. 接收事件通知 [#6-listen-for-events]
+
+您可以設定 Webhook URL，讓 Roamify 主動通知您，而不必輪詢。Roamify 會針對 [eSIM 狀態](/webhooks/types/esim-status)、[eSIM 用量](/webhooks/types/esim-usage)、[合作夥伴餘額](/webhooks/types/partner-balance)、[聯盟行銷訂單](/webhooks/types/affiliate-orders)及[退款](/webhooks/types/refund)傳送已簽章的事件。請參閱 [Webhook](/webhooks/overview)。
+
+請使用 `X-Roamify-Signature` 標頭（HMAC-SHA256）驗證每個請求，並在 3 秒內回應 `200 OK`。請參閱 [Webhook 驗證](/webhooks/verification)。
+
+## 發生問題時 [#if-something-goes-wrong]
+
+- 在 [API 錯誤](/errors)中查詢狀態碼與訊息。
+- 若客戶無法使用 eSIM，請提出[退款申請](/esims/refunds)。Roamify 客服會進行審核，且只有在核准後才會退款。
+- 其他任何問題，請寄信至 [support@getroamify.com](mailto:support@getroamify.com) 或參閱[常見問題](/faq)。

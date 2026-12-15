@@ -1,0 +1,52 @@
+---
+title: "Mga retry at idempotency"
+description: "Ligtas na i-retry ang mga request sa Roamify API: aling mga error ang pansamantala, paano pinipigilan ng referenceId ang dobleng order at voucher, at bakit hindi dapat basta-basta i-retry ang insurance."
+---
+
+Pumapalya ang mga network call, at maaaring nagtagumpay pa rin ang isang request na nag-time out. Ipinapakita ng gabay na ito kung paano i-retry ang mga request sa Roamify API nang hindi lumilikha ng dobleng order, voucher batch o insurance policy.
+
+## Mga pansamantalang error lang ang i-retry [#retry-only-temporary-errors]
+
+I-retry ang mga response na `429`, `500` at `503` nang may exponential backoff, at makipag-ugnayan sa support kung magpatuloy ang mga ito. Inilalarawan ng `400`, `404` at `422` ang problema sa request, kaya ayusin ang request sa halip na ulitin ito. Basahin muna ang isang `409` bago ka mag-retry: nangangahulugan ito na nasa estado na ang resource na sumasalungat sa iyong request, kadalasan dahil nagtagumpay na ang naunang pagtatangka. Nasa [Mga error ng API](/errors#which-errors-to-retry) ang buong listahan.
+
+## Gumamit ng referenceId [#use-a-referenceid]
+
+Tumatanggap ang mga order at voucher batch ng opsyonal na sarili mong `referenceId`. Magpadala nito sa bawat pagkakataon. Tinatanggihan ng API ang ikalawang request na may parehong `referenceId` gamit ang `409`, kaya hindi makalilikha ng doble ang isang retry, at mahahanap mo kung ano ang nilikha ng unang pagtatangka.
+
+Kapag nag-time out o pumalya na may `5xx` ang isang create request, hanapin ito gamit ang `referenceId` bago mo ito ipadala muli:
+
+```mermaid
+flowchart TD
+    A["Nag-time out o pumalya na may 5xx ang create request"] --> B["Hanapin ito gamit ang referenceId"]
+    B -->|"Nahanap"| C["Gamitin ang nilikha ng unang pagtatangka"]
+    B -->|"Hindi nahanap"| D["Ipadala itong muli na may parehong referenceId"]
+```
+
+- **Mga eSIM order** (`POST /api/esim/order`, `POST /api/esim/order/instant` at `POST /api/esim/order/topup`): dapat natatangi ang `referenceId` sa lahat ng iyong order, kasama ang mga insurance order. Ang pag-ulit ay nagbabalik ng `409` "Order with the same referenceId already exists". Hanapin ang isang order gamit ang `GET /api/esim/order?referenceId=...`. Tingnan ang [Mga order](/esims/orders).
+- **Mga insurance order** (`POST /api/insurance/order`): nalalapat ang parehong patakaran, at ang pag-ulit ay nagbabalik ng `409`. Tingnan ang [Mga insurance order](/insurance/orders).
+- **Mga voucher** (`POST /api/esim/vouchers`): hindi idempotent ang request na walang `referenceId`, at gagawa ng buong ikalawang batch ang isang retry. Kapag may `referenceId`, ang pag-ulit ng batch na nagawa na ay nagbabalik ng `409`, at makukuha mo ang batch na iyon gamit ang `GET /api/esim/vouchers?referenceId=...`. Tingnan ang [Mga voucher](/esims/vouchers).
+
+### Mga instant order [#instant-orders]
+
+Ginagawa ng `POST /api/esim/order/instant` ang order at saka binubuo ang mga eSIM nito sa parehong tawag, na maaaring tumagal. Magtakda ng client timeout na hindi bababa sa 60 segundo.
+
+Kung mag-time out ang tawag, hanapin ang order gamit ang `referenceId` bago ka mag-retry. Kung umiiral ang order, huwag mag-order muli: basahin ang `esimId` ng bawat item, kunin ang eSIM gamit ang `GET /api/esim?esimId=...`, at buuin ang anumang eSIM na hindi pa handa gamit ang [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Ganito rin kapag sumagot ang instant order ng `400` na may `recovery` object, na nangyayari kapag nangangailangan ng petsa ng biyahe ang package. Nagawa na ang order, kaya huwag mag-order muli. Tapusin ito gamit ang `POST /api/esim/apply` at isang `startDate`, at ipasa ang `referenceId` mula sa `recovery`. Kung wala kang ipinadalang `referenceId`, kunin ang mga `esimId` gamit ang `GET /api/esim/order?orderId=...` at i-apply ang bawat isa.
+
+## Hindi idempotent ang pag-isyu ng insurance [#insurance-issuance-is-not-idempotent]
+
+Nag-iisyu ng policy ang `POST /api/insurance/apply`. Ang pag-apply sa policy na `ISSUED`, `ACTIVE` o `EXPIRED` na ay nagbabalik ng `409`, kaya huwag itong basta-basta i-retry. Basahin na lang ang mensahe:
+
+- **"currently being issued"**: i-poll ang `GET /api/insurance/policy?policyId=...` hanggang maging handa ang dokumento ng policy.
+- **"already been issued"**: umiiral na ang policy at hindi na ito maaaring i-apply muli.
+
+Ang `502` ay nangangahulugang pumalya ang pag-isyu. Tingnan ang policy gamit ang `GET /api/insurance/policy` bago ka mag-apply muli, at sundin ang mensahe: subukang muli mamaya, o itama ang mga detalye ng manlalakbay. Tingnan ang [Mga insurance policy](/insurance/policies).
+
+## Mga refund request [#refund-requests]
+
+Maaaring magkaroon ang isang eSIM ng isang bukas na refund request lang sa bawat pagkakataon. Ang ikalawang request habang `PENDING` o `PROCESSING` ang isa ay nagbabalik ng `409` na may `refundId` ng bukas na request, kaya hindi makalilikha ng doble ang isang retry. Sa isang bulk request, ibinabalik bilang `DUPLICATE` ang inulit na `iccid` o `esimId` at ang unang entry lang ang pinapanatili. Tingnan ang [Mga refund](/esims/refunds).
+
+## Maaaring maulit ang mga webhook [#webhooks-can-repeat]
+
+Maaaring ipadala ng Roamify ang parehong webhook nang higit sa isang beses, kaya gawing ligtas na patakbuhin nang dalawang beses ang iyong handler. Kung hindi sumagot ng `200 OK` ang iyong endpoint sa loob ng 3 segundo, ire-retry ng Roamify ang webhook nang hanggang 3 beses sa papahabang pagitan (tingnan ang [Pag-verify ng webhook](/webhooks/verification)). May matatag na `event_id` ang refund event na pareho sa bawat delivery ng parehong event, kaya maaari mong itapon ang mga event na naproseso mo na. Tingnan ang [Refund event](/webhooks/types/refund#handling-duplicates).

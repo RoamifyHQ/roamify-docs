@@ -1,0 +1,52 @@
+---
+title: "Atkārtoti mēģinājumi un idempotence"
+description: "Droši atkārtojiet Roamify API pieprasījumus: kuras kļūdas ir īslaicīgas, kā referenceId novērš pasūtījumu un vaučeru dublikātus un kāpēc nevajadzētu akli atkārtot apdrošināšanas pieprasījumus."
+---
+
+Tīkla izsaukumi mēdz neizdoties, un pieprasījums, kuram iestājusies noildze, joprojām var būt izdevies. Šī rokasgrāmata parāda, kā atkārtot Roamify API pieprasījumus, neizveidojot pasūtījuma, vaučeru partijas vai apdrošināšanas polises dublikātu.
+
+## Atkārtojiet tikai īslaicīgas kļūdas [#retry-only-temporary-errors]
+
+Atkārtojiet atbildes `429`, `500` un `503` ar eksponenciāli pieaugošu aizturi un, ja tās saglabājas, sazinieties ar atbalstu. `400`, `404` un `422` norāda uz problēmu pieprasījumā, tāpēc izlabojiet pieprasījumu, nevis atkārtojiet to. Pirms atkārtošanas izlasiet `409`: tas nozīmē, ka resursa stāvoklis jau ir pretrunā ar jūsu pieprasījumu, bieži tāpēc, ka iepriekšējais mēģinājums ir izdevies. Pilns saraksts ir lapā [API kļūdas](/errors#which-errors-to-retry).
+
+## Izmantojiet referenceId [#use-a-referenceid]
+
+Pasūtījumi un vaučeru partijas pieņem neobligātu jūsu pašu `referenceId`. Sūtiet to katru reizi. API noraida otru pieprasījumu ar to pašu `referenceId` ar `409`, tāpēc atkārtots mēģinājums nevar izveidot dublikātu, un jūs varat atrast, ko izveidoja pirmais mēģinājums.
+
+Ja izveides pieprasījumam iestājas noildze vai tas neizdodas ar `5xx`, pirms tā atkārtotas nosūtīšanas atrodiet to pēc `referenceId`:
+
+```mermaid
+flowchart TD
+    A["Izveides pieprasījumam noildze vai kļūda 5xx"] --> B["Atrodiet to pēc referenceId"]
+    B -->|"Atrasts"| C["Izmantojiet to, ko izveidoja pirmais mēģinājums"]
+    B -->|"Nav atrasts"| D["Nosūtiet vēlreiz ar to pašu referenceId"]
+```
+
+- **eSIM pasūtījumi** (`POST /api/esim/order`, `POST /api/esim/order/instant` un `POST /api/esim/order/topup`): `referenceId` jābūt unikālam starp visiem jūsu pasūtījumiem, ieskaitot apdrošināšanas pasūtījumus. Atkārtojums atgriež `409` "Order with the same referenceId already exists". Atrodiet pasūtījumu ar `GET /api/esim/order?referenceId=...`. Skatiet [Pasūtījumi](/esims/orders).
+- **Apdrošināšanas pasūtījumi** (`POST /api/insurance/order`): attiecas tas pats noteikums, un atkārtojums atgriež `409`. Skatiet [Apdrošināšanas pasūtījumi](/insurance/orders).
+- **Vaučeri** (`POST /api/esim/vouchers`): pieprasījums bez `referenceId` nav idempotents, un atkārtots mēģinājums izveido veselu otru partiju. Ar `referenceId` jau izveidotas partijas atkārtojums atgriež `409`, un šo partiju var iegūt ar `GET /api/esim/vouchers?referenceId=...`. Skatiet [Vaučeri](/esims/vouchers).
+
+### Tūlītējie pasūtījumi [#instant-orders]
+
+`POST /api/esim/order/instant` izveido pasūtījumu un pēc tam tajā pašā izsaukumā ģenerē tā eSIM, kas var aizņemt kādu laiku. Iestatiet klienta noildzi vismaz 60 sekundes.
+
+Ja izsaukumam iestājas noildze, pirms atkārtošanas atrodiet pasūtījumu pēc `referenceId`. Ja pasūtījums eksistē, nepasūtiet vēlreiz: nolasiet katras pozīcijas `esimId`, iegūstiet eSIM ar `GET /api/esim?esimId=...` un ģenerējiet katru eSIM, kas vēl nav gatava, ar [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Tas pats attiecas uz gadījumu, kad tūlītējais pasūtījums atbild ar `400` un objektu `recovery`, kas notiek, ja paketei nepieciešams ceļojuma datums. Pasūtījums ir izveidots, tāpēc nepasūtiet vēlreiz. Pabeidziet to ar `POST /api/esim/apply` un `startDate`, nododot `referenceId` no `recovery`. Ja nenosūtījāt `referenceId`, iegūstiet `esimId` ar `GET /api/esim/order?orderId=...` un ģenerējiet katru eSIM.
+
+## Apdrošināšanas izsniegšana nav idempotenta [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` izsniedz polisi. Izsaucot to polisei, kuras statuss jau ir `ISSUED`, `ACTIVE` vai `EXPIRED`, tiek atgriezts `409`, tāpēc neatkārtojiet to akli. Tā vietā izlasiet ziņojumu:
+
+- **"currently being issued"**: regulāri vaicājiet `GET /api/insurance/policy?policyId=...`, līdz polises dokuments ir gatavs.
+- **"already been issued"**: polise eksistē, un to nevar noformēt vēlreiz.
+
+`502` nozīmē, ka izsniegšana neizdevās. Pirms izsaucat to vēlreiz, pārbaudiet polisi ar `GET /api/insurance/policy` un rīkojieties atbilstoši ziņojumam: mēģiniet vēlāk vai izlabojiet ceļotāja datus. Skatiet [Apdrošināšanas polises](/insurance/policies).
+
+## Atmaksas pieprasījumi [#refund-requests]
+
+eSIM vienlaikus var būt tikai viens atvērts atmaksas pieprasījums. Otrs pieprasījums, kamēr viens ir statusā `PENDING` vai `PROCESSING`, atgriež `409` ar atvērtā pieprasījuma `refundId`, tāpēc atkārtots mēģinājums nevar izveidot dublikātu. Masveida pieprasījumā atkārtots `iccid` vai `esimId` tiek atgriezts kā `DUPLICATE`, un tiek saglabāts tikai pirmais ieraksts. Skatiet [Atmaksas](/esims/refunds).
+
+## Webhooks var atkārtoties [#webhooks-can-repeat]
+
+Roamify var piegādāt vienu un to pašu webhook vairāk nekā vienu reizi, tāpēc nodrošiniet, lai jūsu apstrādātāju būtu droši izpildīt divreiz. Ja jūsu galapunkts neatbild ar `200 OK` 3 sekunžu laikā, Roamify atkārto webhook līdz 3 reizēm ar pieaugošiem intervāliem (skatiet [Webhook verifikācija](/webhooks/verification)). Atmaksas notikumam ir stabils `event_id`, kas ir vienāds katrā tā paša notikuma piegādē, tāpēc varat atmest jau apstrādātus notikumus. Skatiet [Atmaksas notikums](/webhooks/types/refund#handling-duplicates).

@@ -1,0 +1,338 @@
+---
+title: "Atmaksas"
+sidebarTitle: "Atmaksas"
+description: "Izveidojiet, masveidā izveidojiet, iegūstiet, uzskaitiet un atceliet atmaksas pieprasījumus par eSIM jūsu pasūtījumos. Atmaksa notiek tikai pēc tam, kad Roamify atbalsts apstiprina pieprasījumu."
+---
+
+Izmantojiet atmaksas pieprasījumus, lai lūgtu Roamify atgriezt naudu par eSIM, piemēram, ja klients to nevarēja instalēt vai ceļojums tika atcelts. Jūs iesniedzat pieprasījumu, izmantojot API vai Partner Portal, un Roamify atbalsts pieņem lēmumu.
+
+<Callout type="idea">
+Izmēģiniet šos pieprasījumus reāllaikā API atsaucē ar savu piekļuves marķieri:
+
+- [Atmaksas pieprasījuma izveide](/api-reference/refunds/create-refund-request/)
+- [Atmaksas pieprasījumu masveida izveide](/api-reference/refunds/create-bulk-refund-requests/)
+- [Atmaksas pieprasījuma iegūšana](/api-reference/refunds/get-refund-request/)
+- [Atmaksas pieprasījumu saraksts](/api-reference/refunds/list-refund-requests/)
+- [Atmaksas pieprasījuma atcelšana](/api-reference/refunds/cancel-refund-request/)
+</Callout>
+
+## Kā darbojas atmaksas pieprasījumi [#how-refund-requests-work]
+Atmaksas pieprasījums lūdz Roamify atbalstu atmaksāt vienu eSIM no kāda jūsu pasūtījuma. **Jūs iesniedzat pieprasījumu, Roamify atbalsts to izskata, un atmaksa notiek tikai pēc tam, kad atbalsts to apstiprina.** Pieprasījuma iesniegšana pati par sevi nekad nepārskaita naudu un neatsauc eSIM.
+
+```mermaid
+flowchart LR
+    S["Jūs iesniedzat pieprasījumu"] --> P[PENDING]
+    P -->|Jūs atceļat| C[CANCELLED]
+    P -->|Atbalsts apstiprina| PR[PROCESSING]
+    PR --> R["REFUNDED: eSIM deaktivizēta, nauda atgriezta"]
+    P -->|Atbalsts noraida| RJ["REJECTED, ar iemeslu"]
+```
+
+- Roamify atbalsts pieņem lēmumu par katru pieprasījumu. Pieprasījums par eSIM, kas jau ir instalēta vai izmantojusi datus, tiek pieņemts izskatīšanai, nevis uzreiz noraidīts.
+- Vienīgais uzreiz noraidītais pieprasījums ir par eSIM, kas **jau ir atmaksāta** (`422`).
+- eSIM var būt **tikai viens atvērts pieprasījums vienlaikus**. Otrs pieprasījums, kamēr viens ir statusā `PENDING` vai `PROCESSING`, tiek noraidīts ar `409` un atvērtā pieprasījuma `refundId`.
+- Atmaksa tiek veikta tādā pašā veidā, kā tika apmaksāts pasūtījums. Pasūtījumam, kas apmaksāts no jūsu bilances, summa tiek ieskaitīta atpakaļ jūsu bilancē.
+- Partner Portal pieprasījumus var iesniegt un atcelt tikai komandas locekļi ar lomu **ADMIN** vai **OPERATION**. Citas lomas var tikai sekot tiem.
+
+Katram tālāk aprakstītajam galapunktam nepieciešams jūsu piekļuves marķieris galvenē `Authorization: Bearer <token>`. Skatiet [Autentifikācija](/authentication).
+
+<Callout type="info">
+Sekojiet pieprasījumam ar [Atmaksas pieprasījuma iegūšana](#get-a-refund-request) vai konfigurējiet webhook URL, lai saņemtu [atmaksas notikumu](/webhooks/types/refund), kad pieprasījums tiek atmaksāts vai noraidīts.
+</Callout>
+
+## Atmaksas pieprasīšana Partner Portal [#request-a-refund-in-the-partner-portal]
+Pieprasījumus varat iesniegt un tiem sekot arī Roamify Partner Portal. Tajā tiek piemēroti tie paši noteikumi kā API.
+
+- **Inventory** (vēl nepiešķirtas eSIM): izvēlieties **Request refund** pie eSIM. Atveras sānu panelis ar aizpildītu eSIM ID. Izvēlieties iemeslu, pēc vēlēšanās pievienojiet piezīmes un iesniedziet.
+- **eSIMs**: atveriet **View eSIM** pie eSIM un izvēlieties **Request refund**. Panelis atveras ar aizpildītu ICCID. Izvēlieties iemeslu un iesniedziet.
+- **Refund Requests**: uzskaita visus pieprasījumus ar to statusu. Meklējiet pēc ICCID, atceliet gaidošu pieprasījumu vai atveriet tā informāciju. **New refund request** iesniedz līdz 50 ICCID vienlaikus vai vienu eSIM ID eSIM, kurai vēl nav ICCID.
+
+Iemesls ir obligāts. Ja iemesls ir `OTHER`, obligātas ir arī vismaz 10 rakstzīmes garas piezīmes.
+
+## Atmaksas pieprasījuma izveide [#create-a-refund-request]
+Pieprasiet atmaksu par vienu eSIM.
+
+`POST /api/refund`
+
+| Nosaukums | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `productType` | string | Jā | Kas tiek atmaksāts. Pagaidām tiek atbalstīts tikai `esim`; jebkura cita vērtība atbild ar `422` `REFUND_PRODUCT_TYPE_NOT_SUPPORTED`. |
+| `iccid` | string | Viens no `iccid` un `esimId` | eSIM ICCID. Izmantojiet to, tiklīdz eSIM ir ICCID. |
+| `esimId` | string | Viens no `iccid` un `esimId` | eSIM ID. Izmantojiet to eSIM, kurai vēl nav ICCID, piemēram, tādai, kas nekad nav piešķirta. |
+| `reason` | string | Jā | Kāpēc pieprasāt atmaksu. Skatiet [Atmaksas iemesli](#refund-reasons). |
+| `notes` | string | Tikai ja `reason` ir `OTHER` | Brīvs teksts atbalsta komandai, līdz 1000 rakstzīmēm. Ar `OTHER` vismaz 10 rakstzīmes. |
+
+Nosūtiet **tieši vienu** no `iccid` un `esimId`.
+
+### Pieprasījuma piemērs [#usage---request-a-refund]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "iccid": "8935303411619613",
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12."
+  }'
+```
+
+```javascript tab="javascript"
+const response = await fetch('https://api-dev.getroamify.com/api/refund', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    productType: 'esim',
+    iccid: '8935303411619613',
+    reason: 'UNABLE_TO_INSTALL',
+    notes: 'The customer could not scan the QR code on an iPhone 12.',
+  }),
+});
+const { data: refund } = await response.json();
+```
+
+### Atbilde [#response]
+Jauns pieprasījums atbild ar `201`. `data` ir [atmaksas pieprasījuma objekts](#the-refund-request-object), kā arī objekts `tracking`, kas norāda, kur to regulāri vaicāt.
+
+```json
+{
+  "status": "success",
+  "message": "Refund request received",
+  "data": {
+    "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11",
+    "status": "PENDING",
+    "productType": "esim",
+    "item": {
+      "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+      "iccid": "8935303411619613",
+      "orderId": "ee9357c2-0000-0000-0000-000000000000",
+      "countryName": "Bahrain",
+      "optionName": "5 GB - 3 Days"
+    },
+    "reason": "UNABLE_TO_INSTALL",
+    "notes": "The customer could not scan the QR code on an iPhone 12.",
+    "amount": null,
+    "currency": null,
+    "balanceCreditUsd": null,
+    "transaction": null,
+    "rejectionReason": null,
+    "rejectionNote": null,
+    "createdAt": 1762570000,
+    "updatedAt": 1762570000,
+    "processedAt": null,
+    "cancelledAt": null,
+    "history": [
+      { "status": "PENDING", "at": 1762570000 }
+    ],
+    "tracking": {
+      "method": "GET",
+      "path": "/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11"
+    }
+  }
+}
+```
+
+## Atmaksas pieprasījumu masveida izveide [#create-refund-requests-in-bulk]
+Pieprasiet atmaksu par līdz 20 eSIM vienā izsaukumā.
+
+`POST /api/refund/bulk`
+
+| Nosaukums | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `productType` | string | Jā | Tāpat kā atsevišķam pieprasījumam. Attiecas uz katru ierakstu. |
+| `refunds` | array | Jā | No `1` līdz `20` ierakstiem. Katram ierakstam ir tieši viens no `iccid` un `esimId`, kā arī `reason` un `notes` ar tiem pašiem noteikumiem kā [atsevišķam pieprasījumam](#create-a-refund-request). |
+
+<Callout type="warn">
+Nederīgs ieraksts liek neizdoties **visam izsaukumam** ar `400`, un nekas netiek izveidots. Izlabojiet ierakstu un nosūtiet izsaukumu vēlreiz. Ieraksti, kas ir derīgi, bet tiek noraidīti atsevišķi (piemēram, eSIM, kurai jau ir atvērts pieprasījums), tā vietā tiek norādīti rezultātos.
+</Callout>
+
+### Pieprasījuma piemērs [#bulk-request]
+
+```bash
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/refund/bulk' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "productType": "esim",
+    "refunds": [
+      { "iccid": "8935303411619613", "reason": "NO_CONNECTIVITY" },
+      { "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104", "reason": "OTHER", "notes": "Customer cancelled the trip." }
+    ]
+  }'
+```
+
+### Atbildes piemērs [#bulk-response]
+Izsaukums atbild ar `200`, ar `summary` un vienu rezultātu katram ierakstam tādā secībā, kādā tos nosūtījāt. Objekts `refund` šeit ir saīsināts; tas ir pilns [atmaksas pieprasījuma objekts](#the-refund-request-object).
+
+```json
+{
+  "status": "success",
+  "data": {
+    "summary": { "requested": 2, "created": 1, "failed": 1, "duplicates": 0 },
+    "results": [
+      {
+        "index": 0,
+        "iccid": "8935303411619613",
+        "status": "CREATED",
+        "refund": { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" }
+      },
+      {
+        "index": 1,
+        "esimId": "74b73655-0fa7-49e4-bab6-eb80b5522104",
+        "status": "FAILED",
+        "error": {
+          "code": "REFUND_REQUEST_ALREADY_EXISTS",
+          "message": "A refund request is already open for this eSIM, please track it with GET /refund?refundId=id",
+          "refundId": "2b1d7e40-0000-0000-0000-000000000000"
+        }
+      }
+    ]
+  }
+}
+```
+
+Katram rezultātam ir `status`:
+
+| Statuss | Nozīme |
+| --- | --- |
+| `CREATED` | Pieprasījums ir izveidots. `refund` to satur. |
+| `FAILED` | Pieprasījums ir noraidīts. `error` satur `code` un `message`, kā arī `reasons` (kļūdai `REFUND_NOT_ELIGIBLE`) vai atvērto `refundId` (kļūdai `REFUND_REQUEST_ALREADY_EXISTS`). |
+| `DUPLICATE` | Tas pats `iccid` vai `esimId` jau parādījās agrāk izsaukumā. Tiek izveidots tikai pirmais, un `duplicateOf` ir saglabātā ieraksta indekss. |
+
+## Atmaksas pieprasījuma iegūšana [#get-a-refund-request]
+Iegūstiet vienu pieprasījumu pēc tā ID vai pēc eSIM, uz kuru tas attiecas.
+
+`GET /api/refund`
+
+Nosūtiet **tieši vienu** no šiem vaicājuma parametriem:
+
+| Nosaukums | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `refundId` | string | Viens no trim | Atgriež šo pieprasījumu. |
+| `esimId` | string | Viens no trim | Atgriež jaunāko pieprasījumu šai eSIM. |
+| `iccid` | string | Viens no trim | Atgriež jaunāko pieprasījumu šim ICCID. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refund?refundId=9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Tas atbild ar `200` un `{ "status": "success", "data": { ... } }`, kur `data` ir [atmaksas pieprasījuma objekts](#the-refund-request-object). Ja nekas neatbilst, tas atbild ar `404` `REFUND_REQUEST_NOT_FOUND`.
+
+## Atmaksas pieprasījumu saraksts [#list-refund-requests]
+Iegūstiet savu pieprasījumu sarakstu, jaunākos vispirms.
+
+`GET /api/refunds`
+
+Visi vaicājuma parametri nav obligāti:
+
+| Nosaukums | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `status` | string | Nē | Tikai pieprasījumi ar šo [statusu](#refund-statuses). |
+| `iccid` | string | Nē | Tikai pieprasījumi šai eSIM. Nosūtiet ne vairāk kā vienu no `iccid` un `esimId`. |
+| `esimId` | string | Nē | Tikai pieprasījumi šai eSIM. |
+| `limit` | number | Nē | Lapas izmērs, no `1` līdz `100`. |
+| `cursor` | string | Nē | Iepriekšējās lapas `nextCursor`. |
+
+```bash
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/refunds?status=PENDING&limit=20' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+`items` satur [atmaksas pieprasījuma objektus](#the-refund-request-object), šeit saīsinātus:
+
+```json
+{
+  "status": "success",
+  "data": {
+    "items": [ { "refundId": "9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11", "status": "PENDING" } ],
+    "nextCursor": null
+  }
+}
+```
+
+Ja `nextCursor` nav `null`, nosūtiet to atpakaļ kā `cursor`, lai iegūtu nākamo lapu.
+
+## Atmaksas pieprasījuma atcelšana [#cancel-a-refund-request]
+Atsauciet pieprasījumu, par kuru atbalsts vēl nav rīkojies.
+
+`PUT /api/refund/{refundId}/cancel`
+
+| Nosaukums | Tips | Obligāts | Apraksts |
+| --- | --- | --- | --- |
+| `refundId` | string (ceļā) | Jā | Atceļamais pieprasījums. |
+
+Atcelt var tikai pieprasījumu ar statusu `PENDING`. Tiklīdz atbalsts par to ir rīkojies, izsaukums atbild ar `409` `REFUND_INVALID_STATUS`.
+
+```bash
+curl --request PUT \
+  --url 'https://api-dev.getroamify.com/api/refund/9f3c1c0e-6a52-4b8e-9d0a-0d3f1e2a7c11/cancel' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+Tas atbild ar `200` un `{ "status": "success", "data": { ... } }`, kur `data` ir atceltais pieprasījums ar `status` `CANCELLED`. Pēc tam varat iesniegt jaunu pieprasījumu tai pašai eSIM.
+
+## Atmaksas pieprasījuma objekts [#the-refund-request-object]
+| Lauks | Tips | Apraksts |
+| --- | --- | --- |
+| `refundId` | string | Pieprasījuma ID. |
+| `status` | string | Skatiet [Atmaksas statusi](#refund-statuses). |
+| `productType` | string | Pagaidām vienmēr `esim`. |
+| `item` | object | eSIM: `esimId` un `orderId`, kā arī, ja zināms, `iccid` (tiklīdz eSIM tāds ir), `referenceId`, `countryName` un `optionName`. |
+| `reason` | string | Skatiet [Atmaksas iemesli](#refund-reasons). |
+| `notes` | string | Jūsu piezīmes. |
+| `amount` | number \| null | Atmaksātā summa valūtā `currency`. `null`, līdz pieprasījums ir `REFUNDED`. |
+| `currency` | string \| null | `amount` valūta. |
+| `balanceCreditUsd` | number \| null | Summa USD, kas ieskaitīta jūsu bilancē pasūtījumiem, kas apmaksāti no bilances. |
+| `transaction` | object \| null | Maksājuma atmaksa: `id`, `paymentMethod`, `paymentStatus` un `refundedAt`. |
+| `rejectionReason` | string \| null | Kāpēc atbalsts to noraidīja: `DATA_USED`, `ESIM_ACTIVATED`, `OUTSIDE_REFUND_WINDOW`, `ESIM_EXPIRED`, `NETWORK_CONDITIONS_ONLY`, `INSUFFICIENT_INFORMATION`, `DUPLICATE_REQUEST` vai `OTHER`. |
+| `rejectionNote` | string \| null | Atbalsta paskaidrojums, ja tas sniegts. |
+| `createdAt`, `updatedAt`, `processedAt`, `cancelledAt` | number \| null | Unix laikspiedoli sekundēs. |
+| `history` | array | Visi statusi, kuriem pieprasījums ir gājis cauri, formā `{ status, at }`. |
+
+## Atmaksas iemesli [#refund-reasons]
+| Iemesls | Izmantojiet, ja |
+| --- | --- |
+| `UNABLE_TO_INSTALL` | eSIM nevarēja instalēt vai aktivizēt ierīcē. |
+| `NO_CONNECTIVITY` | eSIM ir instalēta, bet galamērķī nav datu savienojuma. |
+| `WRONG_PACKAGE` | Tika iegādāts nepareizs galamērķis vai datu plāns. |
+| `DUPLICATE_PURCHASE` | eSIM kļūdas pēc tika iegādāta vairāk nekā vienu reizi. |
+| `TRIP_CANCELLED` | Ceļojums tika atcelts vai mainīts. |
+| `DEVICE_NOT_COMPATIBLE` | Klienta ierīce neatbalsta eSIM vai ir bloķēta. |
+| `CUSTOMER_REQUEST` | Klients pārdomāja. |
+| `OTHER` | Jebkas cits. Obligātas ir vismaz 10 rakstzīmes garas `notes`. |
+
+## Atmaksas statusi [#refund-statuses]
+| Statuss | Nozīme |
+| --- | --- |
+| `PENDING` | Iesniegts. Roamify atbalsts par to vēl nav rīkojies. Jūs varat to atcelt. |
+| `PROCESSING` | Apstiprināts. Atmaksa tiek apstrādāta. |
+| `REFUNDED` | Atmaksa ir pabeigta, un eSIM ir deaktivizēta. |
+| `REJECTED` | Atbalsts noraidīja pieprasījumu. Skatiet `rejectionReason` un `rejectionNote`. |
+| `CANCELLED` | Jūs atcēlāt pieprasījumu pirms izskatīšanas. |
+
+## Kļūdas [#errors]
+Katrai atmaksas kļūdai ir forma `{ "message": "...", "status": "failed", "code": "..." }`, tāpēc varat zarot loģiku pēc `code`.
+
+| HTTP | `code` | Nozīme |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Parametrs trūkst vai ir nederīgs, vai pamatteksts nav derīgs JSON. Piemēram, norādīti abi vai neviens no `iccid` un `esimId`, vairāk nekā 20 ieraksti masveida pieprasījumā vai nederīgs `limit`. |
+| `400` | `REFUND_INVALID_REASON` | `reason` nav neviens no [atbalstītajiem iemesliem](#refund-reasons). |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` ir `OTHER` bez vismaz 10 rakstzīmes gariem `notes`. |
+| `404` | `ESIM_NOT_FOUND` | Jūsu kontā nav eSIM ar šādu `iccid` vai `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Neviens pieprasījums neatbilst `refundId`, `esimId` vai `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM jau ir atvērts pieprasījums. Pamattekstā ir tā `refundId`. |
+| `409` | `REFUND_INVALID_STATUS` | Atcelt var tikai pieprasījumu ar statusu `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM nevar atmaksāt. `reasons` uzskaita iemeslus, piemēram, `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Tiek atbalstīts tikai `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Īslaicīga kļūme. Mēģiniet vēlāk. |
+
+Autentifikācijas kļūdas arī satur `code`: `401` `UNAUTHORIZED`, `403` `API_KEY_FORBIDDEN`, `404` `API_KEY_NOT_FOUND` un `429` `API_KEY_USAGE_EXCEEDED`. Skatiet [Autentifikācija](/authentication).

@@ -1,0 +1,52 @@
+---
+title: "Thử lại và tính idempotent"
+description: "Thử lại các request tới Roamify API một cách an toàn: lỗi nào là tạm thời, referenceId ngăn đơn hàng và voucher bị trùng như thế nào, và vì sao không nên thử lại bảo hiểm một cách mù quáng."
+---
+
+Các lời gọi mạng có thể thất bại, và một request bị timeout vẫn có thể đã thành công. Hướng dẫn này cho bạn biết cách thử lại các request tới Roamify API mà không tạo ra đơn hàng, lô voucher hoặc hợp đồng bảo hiểm bị trùng.
+
+## Chỉ thử lại các lỗi tạm thời [#retry-only-temporary-errors]
+
+Thử lại các response `429`, `500` và `503` với exponential backoff, và liên hệ bộ phận hỗ trợ nếu lỗi vẫn tiếp diễn. `400`, `404` và `422` mô tả vấn đề với request, vì vậy hãy sửa request thay vì gửi lại. Hãy đọc kỹ `409` trước khi thử lại: mã này nghĩa là tài nguyên đã ở trạng thái xung đột với request của bạn, thường là do một lần thử trước đó đã thành công. Danh sách đầy đủ có trong [Lỗi API](/errors#which-errors-to-retry).
+
+## Dùng referenceId [#use-a-referenceid]
+
+Đơn hàng và lô voucher chấp nhận một `referenceId` tùy chọn do bạn tự đặt. Hãy luôn gửi giá trị này. API sẽ từ chối request thứ hai có cùng `referenceId` với mã `409`, nhờ đó việc thử lại không thể tạo ra bản trùng, và bạn có thể tra cứu những gì lần thử đầu tiên đã tạo.
+
+Khi một request tạo mới bị timeout hoặc thất bại với lỗi `5xx`, hãy tra cứu theo `referenceId` trước khi gửi lại:
+
+```mermaid
+flowchart TD
+    A["Request tạo mới bị timeout hoặc thất bại với 5xx"] --> B["Tra cứu theo referenceId"]
+    B -->|"Tìm thấy"| C["Dùng kết quả mà lần thử đầu tiên đã tạo"]
+    B -->|"Không tìm thấy"| D["Gửi lại với cùng referenceId"]
+```
+
+- **Đơn hàng eSIM** (`POST /api/esim/order`, `POST /api/esim/order/instant` và `POST /api/esim/order/topup`): `referenceId` phải là duy nhất trên tất cả đơn hàng của bạn, kể cả đơn hàng bảo hiểm. Một request lặp lại sẽ trả về `409` "Order with the same referenceId already exists". Tra cứu đơn hàng bằng `GET /api/esim/order?referenceId=...`. Xem [Đơn hàng](/esims/orders).
+- **Đơn hàng bảo hiểm** (`POST /api/insurance/order`): áp dụng cùng quy tắc, và một request lặp lại sẽ trả về `409`. Xem [Đơn hàng bảo hiểm](/insurance/orders).
+- **Voucher** (`POST /api/esim/vouchers`): request không có `referenceId` không có tính idempotent, và việc thử lại sẽ tạo ra cả một lô thứ hai. Với `referenceId`, request lặp lại cho một lô đã được tạo sẽ trả về `409`, và bạn có thể lấy lô đó bằng `GET /api/esim/vouchers?referenceId=...`. Xem [Voucher](/esims/vouchers).
+
+### Đơn hàng tức thì [#instant-orders]
+
+`POST /api/esim/order/instant` tạo đơn hàng rồi tạo các eSIM của đơn hàng đó trong cùng một lời gọi, việc này có thể mất một lúc. Hãy đặt timeout phía client tối thiểu 60 giây.
+
+Nếu lời gọi bị timeout, hãy tra cứu đơn hàng theo `referenceId` trước khi thử lại. Nếu đơn hàng đã tồn tại, đừng đặt lại: hãy đọc `esimId` của từng mặt hàng, lấy eSIM bằng `GET /api/esim?esimId=...`, và tạo các eSIM chưa sẵn sàng bằng [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Điều tương tự áp dụng khi đơn hàng tức thì trả về `400` kèm một object `recovery`, xảy ra khi gói cần ngày khởi hành. Đơn hàng đã được tạo, vì vậy đừng đặt lại. Hãy hoàn tất bằng `POST /api/esim/apply` với `startDate`, truyền `referenceId` lấy từ `recovery`. Nếu bạn không gửi `referenceId`, hãy lấy các `esimId` bằng `GET /api/esim/order?orderId=...` và apply từng eSIM.
+
+## Việc phát hành bảo hiểm không có tính idempotent [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` phát hành một hợp đồng bảo hiểm. Apply cho một hợp đồng đã ở trạng thái `ISSUED`, `ACTIVE` hoặc `EXPIRED` sẽ trả về `409`, vì vậy đừng thử lại một cách mù quáng. Thay vào đó, hãy đọc thông báo:
+
+- **"currently being issued"**: poll `GET /api/insurance/policy?policyId=...` cho đến khi tài liệu hợp đồng sẵn sàng.
+- **"already been issued"**: hợp đồng đã tồn tại và không thể apply lại.
+
+Mã `502` nghĩa là việc phát hành thất bại. Hãy kiểm tra hợp đồng bằng `GET /api/insurance/policy` trước khi apply lại, và làm theo thông báo: thử lại sau, hoặc sửa thông tin khách du lịch. Xem [Hợp đồng bảo hiểm](/insurance/policies).
+
+## Yêu cầu hoàn tiền [#refund-requests]
+
+Mỗi eSIM chỉ có thể có một yêu cầu hoàn tiền đang mở tại một thời điểm. Request thứ hai trong khi một yêu cầu đang ở trạng thái `PENDING` hoặc `PROCESSING` sẽ trả về `409` kèm `refundId` của yêu cầu đang mở, nhờ đó việc thử lại không thể tạo ra bản trùng. Trong request hàng loạt, `iccid` hoặc `esimId` bị lặp lại sẽ được trả về là `DUPLICATE` và chỉ phần tử đầu tiên được giữ lại. Xem [Hoàn tiền](/esims/refunds).
+
+## Webhook có thể bị lặp lại [#webhooks-can-repeat]
+
+Roamify có thể gửi cùng một webhook nhiều hơn một lần, vì vậy hãy đảm bảo handler của bạn chạy hai lần vẫn an toàn. Nếu endpoint của bạn không phản hồi `200 OK` trong vòng 3 giây, Roamify sẽ gửi lại webhook tối đa 3 lần với khoảng cách tăng dần (xem [Xác minh webhook](/webhooks/verification)). Sự kiện hoàn tiền có một `event_id` cố định, giống nhau trong mọi lần gửi của cùng một sự kiện, nhờ đó bạn có thể bỏ qua các sự kiện đã xử lý. Xem [Sự kiện hoàn tiền](/webhooks/types/refund#handling-duplicates).

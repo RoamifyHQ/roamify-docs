@@ -1,0 +1,119 @@
+---
+title: "Påfyllningsflöde"
+sidebarTitle: "Påfyllningsflöde"
+description: "Lägg till data på ett eSIM som din kund redan har: kontrollera att det stöder påfyllningar, välj ett kompatibelt paket, lägg påfyllningsbeställningen och bekräfta den."
+---
+
+<Callout type="idea">
+Testa de här anropen live i API-referensen, med din egen åtkomsttoken:
+
+- [Hämta kompatibla påfyllningar för eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Skapa påfyllningsbeställning](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Följ det här flödet när en kund redan har ett eSIM från Roamify och behöver mer data eller fler dagar. En påfyllning lägger till ett paket på det befintliga eSIM:et, som behåller sitt ICCID.
+
+## När du ska använda det här flödet [#when-to-use-this-flow]
+Använd det när allt detta stämmer:
+
+- eSIM-profilen har genererats. Om inte, anropa [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) först.
+- eSIM:et stöder påfyllningar: `withTopUp` är `true`. Du kan se det på paketet innan du säljer det, och på eSIM:et efteråt.
+- Du känner till eSIM:ets `iccid`. Det finns i svaret från `/apply` och från [`GET /api/esim`](/esims/esims).
+
+Om eSIM:et inte stöder påfyllningar säljer du i stället ett nytt eSIM till din kund.
+
+## Flödet i korthet [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"Är withTopUp true?"}
+    B -- Nej --> X["Erbjud ett nytt eSIM"]
+    B -- Ja --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Finns det paket?"}
+    D -- Nej --> X
+    D -- Ja --> E["POST /api/esim/order/topup"]
+    E --> F{"Är status COMPLETED?"}
+    F -- Inte än --> G["Vänta och anropa sedan GET /api/esim/order"]
+    G --> F
+    F -- Ja --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Steg för steg [#step-by-step-flow]
+
+### 1. Kontrollera att eSIM:et stöder påfyllningar [#step-1-verify-esim-eligibility]
+Anropa `GET /api/esim?iccid=...` och kontrollera att svaret har `withTopUp` satt till `true`. Om det är `false` stannar du här: en påfyllningsbeställning för det här eSIM:et misslyckas.
+
+### 2. Hitta kompatibla påfyllningspaket [#step-2-find-compatible-top-up-packages]
+Anropa `GET /api/esim/topup/packages?iccid=...`. Den returnerar bara de paket som kan läggas till på det här eSIM:et, som en array i `data`. En tom array betyder att ingen påfyllning finns för det.
+
+| Query-parameter | Typ | Obligatorisk | Beskrivning |
+| --- | --- | --- | --- |
+| `iccid` | string | Ja | eSIM:ets ICCID. |
+| `days` | number | Nej | Endast paket som är giltiga i exakt så här många dagar. |
+| `gbs` | number | Nej | Endast paket med exakt så här mycket data, i GB. |
+| `isUnlimited` | boolean | Nej | Skicka `true` för att bara returnera paket med obegränsad data. |
+| `packageId` | string | Nej | Endast paketet med detta ID. |
+
+Visa alternativen för din kund och spara det `packageId` som kunden väljer. Svarsfälten beskrivs i [Hämta kompatibla påfyllningar för eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Lägg påfyllningsbeställningen [#step-3-create-top-up-order]
+Anropa `POST /api/esim/order/topup` med:
+
+| Fält i body | Typ | Obligatorisk | Beskrivning |
+| --- | --- | --- | --- |
+| `iccid` | string | Ja | ICCID för det eSIM som ska fyllas på. |
+| `packageId` | string | Ja | Det `packageId` som du valde i steg 2. |
+| `referenceId` | string | Nej | Ditt eget unika ID för beställningen. Rekommenderas starkt. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Beställningen betalas från ditt [kontosaldo](/esims/balance). Se [Skapa påfyllningsbeställning](/esims/orders#create-top-up-order) för hela svaret.
+
+### 4. Bekräfta beställningens status [#step-4-confirm-order-status]
+Kontrollera `status` i beställningssvaret. Om den är `COMPLETED` går du till steg 5. Annars väntar du och anropar `GET /api/esim/order?orderId=...` (eller `?referenceId=...`) tills den är det, med backoff mellan anropen. [Beställningsstatusarna](/esims/orders#order-statuses) listas på sidan Beställningar.
+
+### 5. Bekräfta den nya datamängden [#step-5-confirm-updated-usage]
+Anropa `GET /api/esim/usage?iccid=...` för att kontrollera eSIM:ets data efter påfyllningen och tala om för din kund att den är klar. Hoppa över det här steget för paket där `withUsageCheck` är `false`, eftersom förbrukningen inte är tillgänglig för dem.
+
+## Felhantering [#error-handling]
+| HTTP | När | Vad du gör |
+| --- | --- | --- |
+| `400` | Ett obligatoriskt fält som `iccid` eller `packageId` saknas. | Rätta anropet. |
+| `401`, `403`, `404` | Åtkomsttoken saknas, är inaktiverad, får inte göra det här anropet eller känns inte igen. | Se [Autentisering](/authentication#response-and-error-handling). |
+| `404` | Inget eSIM med detta ICCID finns på ditt konto (meddelande: "eSIM not found..."). | Kontrollera ICCID. |
+| `409` | `referenceId` har redan använts, eller så räcker inte ditt saldo för beställningen. | Om `referenceId` har använts finns beställningen redan: slå upp den i stället för att beställa igen. Om saldot är lågt sätter du in pengar. |
+| `500` | eSIM:et stöder inte påfyllningar (meddelande: "eSIM topup is unavailable for this eSIM..."). | Försök inte igen. Erbjud ett nytt eSIM. |
+| `500` | Alla andra interna fel. | Innan du försöker beställa igen slår du upp beställningen via `referenceId`, så att du inte köper påfyllningen två gånger. Försök sedan igen med backoff. |
+
+Se [API-fel](/errors) och [Omförsök och idempotens](/guides/retries-and-idempotency).
+
+## Relaterade endpoints [#related-endpoints]
+- [Hantera eSIM](/esims/esims): slå upp ett eSIM, kontrollera förbrukningen och lista kompatibla påfyllningar.
+- [Beställningar](/esims/orders): lägg och slå upp påfyllningsbeställningar.
+- [Översikt över eSIM API](/esims/overview): hela integrationsflödet.

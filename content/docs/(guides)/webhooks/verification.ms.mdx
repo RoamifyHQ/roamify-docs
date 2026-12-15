@@ -1,0 +1,102 @@
+---
+title: "Pengesahan webhook"
+sidebarTitle: "Pengesahan"
+description: "Semak header X-Roamify-Signature pada setiap webhook Roamify dan penuhi keperluan HTTPS serta respons dalam masa 3 saat."
+---
+
+Sesiapa sahaja yang mengetahui URL webhook anda boleh menghantar permintaan kepadanya. Sahkan header `X-Roamify-Signature` pada setiap permintaan supaya anda hanya bertindak atas acara yang benar-benar datang daripada Roamify dan tidak diubah dalam perjalanan. Halaman ini menyenaraikan perkara yang mesti dilakukan oleh endpoint anda dan menunjukkan cara menyemak tandatangan.
+
+## Keperluan endpoint [#pre-requisites]
+
+1. **HTTPS.** Endpoint webhook anda mesti boleh dicapai melalui HTTPS, supaya data disulitkan semasa dihantar.
+2. **Sijil SSL yang sah.** Sijil mesti sah dan dipercayai.
+3. **Respons pantas.** Balas dengan `200 OK` dalam masa 3 saat untuk mengakui webhook. Jika endpoint anda tidak membalas dalam masa tersebut, Roamify mencuba semula webhook sehingga 3 kali pada selang yang semakin meningkat.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Endpoint anda
+    R->>E: POST acara
+    alt 200 OK dalam masa 3 saat
+        E-->>R: 200 OK
+        Note over R: Dihantar, tiada cubaan semula
+    else Tiada respons tepat pada masanya
+        loop Sehingga 3 cubaan semula, pada selang yang semakin meningkat
+            R->>E: POST acara yang sama sekali lagi
+        end
+    end
+```
+
+Disebabkan cubaan semula, acara yang sama boleh sampai kepada anda lebih daripada sekali. Jadikan pemprosesan anda idempoten.
+
+## Proses pengesahan [#verification-process]
+
+`X-Roamify-Signature` ialah HMAC-SHA256 berkod heks bagi badan permintaan mentah, yang dikira dengan kunci rahsia webhook anda. Sebaik sahaja permintaan sampai ke endpoint anda:
+
+1. Baca badan permintaan mentah sebagai bait, sebelum sebarang penghuraian JSON.
+2. Baca header `X-Roamify-Signature`.
+3. Kira HMAC-SHA256 bagi badan mentah dengan kunci rahsia webhook anda, sebagai rentetan heks.
+4. Bandingkannya dengan header menggunakan perbandingan masa malar.
+5. Jika ia tidak sepadan, tolak permintaan, contohnya dengan `401`. Jika ia sepadan, pulangkan `200 OK` dan proses acara tersebut.
+
+<Callout type="warn">
+Kira tandatangan berdasarkan bait tepat yang anda terima. Menghurai JSON dan mensirikannya semula boleh mengubah jarak atau susunan kunci, dan tandatangan tidak akan sepadan lagi.
+</Callout>
+
+### Contoh kod pengesahan [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Untuk pengendali lengkap yang mengesahkan, mengakui dan memasukkan acara ke dalam baris gilir, lihat [contoh pengendali](/webhooks/overview#sample-webhook-flow).

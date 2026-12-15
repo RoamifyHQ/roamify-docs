@@ -1,0 +1,87 @@
+---
+title: "eSIM's verkopen in uw app"
+sidebarTitle: "eSIM's verkopen in uw app"
+description: "Stapsgewijze handleiding voor het verkopen van reis-eSIM's in uw app met de Roamify API: zoek een pakket, bestel, genereer het profiel, deel het en volg het verbruik."
+---
+
+Deze handleiding leidt u langs de kortste route van een toegangstoken naar een eSIM die uw klant kan installeren. Er worden dezelfde endpoints gebruikt als op de referentiepagina's, dus volg de links voor elk veld en elke response.
+
+```mermaid
+sequenceDiagram
+    participant App as Uw app
+    participant API as Roamify API
+    participant C as Klant
+    App->>API: GET /api/esim/packages
+    API-->>App: Pakketten
+    App->>API: POST /api/esim/order
+    API-->>App: Bestelling met een esimId per eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM-profiel
+    App->>API: POST /api/esim/link
+    API-->>App: Installatielink en toegangscode
+    App->>C: Stuur de installatielink
+    API--)App: Webhooks voor status en verbruik
+```
+
+## Voordat u begint [#before-you-start]
+
+1. Meld u aan bij de [Roamify Partner Portal](https://partner.getroamify.com/sign-up) en kopieer uw toegangstoken via **API Keys** (in de Partner Portal heet dit een API Key).
+2. Bouw tegen de ontwikkelomgeving, `https://api-dev.getroamify.com`. Schakel over naar `https://api.getroamify.com` wanneer u live gaat.
+3. Stuur `Authorization: Bearer <token>` mee met elke request. Zie [Authenticatie](/authentication).
+
+## 1. Zoek het pakket [#1-find-the-package]
+
+Roep [`GET /api/esim/countries`](/esims/countries) aan om de bestemmingen op te vragen die u kunt verkopen. Vraag daarna [`GET /api/esim/packages`](/esims/packages) op en geef een geretourneerde `name` mee als `country` of een geretourneerde `code` als `countryCode`.
+
+Pakketten zijn gepagineerd: geef `page` en `pageSize` mee en loop door de pagina's wanneer u de volledige catalogus nodig hebt. U kunt ook filteren op `geography`, `days`, `gbs` en `isUnlimited`. Bewaar de `packageId` van het pakket dat uw klant kiest.
+
+Gebruik de [Exchange Rates API](/exchange-rates/overview) om prijzen in de valuta van uw klant te tonen.
+
+## 2. Plaats de bestelling [#2-place-the-order]
+
+U kunt op twee manieren bestellen. Beide accepteren een array `items` van `{ packageId, quantity }` en een optionele eigen `referenceId`.
+
+| | Bestellen, daarna apply | Directe bestelling |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, daarna `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Aanroepen | Twee | Eén: de response bevat de eSIM's al |
+| Gebruik dit wanneer | U de eSIM later wilt genereren, of het pakket een reisdatum vereist | U de eSIM direct wilt hebben |
+| Opmerkingen | Retourneert de `esimId` van elke eSIM, die u doorgeeft aan `/apply` | Stel een client-time-out in van ten minste 60 seconden, want de verwerkingstijd hangt af van wat u bestelt |
+
+Bestellingen worden betaald uit uw partnersaldo. Controleer dit met [`GET /api/balance`](/esims/balance) of abonneer u op [partner-balance-webhooks](/webhooks/types/partner-balance).
+
+<Callout type="info">
+Stuur bij elke bestelling een `referenceId` mee. Deze moet uniek zijn over al uw bestellingen (een herhaling retourneert `409`), en u kunt de bestelling opzoeken met `GET /api/esim/order?referenceId=...`. Krijgt een request een time-out, zoek de bestelling dan op voordat u deze opnieuw verstuurt. Zie [Nieuwe pogingen en idempotentie](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. Genereer het eSIM-profiel [#3-generate-the-esim-profile]
+
+Sla deze stap over als u de directe bestelling hebt gebruikt.
+
+Roep anders [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) aan met de `esimId` uit de bestelitems, of met de `referenceId` van de bestelling om alle eSIM's ervan in één keer te genereren. De response bevat het eSIM-profiel.
+
+Vereist het pakket een reisdatum (`requirements.travelDate` is `true`), stuur dan ook `startDate` mee als `YYYY-MM-DD`. De directe bestelling accepteert geen `startDate`, dus gebruik voor deze pakketten bestellen-daarna-apply. Bestelt u er toch een direct, dan wordt de bestelling nog steeds aangemaakt: de `400`-response bevat een `recovery`-object met de `orderId` en `referenceId`, en u rondt af met `POST /api/esim/apply`.
+
+## 4. Geef de klant de eSIM [#4-give-the-customer-the-esim]
+
+Maak een installatielink met [`POST /api/esim/link`](/esims/esims-link) en stuur deze naar uw klant. De response bevat de link, een toegangscode en een kant-en-klare WhatsApp-deel-URL.
+
+Gebruik [`GET /api/compatible-devices`](/esims/compatible-devices) om te controleren of de telefoon van uw klant eSIM ondersteunt.
+
+## 5. Volg het verbruik en vul aan [#5-track-usage-and-top-up]
+
+Lees de resterende data uit met `GET /api/esim/usage?iccid=...` en een overzicht per dag met `GET /api/esim/usage/details?iccid=...`. Zie [eSIM's](/esims/esims).
+
+Heeft uw klant meer data nodig, volg dan de [top-upflow](/esims/topup-flow). Top-up werkt alleen voor eSIM's die dit ondersteunen (`withTopUp` is `true`).
+
+## 6. Luister naar events [#6-listen-for-events]
+
+Configureer in plaats van te pollen een webhook-URL en laat Roamify u op de hoogte brengen. Roamify verstuurt ondertekende events voor [eSIM-status](/webhooks/types/esim-status), [eSIM-verbruik](/webhooks/types/esim-usage), [partnersaldo](/webhooks/types/partner-balance), [affiliatebestellingen](/webhooks/types/affiliate-orders) en [terugbetalingen](/webhooks/types/refund). Zie [Webhooks](/webhooks/overview).
+
+Verifieer elke request met de header `X-Roamify-Signature` (HMAC-SHA256) en antwoord binnen 3 seconden met `200 OK`. Zie [Webhookverificatie](/webhooks/verification).
+
+## Als er iets misgaat [#if-something-goes-wrong]
+
+- Zoek de status en melding op in [API-fouten](/errors).
+- Kan uw klant de eSIM niet gebruiken, dien dan een [terugbetalingsverzoek](/esims/refunds) in. Roamify-support beoordeelt het verzoek, en de terugbetaling vindt pas plaats na goedkeuring.
+- Voor al het andere mailt u naar [support@getroamify.com](mailto:support@getroamify.com) of raadpleegt u de [FAQ](/faq).

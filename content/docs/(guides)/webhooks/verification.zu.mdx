@@ -1,0 +1,102 @@
+---
+title: "Ukuqinisekisa i-webhook"
+sidebarTitle: "Ukuqinisekisa"
+description: "Hlola i-header ethi X-Roamify-Signature kuyo yonke i-webhook ye-Roamify futhi uhlangabezane nezimfuneko ze-HTTPS nezempendulo yamasekhondi angu-3."
+---
+
+Noma ubani owazi i-URL yakho ye-webhook angayithumelela isicelo. Qinisekisa i-header ethi `X-Roamify-Signature` kuso sonke isicelo ukuze wenze okuthile kuphela ngemicimbi evela ngempela ku-Roamify futhi engashintshwanga endleleni. Leli khasi libala lokho i-endpoint yakho okufanele ikwenze futhi libonisa indlela yokuhlola isiginesha.
+
+## Izimfuneko ze-endpoint [#pre-requisites]
+
+1. **I-HTTPS.** I-endpoint yakho ye-webhook kumele ifinyeleleke nge-HTTPS, ukuze idatha ibethelwe ngesikhathi idluliswa.
+2. **Isitifiketi se-SSL esivumelekile.** Isitifiketi kumele sivumeleke futhi sithembeke.
+3. **Impendulo esheshayo.** Phendula ngo-`200 OK` kungakapheli amasekhondi angu-3 ukuze uvume ukwamukela i-webhook. Uma i-endpoint yakho ingaphenduli ngaleso sikhathi, i-Roamify izama futhi i-webhook kuze kube izikhathi ezi-3 ngezikhathi ezikhulayo.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Your endpoint
+    R->>E: POST event
+    alt 200 OK within 3 seconds
+        E-->>R: 200 OK
+        Note over R: Delivered, no retry
+    else No response in time
+        loop Up to 3 retries, at increasing intervals
+            R->>E: POST the same event again
+        end
+    end
+```
+
+Ngenxa yemizamo ephindiwe, umcimbi ofanayo ungakufinyelela izikhathi ezingaphezu kweyodwa. Yenza ukucubungula kwakho kube yi-idempotent.
+
+## Inqubo yokuqinisekisa [#verification-process]
+
+I-`X-Roamify-Signature` iyi-HMAC-SHA256 ebhalwe nge-hex yomzimba wesicelo ongacutshungulwanga, ebalwe ngokhiye wakho oyimfihlo we-webhook. Ngokushesha nje lapho isicelo sifika ku-endpoint yakho:
+
+1. Funda umzimba wesicelo ongacutshungulwanga njengama-byte, ngaphambi kokuhlaziya noma yiliphi i-JSON.
+2. Funda i-header ethi `X-Roamify-Signature`.
+3. Bala i-HMAC-SHA256 yomzimba ongacutshungulwanga ngokhiye wakho oyimfihlo we-webhook, njenge-string ye-hex.
+4. Yiqhathanise ne-header usebenzisa ukuqhathanisa kwesikhathi esingaguquki.
+5. Uma zingafani, yenqaba isicelo, isibonelo nge-`401`. Uma zifana, buyisa u-`200 OK` bese ucubungula umcimbi.
+
+<Callout type="warn">
+Bala isiginesha phezu kwama-byte aqondile owatholile. Ukuhlaziya i-JSON bese uyibhala futhi kungashintsha izikhala noma ukuhleleka kokhiye, futhi isiginesha ngeke isafana.
+</Callout>
+
+### Isibonelo sekhodi yokuqinisekisa [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Ukuze uthole isiphathi esiphelele esiqinisekisayo, esivumayo nesifaka umcimbi emugqeni, bheka [isibonelo sesiphathi](/webhooks/overview#sample-webhook-flow).

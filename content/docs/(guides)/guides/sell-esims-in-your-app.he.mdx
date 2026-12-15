@@ -1,0 +1,87 @@
+---
+title: "איך למכור eSIM באפליקציה שלכם"
+sidebarTitle: "מכירת eSIM באפליקציה שלכם"
+description: "מדריך מפורט למכירת eSIM לנסיעות באפליקציה שלכם באמצעות Roamify API: מציאת חבילה, הזמנה, יצירת הפרופיל, שיתופו ומעקב אחר השימוש."
+---
+
+המדריך הזה מלווה אתכם בדרך הקצרה ביותר מאסימון גישה ועד eSIM שהלקוח שלכם יכול להתקין. הוא משתמש באותן נקודות קצה כמו דפי התיעוד, לכן עקבו אחר הקישורים לפרטים על כל שדה ותגובה.
+
+```mermaid
+sequenceDiagram
+    participant App as האפליקציה שלכם
+    participant API as Roamify API
+    participant C as הלקוח
+    App->>API: GET /api/esim/packages
+    API-->>App: חבילות
+    App->>API: POST /api/esim/order
+    API-->>App: הזמנה עם esimId לכל eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: פרופיל eSIM
+    App->>API: POST /api/esim/link
+    API-->>App: קישור התקנה וקוד גישה
+    App->>C: שליחת קישור ההתקנה
+    API--)App: Webhooks לסטטוס ולשימוש
+```
+
+## לפני שמתחילים [#before-you-start]
+
+1. הירשמו ב-[Roamify Partner Portal](https://partner.getroamify.com/sign-up) והעתיקו את אסימון הגישה שלכם מ-**API Keys** (ב-Partner Portal הוא נקרא API Key).
+2. פתחו מול סביבת הפיתוח, `https://api-dev.getroamify.com`. עברו ל-`https://api.getroamify.com` כשאתם עולים לאוויר.
+3. שלחו `Authorization: Bearer <token>` בכל בקשה. ראו [אימות](/authentication).
+
+## 1. מציאת החבילה [#1-find-the-package]
+
+קראו ל-[`GET /api/esim/countries`](/esims/countries) כדי להציג את היעדים שאפשר למכור. לאחר מכן שלחו שאילתה ל-[`GET /api/esim/packages`](/esims/packages), והעבירו `name` שהוחזר בתור `country` או `code` שהוחזר בתור `countryCode`.
+
+החבילות מחולקות לעמודים: העבירו `page` ו-`pageSize`, ועברו על העמודים כשאתם צריכים את הקטלוג המלא. אפשר גם לסנן לפי `geography`, `days`, `gbs` ו-`isUnlimited`. שמרו את ה-`packageId` של החבילה שהלקוח שלכם בוחר.
+
+כדי להציג מחירים במטבע של הלקוח שלכם, השתמשו ב-[API של שערי החליפין](/exchange-rates/overview).
+
+## 2. ביצוע ההזמנה [#2-place-the-order]
+
+אפשר להזמין בשתי דרכים. שתיהן מקבלות מערך `items` של `{ packageId, quantity }` ו-`referenceId` אופציונלי משלכם.
+
+| | הזמנה ואז החלה | הזמנה מיידית |
+| --- | --- | --- |
+| נקודת קצה | `POST /api/esim/order`, ואז `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| קריאות | שתיים | אחת: התגובה כבר מכילה את כרטיסי ה-eSIM |
+| מתי להשתמש | כשאתם רוצים ליצור את ה-eSIM מאוחר יותר, או שהחבילה דורשת תאריך נסיעה | כשאתם רוצים את ה-eSIM מיד |
+| הערות | מחזירה את ה-`esimId` של כל eSIM, שאותו מעבירים ל-`/apply` | הגדירו זמן המתנה בצד הלקוח של 60 שניות לפחות, כי זמן הביצוע משתנה בהתאם למה שאתם מזמינים |
+
+ההזמנות משולמות מיתרת השותף שלכם. בדקו אותה באמצעות [`GET /api/balance`](/esims/balance), או הירשמו ל-[webhooks של יתרת השותף](/webhooks/types/partner-balance).
+
+<Callout type="info">
+שלחו `referenceId` עם כל הזמנה. הוא חייב להיות ייחודי בכל ההזמנות שלכם (חזרה מחזירה `409`), ואפשר לחפש את ההזמנה באמצעות `GET /api/esim/order?referenceId=...`. אם בקשה חורגת מזמן ההמתנה, חפשו את ההזמנה לפני שתשלחו אותה שוב. ראו [ניסיונות חוזרים ואידמפוטנטיות](/guides/retries-and-idempotency).
+</Callout>
+
+## 3. יצירת פרופיל ה-eSIM [#3-generate-the-esim-profile]
+
+דלגו על שלב זה אם השתמשתם בהזמנה המיידית.
+
+אחרת, קראו ל-[`POST /api/esim/apply`](/esims/esims#generate-esim-profile) עם ה-`esimId` מפריטי ההזמנה, או עם ה-`referenceId` של ההזמנה כדי ליצור את כל כרטיסי ה-eSIM שלה בבת אחת. התגובה מכילה את פרופיל ה-eSIM.
+
+אם החבילה דורשת תאריך נסיעה (`requirements.travelDate` הוא `true`), שלחו גם `startDate` בפורמט `YYYY-MM-DD`. ההזמנה המיידית אינה יכולה לקבל `startDate`, לכן השתמשו בהזמנה ואז החלה עבור חבילות אלה. אם בכל זאת תבצעו הזמנה מיידית לחבילה כזו, ההזמנה עדיין נוצרת: תגובת ה-`400` כוללת אובייקט `recovery` עם ה-`orderId` וה-`referenceId`, ואתם משלימים באמצעות `POST /api/esim/apply`.
+
+## 4. מסירת ה-eSIM ללקוח [#4-give-the-customer-the-esim]
+
+צרו קישור התקנה באמצעות [`POST /api/esim/link`](/esims/esims-link) ושלחו אותו ללקוח שלכם. התגובה כוללת את הקישור, קוד גישה וכתובת URL מוכנה לשיתוף ב-WhatsApp.
+
+כדי לבדוק אם הטלפון של הלקוח שלכם תומך ב-eSIM, השתמשו ב-[`GET /api/compatible-devices`](/esims/compatible-devices).
+
+## 5. מעקב אחר שימוש וטעינה [#5-track-usage-and-top-up]
+
+קראו את הנתונים שנותרו באמצעות `GET /api/esim/usage?iccid=...`, ופירוט יומי באמצעות `GET /api/esim/usage/details?iccid=...`. ראו [eSIM](/esims/esims).
+
+כשהלקוח שלכם צריך עוד נתונים, עקבו אחר [תהליך הטעינה](/esims/topup-flow). טעינה פועלת רק עבור eSIM שתומכים בה (`withTopUp` הוא `true`).
+
+## 6. האזנה לאירועים [#6-listen-for-events]
+
+במקום לתשאל שוב ושוב, הגדירו כתובת URL של webhook ותנו ל-Roamify להודיע לכם. Roamify שולחת אירועים חתומים עבור [סטטוס eSIM](/webhooks/types/esim-status), [שימוש ב-eSIM](/webhooks/types/esim-usage), [יתרת שותף](/webhooks/types/partner-balance), [הזמנות שותפים שיווקיים](/webhooks/types/affiliate-orders) ו[החזרים כספיים](/webhooks/types/refund). ראו [Webhooks](/webhooks/overview).
+
+אמתו כל בקשה באמצעות הכותרת `X-Roamify-Signature` (HMAC-SHA256), והשיבו `200 OK` בתוך 3 שניות. ראו [אימות webhook](/webhooks/verification).
+
+## אם משהו משתבש [#if-something-goes-wrong]
+
+- חפשו את הסטטוס וההודעה ב[שגיאות API](/errors).
+- אם הלקוח שלכם לא יכול להשתמש ב-eSIM, הגישו [בקשת החזר כספי](/esims/refunds). התמיכה של Roamify בודקת אותה, וההחזר מתבצע רק לאחר אישור.
+- לכל נושא אחר, שלחו דוא"ל אל [support@getroamify.com](mailto:support@getroamify.com) או עיינו ב[שאלות הנפוצות](/faq).

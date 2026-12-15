@@ -1,0 +1,119 @@
+---
+title: "Համալրման գործընթաց"
+sidebarTitle: "Համալրման գործընթաց"
+description: "Ավելացրեք տվյալներ ձեր հաճախորդի արդեն ունեցած eSIM-ին. ստուգեք, որ այն աջակցում է համալրում, ընտրեք համատեղելի փաթեթ, ձևակերպեք համալրման պատվերը և հաստատեք այն։"
+---
+
+<Callout type="idea">
+Փորձեք այս հարցումներն ուղիղ API տեղեկատուում՝ ձեր սեփական մուտքի թոքենով.
+
+- [Ստացեք eSIM-ի համար համատեղելի համալրումները](/api-reference/esims/get-compatible-top-up-packages/)
+- [Ստեղծեք համալրման պատվեր](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Հետևեք այս գործընթացին, երբ հաճախորդն արդեն ունի Roamify eSIM և իրեն անհրաժեշտ են լրացուցիչ տվյալներ կամ օրեր։ Համալրումը փաթեթ է ավելացնում գոյություն ունեցող eSIM-ին, որը պահպանում է իր ICCID-ն։
+
+## Երբ օգտագործել այս գործընթացը [#when-to-use-this-flow]
+Օգտագործեք այն, երբ բավարարված են հետևյալ բոլոր պայմանները.
+
+- eSIM պրոֆիլը ստեղծված է։ Եթե ոչ, նախ կանչեք [`POST /api/esim/apply`](/esims/esims#generate-esim-profile)։
+- eSIM-ն աջակցում է համալրում. `withTopUp`-ը `true` է։ Դա կարող եք տեսնել փաթեթում՝ նախքան վաճառելը, և eSIM-ում՝ վաճառքից հետո։
+- Դուք գիտեք eSIM-ի `iccid`-ն։ Այն առկա է `/apply`-ի և [`GET /api/esim`](/esims/esims)-ի պատասխանում։
+
+Եթե eSIM-ը չի աջակցում համալրում, փոխարենը ձեր հաճախորդին վաճառեք նոր eSIM։
+
+## Գործընթացը մեկ հայացքով [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp-ը true է"}
+    B -- Ոչ --> X["Առաջարկել նոր eSIM"]
+    B -- Այո --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Կա՞ն փաթեթներ"}
+    D -- Ոչ --> X
+    D -- Այո --> E["POST /api/esim/order/topup"]
+    E --> F{"status-ը COMPLETED է"}
+    F -- Դեռ ոչ --> G["Սպասել, ապա GET /api/esim/order"]
+    G --> F
+    F -- Այո --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Քայլ առ քայլ [#step-by-step-flow]
+
+### 1. Ստուգեք, որ eSIM-ն աջակցում է համալրում [#step-1-verify-esim-eligibility]
+Կանչեք `GET /api/esim?iccid=...` և ստուգեք, որ պատասխանում `withTopUp`-ը `true` է։ Եթե այն `false` է, կանգ առեք այստեղ. այս eSIM-ի համալրման պատվերը կձախողվի։
+
+### 2. Գտեք համատեղելի համալրման փաթեթներ [#step-2-find-compatible-top-up-packages]
+Կանչեք `GET /api/esim/topup/packages?iccid=...`։ Այն վերադարձնում է միայն այն փաթեթները, որոնք կարելի է ավելացնել այս eSIM-ին՝ որպես զանգված `data`-ում։ Դատարկ զանգվածը նշանակում է, որ դրա համար համալրում հասանելի չէ։
+
+| Query պարամետր | Տեսակ | Պարտադիր | Նկարագրություն |
+| --- | --- | --- | --- |
+| `iccid` | string | Այո | eSIM-ի ICCID-ն։ |
+| `days` | number | Ոչ | Միայն ճիշտ այսքան օր վավեր փաթեթներ։ |
+| `gbs` | number | Ոչ | Միայն ճիշտ այսքան տվյալներով փաթեթներ՝ GB-ով։ |
+| `isUnlimited` | boolean | Ոչ | Ուղարկեք `true`՝ միայն անսահմանափակ տվյալներով փաթեթներ վերադարձնելու համար։ |
+| `packageId` | string | Ոչ | Միայն այս ID-ով փաթեթը։ |
+
+Ցույց տվեք տարբերակները ձեր հաճախորդին և պահպանեք նրա ընտրած `packageId`-ն։ Պատասխանի դաշտերը նկարագրված են [Ստացեք eSIM-ի համար համատեղելի համալրումները](/esims/esims#get-esim-compatible-top-ups) բաժնում։
+
+### 3. Ձևակերպեք համալրման պատվերը [#step-3-create-top-up-order]
+Կանչեք `POST /api/esim/order/topup` հետևյալով.
+
+| Մարմնի դաշտ | Տեսակ | Պարտադիր | Նկարագրություն |
+| --- | --- | --- | --- |
+| `iccid` | string | Այո | Համալրվող eSIM-ի ICCID-ն։ |
+| `packageId` | string | Այո | 2-րդ քայլում ձեր ընտրած `packageId`-ն։ |
+| `referenceId` | string | Ոչ | Այս պատվերի ձեր սեփական եզակի ID-ն։ Խստորեն խորհուրդ է տրվում։ |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Պատվերը վճարվում է ձեր [հաշվի մնացորդից](/esims/balance)։ Ամբողջական պատասխանի համար տե՛ս [Ստեղծեք համալրման պատվեր](/esims/orders#create-top-up-order)։
+
+### 4. Հաստատեք պատվերի կարգավիճակը [#step-4-confirm-order-status]
+Ստուգեք `status`-ը պատվերի պատասխանում։ Եթե այն `COMPLETED` է, անցեք 5-րդ քայլին։ Հակառակ դեպքում սպասեք և կանչեք `GET /api/esim/order?orderId=...` (կամ `?referenceId=...`), մինչև որ այդպես լինի՝ կանչերի միջև աստիճանաբար մեծացնելով դադարը։ [Պատվերի կարգավիճակները](/esims/orders#order-statuses) թվարկված են Պատվերներ էջում։
+
+### 5. Հաստատեք նոր ծավալը [#step-5-confirm-updated-usage]
+Կանչեք `GET /api/esim/usage?iccid=...`՝ համալրումից հետո eSIM-ի տվյալները ստուգելու համար, և տեղեկացրեք ձեր հաճախորդին, որ այն պատրաստ է։ Բաց թողեք այս քայլը այն փաթեթների համար, որոնց `withUsageCheck`-ը `false` է, քանի որ դրանց համար օգտագործման տվյալները հասանելի չեն։
+
+## Սխալների մշակում [#error-handling]
+| HTTP | Երբ | Ինչ անել |
+| --- | --- | --- |
+| `400` | Պարտադիր դաշտը, օրինակ՝ `iccid` կամ `packageId`, բացակայում է։ | Ուղղեք հարցումը։ |
+| `401`, `403`, `404` | Մուտքի թոքենը բացակայում է, անջատված է, իրավունք չունի կատարելու այս կանչը կամ չի ճանաչվել։ | Տե՛ս [Նույնականացում](/authentication#response-and-error-handling)։ |
+| `404` | Ձեր հաշվում այս ICCID-ով eSIM գոյություն չունի (հաղորդագրություն՝ «eSIM not found...»)։ | Ստուգեք ICCID-ն։ |
+| `409` | `referenceId`-ն արդեն օգտագործվել է, կամ ձեր մնացորդը չի բավարարում պատվերի համար։ | Եթե `referenceId`-ն օգտագործվել է, պատվերն արդեն գոյություն ունի. գտեք այն՝ կրկին պատվիրելու փոխարեն։ Եթե մնացորդը ցածր է, ավելացրեք միջոցներ։ |
+| `500` | eSIM-ը չի աջակցում համալրում (հաղորդագրություն՝ «eSIM topup is unavailable for this eSIM...»)։ | Մի կրկնեք։ Առաջարկեք նոր eSIM։ |
+| `500` | Ցանկացած այլ ներքին սխալ։ | Նախքան պատվերը կրկնելը գտեք այն `referenceId`-ով, որպեսզի համալրումը երկու անգամ չգնեք։ Ապա կրկնեք աճող դադարով։ |
+
+Տե՛ս [API սխալներ](/errors) և [Կրկնակի փորձեր և իդեմպոտենտություն](/guides/retries-and-idempotency)։
+
+## Առնչվող endpoint-ներ [#related-endpoints]
+- [eSIM-ների կառավարում](/esims/esims). գտեք eSIM, ստուգեք օգտագործումը և ցուցակագրեք համատեղելի համալրումները։
+- [Պատվերներ](/esims/orders). ձևակերպեք և գտեք համալրման պատվերներ։
+- [eSIM API-ի ակնարկ](/esims/overview). ամբողջական ինտեգրման գործընթացը։

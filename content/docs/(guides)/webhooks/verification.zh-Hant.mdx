@@ -1,0 +1,102 @@
+---
+title: "Webhook 驗證"
+sidebarTitle: "驗證"
+description: "檢查每個 Roamify Webhook 的 X-Roamify-Signature 標頭，並符合 HTTPS 與 3 秒內回應的要求。"
+---
+
+任何知道您 Webhook URL 的人都能對它傳送請求。請驗證每個請求的 `X-Roamify-Signature` 標頭，確保您只處理確實來自 Roamify 且在傳輸途中未遭竄改的事件。本頁列出您的端點必須符合的要求，並示範如何檢查簽章。
+
+## 端點要求 [#pre-requisites]
+
+1. **HTTPS。** 您的 Webhook 端點必須可透過 HTTPS 連線，確保資料在傳輸過程中經過加密。
+2. **有效的 SSL 憑證。** 憑證必須有效且受信任。
+3. **快速回應。** 請在 3 秒內回應 `200 OK` 以確認收到 Webhook。若您的端點未在時限內回應，Roamify 會以逐漸拉長的間隔重試該 Webhook，最多 3 次。
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as 您的端點
+    R->>E: POST 事件
+    alt 3 秒內回應 200 OK
+        E-->>R: 200 OK
+        Note over R: 已送達，不重試
+    else 未及時回應
+        loop 最多重試 3 次，間隔逐漸拉長
+            R->>E: 再次 POST 同一事件
+        end
+    end
+```
+
+由於會重試，同一事件可能會多次送達。請讓您的處理流程具備冪等性。
+
+## 驗證流程 [#verification-process]
+
+`X-Roamify-Signature` 是以您的 Webhook 密鑰對原始請求主體計算出的 HMAC-SHA256，並以十六進位編碼。請求一抵達您的端點時：
+
+1. 在進行任何 JSON 解析之前，先以位元組形式讀取原始請求主體。
+2. 讀取 `X-Roamify-Signature` 標頭。
+3. 使用您的 Webhook 密鑰計算原始主體的 HMAC-SHA256，並轉為十六進位字串。
+4. 以固定時間比較的方式，將結果與標頭進行比對。
+5. 若不相符，請拒絕該請求，例如回應 `401`。若相符，請回傳 `200 OK` 並處理事件。
+
+<Callout type="warn">
+請針對您收到的確切位元組計算簽章。若先解析 JSON 再重新序列化，可能會改變空白或鍵的順序，導致簽章不再相符。
+</Callout>
+
+### 驗證程式碼範例 [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+如需能驗證、確認並將事件排入佇列的完整處理程式，請參閱[處理程式範例](/webhooks/overview#sample-webhook-flow)。

@@ -1,0 +1,119 @@
+---
+title: "مسار إعادة الشحن"
+sidebarTitle: "مسار إعادة الشحن"
+description: "أضف بيانات إلى شريحة eSIM يملكها عميلك بالفعل: تحقّق من أنها تدعم إعادة الشحن، واختر باقة متوافقة، وقدّم طلب إعادة الشحن، وأكّده."
+---
+
+<Callout type="idea">
+جرّب هذه الطلبات مباشرةً في مرجع API باستخدام رمز الوصول الخاص بك:
+
+- [الحصول على باقات إعادة الشحن المتوافقة مع eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [إنشاء طلب إعادة شحن](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+اتبع هذا المسار عندما يكون لدى العميل بالفعل شريحة eSIM من Roamify ويحتاج إلى مزيد من البيانات أو الأيام. تضيف إعادة الشحن باقة إلى شريحة eSIM الموجودة، التي تحتفظ بقيمة ICCID الخاصة بها.
+
+## متى تستخدم هذا المسار [#when-to-use-this-flow]
+استخدمه عندما تتحقق جميع الشروط التالية:
+
+- تم إنشاء ملف تعريف eSIM. إن لم يكن كذلك، فاستدعِ [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) أولًا.
+- تدعم شريحة eSIM إعادة الشحن: قيمة `withTopUp` هي `true`. يمكنك رؤية ذلك في الباقة قبل بيعها، وفي شريحة eSIM بعد ذلك.
+- تعرف قيمة `iccid` لشريحة eSIM. وهي موجودة في استجابة `/apply` واستجابة [`GET /api/esim`](/esims/esims).
+
+إذا كانت شريحة eSIM لا تدعم إعادة الشحن، فبِع عميلك شريحة eSIM جديدة بدلًا من ذلك.
+
+## نظرة سريعة على المسار [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"هل withTopUp تساوي true؟"}
+    B -- لا --> X["اعرض شريحة eSIM جديدة"]
+    B -- نعم --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"هل توجد باقات؟"}
+    D -- لا --> X
+    D -- نعم --> E["POST /api/esim/order/topup"]
+    E --> F{"هل status تساوي COMPLETED؟"}
+    F -- ليس بعد --> G["انتظر، ثم GET /api/esim/order"]
+    G --> F
+    F -- نعم --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## خطوة بخطوة [#step-by-step-flow]
+
+### 1. تحقّق من أن شريحة eSIM تدعم إعادة الشحن [#step-1-verify-esim-eligibility]
+استدعِ `GET /api/esim?iccid=...` وتحقّق من أن قيمة `withTopUp` في الاستجابة هي `true`. إذا كانت `false`، فتوقف هنا: سيفشل طلب إعادة الشحن لهذه الشريحة.
+
+### 2. ابحث عن باقات إعادة الشحن المتوافقة [#step-2-find-compatible-top-up-packages]
+استدعِ `GET /api/esim/topup/packages?iccid=...`. تُعيد فقط الباقات التي يمكن إضافتها إلى شريحة eSIM هذه، كمصفوفة في `data`. تعني المصفوفة الفارغة عدم توفر أي إعادة شحن لها.
+
+| معامل الاستعلام | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `iccid` | string | نعم | قيمة ICCID لشريحة eSIM. |
+| `days` | number | لا | فقط الباقات الصالحة لهذا العدد من الأيام تمامًا. |
+| `gbs` | number | لا | فقط الباقات التي تتضمن هذه الكمية من البيانات تمامًا، بالغيغابايت. |
+| `isUnlimited` | boolean | لا | أرسل `true` لإعادة باقات البيانات غير المحدودة فقط. |
+| `packageId` | string | لا | الباقة ذات هذا المعرّف فقط. |
+
+اعرض الخيارات على عميلك واحتفظ بقيمة `packageId` التي يختارها. حقول الاستجابة موضحة في [الحصول على باقات إعادة الشحن المتوافقة مع eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. قدّم طلب إعادة الشحن [#step-3-create-top-up-order]
+استدعِ `POST /api/esim/order/topup` مع:
+
+| حقل المحتوى | النوع | مطلوب | الوصف |
+| --- | --- | --- | --- |
+| `iccid` | string | نعم | قيمة ICCID لشريحة eSIM المطلوب إعادة شحنها. |
+| `packageId` | string | نعم | قيمة `packageId` التي اخترتها في الخطوة 2. |
+| `referenceId` | string | لا | معرّفك الفريد الخاص لهذا الطلب. يُوصى به بشدة. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+يُدفع الطلب من [رصيد حسابك](/esims/balance). راجع [إنشاء طلب إعادة شحن](/esims/orders#create-top-up-order) للاطلاع على الاستجابة الكاملة.
+
+### 4. أكّد حالة الطلب [#step-4-confirm-order-status]
+تحقّق من قيمة `status` في استجابة الطلب. إذا كانت `COMPLETED`، فانتقل إلى الخطوة 5. وإلا، فانتظر واستدعِ `GET /api/esim/order?orderId=...` (أو `?referenceId=...`) إلى أن تصبح كذلك، مع زيادة فترات الانتظار بين الاستدعاءات. [حالات الطلب](/esims/orders#order-statuses) مدرجة في صفحة الطلبات.
+
+### 5. أكّد الحصة الجديدة [#step-5-confirm-updated-usage]
+استدعِ `GET /api/esim/usage?iccid=...` للتحقق من بيانات شريحة eSIM بعد إعادة الشحن، وأبلغ عميلك بأنها جاهزة. تخطَّ هذه الخطوة للباقات التي تكون فيها قيمة `withUsageCheck` هي `false`، لأن بيانات الاستهلاك غير متاحة لها.
+
+## معالجة الأخطاء [#error-handling]
+| HTTP | متى | ما يجب فعله |
+| --- | --- | --- |
+| `400` | حقل مطلوب مثل `iccid` أو `packageId` مفقود. | صحّح الطلب. |
+| `401`، `403`، `404` | رمز الوصول مفقود أو معطَّل أو غير مسموح له بإجراء هذا الاستدعاء أو غير معروف. | راجع [المصادقة](/authentication#response-and-error-handling). |
+| `404` | لا توجد شريحة eSIM بقيمة ICCID هذه في حسابك (الرسالة: "eSIM not found..."). | تحقّق من قيمة ICCID. |
+| `409` | قيمة `referenceId` مستخدمة مسبقًا، أو لا يكفي رصيدك لتغطية الطلب. | إذا كانت `referenceId` مستخدمة، فالطلب موجود بالفعل: ابحث عنه بدلًا من الطلب مرة أخرى. إذا كان الرصيد منخفضًا، فأضف أموالًا. |
+| `500` | شريحة eSIM لا تدعم إعادة الشحن (الرسالة: "eSIM topup is unavailable for this eSIM..."). | لا تُعِد المحاولة. اعرض شريحة eSIM جديدة. |
+| `500` | أي خطأ داخلي آخر. | قبل إعادة محاولة الطلب، ابحث عنه باستخدام `referenceId` حتى لا تشتري إعادة الشحن مرتين. ثم أعد المحاولة مع زيادة فترات الانتظار تدريجيًا. |
+
+راجع [أخطاء API](/errors) و[إعادة المحاولة وعدم التكرار](/guides/retries-and-idempotency).
+
+## نقاط النهاية ذات الصلة [#related-endpoints]
+- [إدارة شرائح eSIM](/esims/esims): ابحث عن شريحة eSIM، وتحقّق من الاستهلاك، واعرض باقات إعادة الشحن المتوافقة.
+- [الطلبات](/esims/orders): قدّم طلبات إعادة الشحن وابحث عنها.
+- [نظرة عامة على eSIM API](/esims/overview): مسار التكامل الكامل.

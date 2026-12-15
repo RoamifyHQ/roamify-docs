@@ -1,0 +1,119 @@
+---
+title: "Aliran tambah nilai"
+sidebarTitle: "Aliran Tambah Nilai"
+description: "Tambah data pada eSIM yang sudah dimiliki oleh pelanggan anda: semak sama ada ia menyokong tambah nilai, pilih pakej yang serasi, buat pesanan tambah nilai dan sahkannya."
+---
+
+<Callout type="idea">
+Cuba permintaan ini secara langsung dalam rujukan API, dengan token akses anda sendiri:
+
+- [Dapatkan tambah nilai yang serasi dengan eSIM](/api-reference/esims/get-compatible-top-up-packages/)
+- [Cipta pesanan tambah nilai](/api-reference/orders/create-top-up-order/)
+</Callout>
+
+Ikuti aliran ini apabila pelanggan sudah mempunyai eSIM Roamify dan memerlukan lebih banyak data atau hari. Tambah nilai menambah pakej pada eSIM sedia ada, yang mengekalkan ICCID-nya.
+
+## Bila menggunakan aliran ini [#when-to-use-this-flow]
+Gunakannya apabila semua perkara berikut adalah benar:
+
+- Profil eSIM telah dijana. Jika belum, panggil [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) terlebih dahulu.
+- eSIM menyokong tambah nilai: `withTopUp` ialah `true`. Anda boleh melihat ini pada pakej sebelum anda menjualnya, dan pada eSIM selepas itu.
+- Anda mengetahui `iccid` eSIM. Ia terdapat dalam respons `/apply` dan [`GET /api/esim`](/esims/esims).
+
+Jika eSIM tidak menyokong tambah nilai, jual eSIM baharu kepada pelanggan anda.
+
+## Aliran secara ringkas [#end-to-end-diagram]
+```mermaid
+flowchart TD
+    A["GET /api/esim?iccid=..."] --> B{"withTopUp ialah true?"}
+    B -- Tidak --> X["Tawarkan eSIM baharu"]
+    B -- Ya --> C["GET /api/esim/topup/packages?iccid=..."]
+    C --> D{"Ada pakej?"}
+    D -- Tidak --> X
+    D -- Ya --> E["POST /api/esim/order/topup"]
+    E --> F{"status ialah COMPLETED?"}
+    F -- Belum --> G["Tunggu, kemudian GET /api/esim/order"]
+    G --> F
+    F -- Ya --> H["GET /api/esim/usage?iccid=..."]
+```
+
+## Langkah demi langkah [#step-by-step-flow]
+
+### 1. Semak bahawa eSIM menyokong tambah nilai [#step-1-verify-esim-eligibility]
+Panggil `GET /api/esim?iccid=...` dan semak bahawa respons mempunyai `withTopUp` yang ditetapkan kepada `true`. Jika ia `false`, berhenti di sini: pesanan tambah nilai bagi eSIM ini akan gagal.
+
+### 2. Cari pakej tambah nilai yang serasi [#step-2-find-compatible-top-up-packages]
+Panggil `GET /api/esim/topup/packages?iccid=...`. Ia hanya memulangkan pakej yang boleh ditambah pada eSIM ini, sebagai tatasusunan dalam `data`. Tatasusunan kosong bermakna tiada tambah nilai tersedia baginya.
+
+| Parameter pertanyaan | Jenis | Wajib | Penerangan |
+| --- | --- | --- | --- |
+| `iccid` | string | Ya | ICCID eSIM. |
+| `days` | number | Tidak | Hanya pakej yang sah tepat bagi bilangan hari ini. |
+| `gbs` | number | Tidak | Hanya pakej dengan jumlah data tepat ini, dalam GB. |
+| `isUnlimited` | boolean | Tidak | Hantar `true` untuk memulangkan hanya pakej data tanpa had. |
+| `packageId` | string | Tidak | Hanya pakej dengan ID ini. |
+
+Paparkan pilihan kepada pelanggan anda dan simpan `packageId` yang mereka pilih. Medan respons diterangkan dalam [Dapatkan tambah nilai yang serasi dengan eSIM](/esims/esims#get-esim-compatible-top-ups).
+
+### 3. Buat pesanan tambah nilai [#step-3-create-top-up-order]
+Panggil `POST /api/esim/order/topup` dengan:
+
+| Medan badan | Jenis | Wajib | Penerangan |
+| --- | --- | --- | --- |
+| `iccid` | string | Ya | ICCID eSIM yang hendak ditambah nilai. |
+| `packageId` | string | Ya | `packageId` yang anda pilih dalam langkah 2. |
+| `referenceId` | string | Tidak | ID unik anda sendiri bagi pesanan ini. Sangat disyorkan. |
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Pesanan dibayar daripada [baki akaun](/esims/balance) anda. Lihat [Cipta pesanan tambah nilai](/esims/orders#create-top-up-order) untuk respons penuh.
+
+### 4. Sahkan status pesanan [#step-4-confirm-order-status]
+Semak `status` dalam respons pesanan. Jika ia `COMPLETED`, pergi ke langkah 5. Jika tidak, tunggu dan panggil `GET /api/esim/order?orderId=...` (atau `?referenceId=...`) sehingga statusnya `COMPLETED`, dengan backoff antara panggilan. [Status pesanan](/esims/orders#order-statuses) disenaraikan di halaman Pesanan.
+
+### 5. Sahkan peruntukan baharu [#step-5-confirm-updated-usage]
+Panggil `GET /api/esim/usage?iccid=...` untuk menyemak data eSIM selepas tambah nilai, dan maklumkan kepada pelanggan anda bahawa ia sudah sedia. Langkau langkah ini bagi pakej yang `withUsageCheck`-nya `false`, kerana penggunaan tidak tersedia bagi pakej tersebut.
+
+## Pengendalian ralat [#error-handling]
+| HTTP | Bila | Tindakan |
+| --- | --- | --- |
+| `400` | Medan wajib seperti `iccid` atau `packageId` tiada. | Betulkan permintaan. |
+| `401`, `403`, `404` | Token akses tiada, dinyahdayakan, tidak dibenarkan membuat panggilan ini, atau tidak dikenali. | Lihat [Pengesahan](/authentication#response-and-error-handling). |
+| `404` | Tiada eSIM dengan ICCID ini dalam akaun anda (mesej: "eSIM not found..."). | Semak ICCID. |
+| `409` | `referenceId` telah digunakan, atau baki anda tidak dapat menampung pesanan. | Jika `referenceId` telah digunakan, pesanan sudah wujud: carinya dan jangan membuat pesanan semula. Jika baki rendah, tambah dana. |
+| `500` | eSIM tidak menyokong tambah nilai (mesej: "eSIM topup is unavailable for this eSIM..."). | Jangan cuba semula. Tawarkan eSIM baharu. |
+| `500` | Sebarang ralat dalaman lain. | Sebelum anda mencuba semula pesanan, carinya mengikut `referenceId` supaya anda tidak membeli tambah nilai dua kali. Kemudian cuba semula dengan backoff. |
+
+Lihat [Ralat API](/errors) dan [Cubaan semula dan idempotensi](/guides/retries-and-idempotency).
+
+## Endpoint berkaitan [#related-endpoints]
+- [Urus eSIM](/esims/esims): cari eSIM, semak penggunaan dan senaraikan tambah nilai yang serasi.
+- [Pesanan](/esims/orders): buat dan cari pesanan tambah nilai.
+- [Gambaran keseluruhan eSIM API](/esims/overview): aliran integrasi penuh.

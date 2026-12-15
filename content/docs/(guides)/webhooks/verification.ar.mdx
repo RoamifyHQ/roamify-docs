@@ -1,0 +1,102 @@
+---
+title: "التحقق من خطافات الويب"
+sidebarTitle: "التحقق"
+description: "افحص الترويسة X-Roamify-Signature في كل خطاف ويب من Roamify، واستوفِ متطلبات HTTPS والاستجابة خلال 3 ثوانٍ."
+---
+
+يستطيع أي شخص يعرف عنوان URL لخطاف الويب الخاص بك أن يرسل إليه طلبًا. تحقّق من الترويسة `X-Roamify-Signature` في كل طلب، حتى لا تتصرف إلا بناءً على الأحداث الصادرة فعلًا عن Roamify والتي لم تُعدَّل أثناء النقل. تسرد هذه الصفحة ما يجب أن تفعله نقطة النهاية لديك، وتوضح كيفية فحص التوقيع.
+
+## متطلبات نقطة النهاية [#pre-requisites]
+
+1. **HTTPS.** يجب أن تكون نقطة نهاية خطاف الويب لديك قابلة للوصول عبر HTTPS، لتكون البيانات مشفّرة أثناء النقل.
+2. **شهادة SSL صالحة.** يجب أن تكون الشهادة صالحة وموثوقة.
+3. **استجابة سريعة.** استجب بـ `200 OK` خلال 3 ثوانٍ للإقرار باستلام خطاف الويب. إذا لم تستجب نقطة النهاية لديك خلال هذا الوقت، تعيد Roamify إرسال خطاف الويب حتى 3 مرات على فترات متزايدة.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as نقطة النهاية لديك
+    R->>E: POST الحدث
+    alt 200 OK خلال 3 ثوانٍ
+        E-->>R: 200 OK
+        Note over R: تم التسليم، دون إعادة محاولة
+    else لا استجابة في الوقت المحدد
+        loop حتى 3 إعادات محاولة، على فترات متزايدة
+            R->>E: POST الحدث نفسه مرة أخرى
+        end
+    end
+```
+
+بسبب إعادة المحاولات، قد يصلك الحدث نفسه أكثر من مرة. اجعل معالجتك عديمة التكرار.
+
+## عملية التحقق [#verification-process]
+
+`X-Roamify-Signature` هي قيمة HMAC-SHA256 بترميز سداسي عشري لمحتوى الطلب الخام، محسوبة باستخدام المفتاح السري لخطاف الويب الخاص بك. فور وصول طلب إلى نقطة النهاية لديك:
+
+1. اقرأ محتوى الطلب الخام كبايتات، قبل أي تحليل لـ JSON.
+2. اقرأ الترويسة `X-Roamify-Signature`.
+3. احسب قيمة HMAC-SHA256 للمحتوى الخام باستخدام المفتاح السري لخطاف الويب الخاص بك، كسلسلة سداسية عشرية.
+4. قارنها بالترويسة باستخدام مقارنة ثابتة الزمن.
+5. إذا لم تتطابقا، فارفض الطلب، على سبيل المثال بـ `401`. وإذا تطابقتا، فأعِد `200 OK` وعالج الحدث.
+
+<Callout type="warn">
+احسب التوقيع على البايتات نفسها التي تلقيتها بالضبط. قد يؤدي تحليل JSON ثم إعادة تسلسله إلى تغيير المسافات أو ترتيب المفاتيح، فلا يعود التوقيع متطابقًا.
+</Callout>
+
+### نموذج شيفرة التحقق [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+للاطلاع على معالج كامل يتحقق من الحدث ويُقرّ باستلامه ويضعه في قائمة الانتظار، راجع [مثال المعالج](/webhooks/overview#sample-webhook-flow).

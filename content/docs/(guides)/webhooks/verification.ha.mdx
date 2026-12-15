@@ -1,0 +1,102 @@
+---
+title: "Tabbatar da webhook"
+sidebarTitle: "Tabbatarwa"
+description: "Duba header na X-Roamify-Signature a kowane webhook na Roamify kuma ku cika buƙatun HTTPS da amsa cikin daƙiƙa 3."
+---
+
+Duk wanda ya san URL na webhook ɗinku zai iya aika masa buƙata. Tabbatar da header na `X-Roamify-Signature` a kowace buƙata don ku yi aiki ne kawai kan abubuwan da suka fito daga Roamify da gaske kuma ba a canza su a hanya ba. Wannan shafi ya lissafa abin da endpoint ɗinku dole ya yi kuma yana nuna yadda ake duba sa hannu.
+
+## Buƙatun endpoint [#pre-requisites]
+
+1. **HTTPS.** Dole ne a iya isa ga endpoint na webhook ɗinku ta HTTPS, don a ɓoye data yayin tafiya.
+2. **Ingantaccen takardar shaidar SSL.** Dole ne takardar shaidar ta kasance mai inganci kuma amintacciya.
+3. **Amsa da sauri.** Amsa da `200 OK` cikin daƙiƙa 3 don karɓar webhook ɗin. Idan endpoint ɗinku bai amsa a wannan lokacin ba, Roamify yana sake aika webhook har sau 3 a tazarar lokaci mai ƙaruwa.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Endpoint ɗinku
+    R->>E: POST abin da ya faru
+    alt 200 OK cikin daƙiƙa 3
+        E-->>R: 200 OK
+        Note over R: An isar, babu sake aikawa
+    else Babu amsa a kan lokaci
+        loop Har sau 3 na sake aikawa, a tazarar lokaci mai ƙaruwa
+            R->>E: Sake POST abu iri ɗaya
+        end
+    end
+```
+
+Saboda sake aikawa, abu iri ɗaya zai iya isa gare ku fiye da sau ɗaya. Sa sarrafawarku ta kasance mai idempotency.
+
+## Tsarin tabbatarwa [#verification-process]
+
+`X-Roamify-Signature` shi ne HMAC-SHA256 na raw body na buƙatar a tsarin hex, wanda aka lissafa da maɓallin sirrin webhook ɗinku. Da zarar buƙata ta isa endpoint ɗinku:
+
+1. Karanta raw body na buƙatar a matsayin bytes, kafin duk wani fassarar JSON.
+2. Karanta header na `X-Roamify-Signature`.
+3. Lissafa HMAC-SHA256 na raw body da maɓallin sirrin webhook ɗinku, a matsayin rubutun hex.
+4. Kwatanta shi da header ɗin ta amfani da kwatantawa mai ɗaukar lokaci daidai (constant-time).
+5. Idan ba su dace ba, ƙi buƙatar, misali da `401`. Idan sun dace, dawo da `200 OK` kuma ku sarrafa abin.
+
+<Callout type="warn">
+Lissafa sa hannu kan ainihin bytes da kuka karɓa. Fassara JSON ɗin da sake mayar da shi rubutu zai iya canza tazara ko tsarin maɓallai, kuma sa hannu ba zai ƙara dacewa ba.
+</Callout>
+
+### Misalin lambar tabbatarwa [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Don cikakken mai sarrafawa da ke tabbatarwa, karɓa da sa abin a layi, duba [misalin mai sarrafawa](/webhooks/overview#sample-webhook-flow).

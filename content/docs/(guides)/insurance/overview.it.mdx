@@ -1,0 +1,276 @@
+---
+title: "Panoramica della Insurance API"
+sidebarTitle: "Panoramica"
+description: "Come funziona la Roamify Insurance API: sfoglia i prodotti assicurativi, prenota le polizze con un ordine, poi emetti ogni polizza per un viaggiatore nominativo."
+---
+
+La Insurance API ti permette di vendere assicurazioni di viaggio insieme alle eSIM. Leggi prima questa pagina: spiega in cosa le assicurazioni differiscono dalle eSIM e illustra un'integrazione completa, dalla ricerca di un pacchetto all'invio della polizza al tuo cliente.
+
+<Callout type="warn">
+**Requisiti: solo cittadini e residenti in Arabia Saudita.** Puoi vendere i pacchetti assicurativi solo a viaggiatori cittadini o residenti in Arabia Saudita. I controlli di Roamify sulle richieste sono meno restrittivi di quelli dell'assicuratore, quindi un viaggiatore non idoneo può superare la validazione su `POST /api/insurance/apply` ed essere comunque rifiutato al momento dell'emissione della polizza.
+</Callout>
+
+## Cosa copre la Insurance API [#roamify-insurance-overview]
+
+<Cards>
+<Card title="Paesi" href="/insurance/countries">Elenca i paesi coperti dal catalogo assicurativo.</Card>
+<Card title="Pacchetti" href="/insurance/packages">Sfoglia i prodotti assicurativi e i dati del viaggiatore richiesti da ciascuno.</Card>
+<Card title="Ordini" href="/insurance/orders">Prenota le polizze e segui i tuoi ordini assicurativi.</Card>
+<Card title="Polizze" href="/insurance/policies">Emetti una polizza prenotata per un viaggiatore e controllane lo stato.</Card>
+</Cards>
+
+## In cosa le assicurazioni differiscono dalle eSIM [#how-insurance-differs-from-esims]
+Se hai già integrato l'eSIM API, tre aspetti funzionano in modo diverso:
+
+1. **Ordine ed emissione sono passaggi separati.** `POST /api/insurance/order` prenota una polizza per ogni unità di `quantity` e restituisce un `policyId` per ciascuna. La polizza viene emessa solo quando chiami `POST /api/insurance/apply` con i dati del viaggiatore.
+2. **Raccogli i dati del viaggiatore prima dell'emissione.** Ogni pacchetto ha un oggetto `requirements` che elenca i campi del viaggiatore da raccogliere. Vedi [Polizze](/insurance/policies).
+3. **I due cataloghi non si mescolano.** Ogni `packageId` assicurativo inizia con `insurance-`. Non puoi ordinare pacchetti assicurativi tramite `POST /api/esim/order`, né pacchetti eSIM tramite `POST /api/insurance/order`.
+
+## Il flusso in sintesi [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as La tua app
+    participant R as Roamify
+    participant T as Viaggiatore
+    App->>R: GET /api/insurance/packages
+    R-->>App: Pacchetti, ciascuno con i propri requisiti
+    App->>T: Raccoglie i dati richiesti del viaggiatore
+    App->>R: POST /api/insurance/order
+    R-->>App: Ordine con un policyId per ogni polizza
+    App->>R: POST /api/insurance/apply
+    R-->>App: Polizza emessa con policyLink
+    App->>T: Invia il policyLink
+```
+
+## Passaggi di integrazione [#recommended-steps-to-use-insurance-api]
+Ogni passaggio rimanda alla relativa pagina di riferimento, con gli schemi completi di richiesta e risposta.
+
+### 1. Ottenere un access token [#step-1-authentication]
+Ogni richiesta, tranne l'elenco dei paesi, richiede il tuo access token. Ottienilo dal [Partner Portal](https://partner.getroamify.com/sign-in), dove si chiama API Key. Se non hai un account, [registrati](https://partner.getroamify.com/sign-up) oppure contatta [support@getroamify.com](mailto:support@getroamify.com).
+
+Invia il token come token Bearer nell'header `Authorization`. Vedi [Autenticazione](/authentication).
+
+### 2. Elencare i paesi supportati [#step-2-get-supported-countries]
+Chiama `GET /api/insurance/countries` per vedere quali paesi copre il catalogo assicurativo. Questo endpoint non richiede un access token.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Vedi [Paesi](/insurance/countries) per il riferimento completo.
+
+### 3. Trovare un pacchetto [#step-3-get-insurance-packages]
+Chiama `GET /api/insurance/packages` per elencare i pacchetti assicurativi. Per filtrare per paese, usa un valore del passaggio 2: il `name` del paese come `country` oppure il suo `code` come `countryCode`. Puoi anche filtrare per `geography`, `day` e `packageId`.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+Leggi l'oggetto `requirements` del pacchetto che intendi vendere. Indica quali dati del viaggiatore raccogliere prima di poter emettere la polizza al passaggio 5.
+</Callout>
+
+Vedi [Pacchetti](/insurance/packages) per il riferimento completo.
+
+### 4. Prenotare le polizze con un ordine [#step-4-submit-an-insurance-order]
+Chiama `POST /api/insurance/order` per prenotare le polizze. L'ordine viene addebitato sul tuo saldo partner.
+
+| Campo del corpo | Tipo | Obbligatorio | Descrizione |
+| --- | --- | --- | --- |
+| `items` | `array` | Sì | I pacchetti da ordinare, almeno un elemento. |
+| `items[].packageId` | `string` | Sì | L'ID del pacchetto assicurativo. Deve iniziare con `insurance-`. |
+| `items[].quantity` | `integer` | Sì | Quante polizze prenotare per questo pacchetto, almeno `1`. Un ordine può contenere fino a 5 polizze in totale. |
+| `referenceId` | `string` | No | Un tuo riferimento per l'ordine. Non deve coincidere con quello di un tuo ordine precedente. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+La risposta contiene un elemento per ogni polizza prenotata, ciascuno con il proprio `policyId`. Una `quantity` di `2` restituisce due elementi con due valori `policyId` diversi. Vedi [Ordini](/insurance/orders) per il riferimento completo.
+
+### 5. Emettere ogni polizza [#step-5-apply-insurance]
+Una polizza prenotata non ha ancora un viaggiatore. Per emetterla, chiama `POST /api/insurance/apply` con un `policyId` del passaggio 4 e i dati del viaggiatore.
+
+| Campo del corpo | Tipo | Obbligatorio | Descrizione |
+| --- | --- | --- | --- |
+| `policyId` | `string` | Sì | L'ID della polizza prenotata. |
+| `startDate` | `string` | Sì | Data di inizio della copertura, `DD/MM/YYYY`. |
+| `endDate` | `string` | Sì | Data di fine della copertura, `DD/MM/YYYY`. |
+| `mobile` | `string` | Sì | Il numero di cellulare del viaggiatore: da 8 a 15 cifre in formato internazionale, senza il `+` iniziale. |
+| `email` | `string` | Sì | L'indirizzo email del viaggiatore. |
+| `insurer` | `object` | Sì | Il viaggiatore assicurato principale. `firstName`, `lastName` e `nationality` sono sempre obbligatori. `dateOfBirth`, `idNumber` e `passportNumber` sono obbligatori quando i `requirements` del pacchetto li richiedono. |
+
+<Callout type="warn">
+La copertura non può iniziare oggi. `startDate` deve essere almeno 1 giorno nel futuro, `endDate` deve essere successiva a `startDate` e il periodo deve rientrare nei giorni coperti dal pacchetto.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+In caso di successo, la risposta è la polizza emessa. Il suo oggetto `policy` contiene il numero di polizza dell'assicuratore, `policyNo`, e un `policyLink` che puoi inviare al tuo cliente. Vedi [Polizze](/insurance/policies) per il riferimento completo, incluso [quali campi del viaggiatore sono obbligatori](/insurance/policies#which-traveller-fields-are-required).
+
+### 6. Controllare la polizza [#step-6-get-policy]
+Chiama `GET /api/insurance/policy` con il `policyId` per leggere lo stato attuale di una polizza.
+
+<Callout type="info">
+Se `POST /api/insurance/apply` restituisce `409` indicando che la polizza è in fase di emissione, non chiamare di nuovo apply. Interroga `GET /api/insurance/policy?policyId=...` finché `status` non è `ISSUED`.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Vedi [Polizze](/insurance/policies) per il riferimento completo e l'elenco degli [stati delle polizze](/insurance/policies#policy-statuses).
+
+## Assistenza [#the-end]
+L'integrazione è completa. Se hai domande, contatta [support@getroamify.com](mailto:support@getroamify.com).

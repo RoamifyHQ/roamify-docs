@@ -1,0 +1,52 @@
+---
+title: "Ripërpjekjet dhe idempotenca"
+description: "Riprovoni në mënyrë të sigurt kërkesat në Roamify API: cilat gabime janë të përkohshme, si referenceId parandalon porositë dhe vauçerët e dyfishtë dhe pse të mos riprovoni verbërisht sigurimet."
+---
+
+Thirrjet në rrjet dështojnë, dhe një kërkesë që skadon mund të ketë pasur sukses gjithsesi. Ky udhëzues tregon si t'i riprovoni kërkesat në Roamify API pa krijuar një porosi, një grup vauçerësh ose një policë sigurimi të dyfishtë.
+
+## Riprovoni vetëm gabimet e përkohshme [#retry-only-temporary-errors]
+
+Riprovoni përgjigjet `429`, `500` dhe `503` me backoff eksponencial dhe kontaktoni mbështetjen nëse vazhdojnë. `400`, `404` dhe `422` përshkruajnë një problem me kërkesën, prandaj korrigjoni kërkesën në vend që ta përsërisni. Lexojeni një `409` përpara se të riprovoni: do të thotë që burimi është tashmë në një gjendje që bie ndesh me kërkesën tuaj, shpesh sepse një përpjekje e mëparshme pati sukses. Lista e plotë gjendet te [Gabimet e API-së](/errors#which-errors-to-retry).
+
+## Përdorni një referenceId [#use-a-referenceid]
+
+Porositë dhe grupet e vauçerëve pranojnë një `referenceId` opsionale tuajën. Dërgojeni çdo herë. API e refuzon me `409` një kërkesë të dytë me të njëjtën `referenceId`, kështu që një ripërpjekje nuk mund të krijojë dyfishim dhe ju mund të kontrolloni çfarë krijoi përpjekja e parë.
+
+Kur një kërkesë krijimi skadon ose dështon me një `5xx`, kërkojeni sipas `referenceId` përpara se ta dërgoni përsëri:
+
+```mermaid
+flowchart TD
+    A["Kërkesa e krijimit skadon ose dështon me 5xx"] --> B["Kërkojeni sipas referenceId"]
+    B -->|"U gjet"| C["Përdorni atë që krijoi përpjekja e parë"]
+    B -->|"Nuk u gjet"| D["Dërgojeni përsëri me të njëjtën referenceId"]
+```
+
+- **Porositë eSIM** (`POST /api/esim/order`, `POST /api/esim/order/instant` dhe `POST /api/esim/order/topup`): një `referenceId` duhet të jetë unike midis të gjitha porosive tuaja, përfshirë porositë e sigurimeve. Një përsëritje kthen `409` "Order with the same referenceId already exists". Kërkoni një porosi me `GET /api/esim/order?referenceId=...`. Shihni [Porositë](/esims/orders).
+- **Porositë e sigurimeve** (`POST /api/insurance/order`): vlen i njëjti rregull dhe një përsëritje kthen `409`. Shihni [Porositë e sigurimeve](/insurance/orders).
+- **Vauçerët** (`POST /api/esim/vouchers`): një kërkesë pa `referenceId` nuk është idempotente dhe një ripërpjekje krijon një grup të dytë të plotë. Me një `referenceId`, përsëritja e një grupi që është krijuar tashmë kthen `409` dhe mund ta merrni atë grup me `GET /api/esim/vouchers?referenceId=...`. Shihni [Vauçerët](/esims/vouchers).
+
+### Porositë e menjëhershme [#instant-orders]
+
+`POST /api/esim/order/instant` krijon porosinë dhe pastaj gjeneron eSIM-et e saj në të njëjtën thirrje, gjë që mund të zgjasë pak. Vendosni një timeout në klient prej të paktën 60 sekondash.
+
+Nëse thirrja skadon, kërkojeni porosinë sipas `referenceId` përpara se të riprovoni. Nëse porosia ekziston, mos porositni përsëri: lexoni `esimId` e çdo artikulli, merrni eSIM-in me `GET /api/esim?esimId=...` dhe gjeneroni çdo eSIM që nuk është ende gati me [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+E njëjta gjë vlen kur porosia e menjëhershme përgjigjet me `400` dhe një objekt `recovery`, gjë që ndodh kur paketa kërkon një datë udhëtimi. Porosia u krijua, prandaj mos porositni përsëri. Përfundojeni me `POST /api/esim/apply` dhe një `startDate`, duke kaluar `referenceId` nga `recovery`. Nëse nuk dërguat `referenceId`, merrni `esimId`-të me `GET /api/esim/order?orderId=...` dhe aplikoni secilën prej tyre.
+
+## Lëshimi i sigurimit nuk është idempotent [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` lëshon një policë. Aplikimi për një policë që është tashmë `ISSUED`, `ACTIVE` ose `EXPIRED` kthen `409`, prandaj mos e riprovoni verbërisht. Në vend të kësaj, lexoni mesazhin:
+
+- **"currently being issued"**: pyesni periodikisht `GET /api/insurance/policy?policyId=...` derisa dokumenti i policës të jetë gati.
+- **"already been issued"**: polica ekziston dhe nuk mund të aplikohet përsëri.
+
+Një `502` do të thotë që lëshimi dështoi. Kontrolloni policën me `GET /api/insurance/policy` përpara se të aplikoni përsëri dhe ndiqni mesazhin: provoni përsëri më vonë ose korrigjoni të dhënat e udhëtarit. Shihni [Policat e sigurimit](/insurance/policies).
+
+## Kërkesat për rimbursim [#refund-requests]
+
+Një eSIM mund të ketë vetëm një kërkesë rimbursimi të hapur njëherësh. Një kërkesë e dytë ndërkohë që një tjetër është `PENDING` ose `PROCESSING` kthen `409` me `refundId` e kërkesës së hapur, kështu që një ripërpjekje nuk mund të krijojë dyfishim. Në një kërkesë në grup, një `iccid` ose `esimId` i përsëritur kthehet si `DUPLICATE` dhe mbahet vetëm elementi i parë. Shihni [Rimbursimet](/esims/refunds).
+
+## Webhook-et mund të përsëriten [#webhooks-can-repeat]
+
+Roamify mund ta dërgojë të njëjtin webhook më shumë se një herë, prandaj bëjeni handler-in tuaj të sigurt për t'u ekzekutuar dy herë. Nëse endpoint-i juaj nuk përgjigjet me `200 OK` brenda 3 sekondash, Roamify e riprovon webhook-un deri në 3 herë me intervale në rritje (shihni [Verifikimi i webhook-eve](/webhooks/verification)). Ngjarja e rimbursimit ka një `event_id` të qëndrueshëm që është i njëjtë në çdo dërgim të së njëjtës ngjarje, kështu që mund t'i hidhni poshtë ngjarjet që i keni përpunuar tashmë. Shihni [Ngjarja e rimbursimit](/webhooks/types/refund#handling-duplicates).

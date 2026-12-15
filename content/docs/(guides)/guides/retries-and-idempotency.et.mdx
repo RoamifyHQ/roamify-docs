@@ -1,0 +1,52 @@
+---
+title: "Korduskatsed ja idempotentsus"
+description: "Korrake Roamify API päringuid turvaliselt: millised vead on ajutised, kuidas referenceId väldib topelttellimusi ja -vautšereid ning miks kindlustuse päringuid ei tohi pimesi korrata."
+---
+
+Võrgupäringud ebaõnnestuvad ja aegunud päring võib olla siiski õnnestunud. See juhend näitab, kuidas korrata Roamify API päringuid ilma topelttellimust, vautšerite partiid või kindlustuspoliisi loomata.
+
+## Korrake ainult ajutisi vigu [#retry-only-temporary-errors]
+
+Korrake vastuseid `429`, `500` ja `503` eksponentsiaalselt kasvava ooteajaga ning võtke ühendust toega, kui need püsivad. `400`, `404` ja `422` kirjeldavad probleemi päringus, seega parandage päringut selle kordamise asemel. Lugege `409` enne kordamist läbi: see tähendab, et ressurss on juba olekus, mis on teie päringuga vastuolus, sageli seetõttu, et varasem katse õnnestus. Täielik loend on lehel [API vead](/errors#which-errors-to-retry).
+
+## Kasutage väärtust referenceId [#use-a-referenceid]
+
+Tellimused ja vautšerite partiid aktsepteerivad valikulist omaenda väärtust `referenceId`. Saatke see iga kord. API lükkab teise sama `referenceId`-ga päringu tagasi koodiga `409`, seega ei saa kordus luua duplikaati ja saate otsida, mida esimene katse lõi.
+
+Kui loomispäring aegub või ebaõnnestub veaga `5xx`, otsige see enne uuesti saatmist üles väärtuse `referenceId` järgi:
+
+```mermaid
+flowchart TD
+    A["Loomispäring aegub või ebaõnnestub veaga 5xx"] --> B["Otsige see üles referenceId järgi"]
+    B -->|"Leitud"| C["Kasutage seda, mille esimene katse lõi"]
+    B -->|"Ei leitud"| D["Saatke uuesti sama referenceId-ga"]
+```
+
+- **eSIM-i tellimused** (`POST /api/esim/order`, `POST /api/esim/order/instant` ja `POST /api/esim/order/topup`): `referenceId` peab olema unikaalne kõigi teie tellimuste seas, sealhulgas kindlustustellimuste seas. Kordus tagastab `409` "Order with the same referenceId already exists". Tellimuse otsimiseks kasutage päringut `GET /api/esim/order?referenceId=...`. Vt [Tellimused](/esims/orders).
+- **Kindlustustellimused** (`POST /api/insurance/order`): kehtib sama reegel ja kordus tagastab `409`. Vt [Kindlustustellimused](/insurance/orders).
+- **Vautšerid** (`POST /api/esim/vouchers`): ilma väärtuseta `referenceId` päring ei ole idempotentne ja kordus loob terve teise partii. Väärtusega `referenceId` tagastab juba loodud partii kordus `409` ja selle partii saate hankida päringuga `GET /api/esim/vouchers?referenceId=...`. Vt [Vautšerid](/esims/vouchers).
+
+### Kiirtellimused [#instant-orders]
+
+`POST /api/esim/order/instant` loob tellimuse ja seejärel samas päringus selle eSIM-id, mis võib võtta aega. Määrake kliendi ajalõpuks vähemalt 60 sekundit.
+
+Kui päring aegub, otsige tellimus enne kordamist üles väärtuse `referenceId` järgi. Kui tellimus on olemas, ärge tellige uuesti: lugege iga kauba `esimId`, hankige eSIM päringuga `GET /api/esim?esimId=...` ja looge kõik veel valmis olemata eSIM-id päringuga [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Sama kehtib siis, kui kiirtellimus vastab koodiga `400` ja objektiga `recovery`, mis juhtub siis, kui pakett vajab reisi kuupäeva. Tellimus on loodud, seega ärge tellige uuesti. Lõpetage see päringuga `POST /api/esim/apply` ja väärtusega `startDate`, edastades objektist `recovery` saadud `referenceId`. Kui te ei saatnud väärtust `referenceId`, hankige `esimId`-d päringuga `GET /api/esim/order?orderId=...` ja rakendage igaüks neist.
+
+## Kindlustuse väljastamine ei ole idempotentne [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` väljastab poliisi. Poliisi puhul, mis on juba olekus `ISSUED`, `ACTIVE` või `EXPIRED`, tagastatakse `409`, seega ärge korrake seda pimesi. Lugege selle asemel teadet:
+
+- **"currently being issued"**: pärige korduvalt `GET /api/insurance/policy?policyId=...`, kuni poliisidokument on valmis.
+- **"already been issued"**: poliis on olemas ja seda ei saa uuesti rakendada.
+
+`502` tähendab, et väljastamine ebaõnnestus. Kontrollige poliisi päringuga `GET /api/insurance/policy` enne uuesti rakendamist ja järgige teadet: proovige hiljem uuesti või parandage reisija andmed. Vt [Kindlustuspoliisid](/insurance/policies).
+
+## Tagasimaksetaotlused [#refund-requests]
+
+eSIM-il saab korraga olla ainult üks avatud tagasimaksetaotlus. Teine taotlus ajal, mil üks on olekus `PENDING` või `PROCESSING`, tagastab `409` koos avatud taotluse väärtusega `refundId`, seega ei saa kordus luua duplikaati. Hulgitaotluses tagastatakse korduv `iccid` või `esimId` olekuga `DUPLICATE` ja alles jäetakse ainult esimene kirje. Vt [Tagasimaksed](/esims/refunds).
+
+## Webhookid võivad korduda [#webhooks-can-repeat]
+
+Roamify võib sama webhooki edastada rohkem kui üks kord, seega muutke oma käsitleja selliseks, et seda saaks ohutult kaks korda käivitada. Kui teie lõpp-punkt ei vasta koodiga `200 OK` 3 sekundi jooksul, saadab Roamify webhooki uuesti kuni 3 korda kasvavate vahedega (vt [Webhookide kontrollimine](/webhooks/verification)). Tagasimakse sündmusel on stabiilne `event_id`, mis on sama sündmuse igal edastamisel sama, seega saate juba töödeldud sündmused kõrvale jätta. Vt [Tagasimakse sündmus](/webhooks/types/refund#handling-duplicates).

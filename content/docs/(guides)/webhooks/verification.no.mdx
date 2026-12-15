@@ -1,0 +1,102 @@
+---
+title: "Verifisering av webhooks"
+sidebarTitle: "Verifisering"
+description: "Sjekk X-Roamify-Signature-headeren på hver Roamify-webhook, og oppfyll kravene til HTTPS og svar innen 3 sekunder."
+---
+
+Alle som kjenner webhook-URL-en din, kan sende en forespørsel til den. Verifiser `X-Roamify-Signature`-headeren på hver forespørsel, slik at du bare handler på hendelser som virkelig kommer fra Roamify og ikke er endret underveis. Denne siden viser hva endepunktet ditt må gjøre, og hvordan du sjekker signaturen.
+
+## Krav til endepunktet [#pre-requisites]
+
+1. **HTTPS.** Webhook-endepunktet ditt må kunne nås over HTTPS, slik at dataene krypteres under overføring.
+2. **Gyldig SSL-sertifikat.** Sertifikatet må være gyldig og klarert.
+3. **Raskt svar.** Svar med `200 OK` innen 3 sekunder for å bekrefte webhooken. Hvis endepunktet ditt ikke svarer innen den tiden, prøver Roamify webhooken på nytt opptil 3 ganger med økende intervaller.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Endepunktet ditt
+    R->>E: POST hendelse
+    alt 200 OK innen 3 sekunder
+        E-->>R: 200 OK
+        Note over R: Levert, ingen nye forsøk
+    else Ikke noe svar i tide
+        loop Opptil 3 nye forsøk, med økende intervaller
+            R->>E: POST den samme hendelsen på nytt
+        end
+    end
+```
+
+På grunn av nye forsøk kan den samme hendelsen nå deg mer enn én gang. Gjør behandlingen din idempotent.
+
+## Verifiseringsprosess [#verification-process]
+
+`X-Roamify-Signature` er den hex-kodede HMAC-SHA256 av den rå forespørselsbodyen, beregnet med den hemmelige webhook-nøkkelen din. Så snart en forespørsel når endepunktet ditt:
+
+1. Les den rå forespørselsbodyen som bytes, før eventuell JSON-parsing.
+2. Les `X-Roamify-Signature`-headeren.
+3. Beregn HMAC-SHA256 av den rå bodyen med den hemmelige webhook-nøkkelen din, som en hex-streng.
+4. Sammenlign den med headeren ved hjelp av en sammenligning med konstant tid.
+5. Hvis de ikke samsvarer, avviser du forespørselen, for eksempel med `401`. Hvis de samsvarer, returnerer du `200 OK` og behandler hendelsen.
+
+<Callout type="warn">
+Beregn signaturen over nøyaktig de bytene du mottok. Å parse JSON-en og serialisere den på nytt kan endre mellomrom eller rekkefølgen på nøklene, og da vil signaturen ikke lenger samsvare.
+</Callout>
+
+### Eksempelkode for verifisering [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+For en komplett behandler som verifiserer, bekrefter og legger hendelsen i kø, se [eksempelet på behandler](/webhooks/overview#sample-webhook-flow).

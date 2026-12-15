@@ -1,0 +1,153 @@
+---
+title: "Gabimet e API-së"
+description: "Gabimet e Roamify API sipas statusit HTTP dhe modulit: formatet e përgjigjeve, gabimet e autentifikimit, të porosive eSIM, të rimbursimeve, të vauçerëve dhe të sigurimeve, dhe cilat duhen riprovuar."
+---
+
+Kjo faqe i mbledh gabimet e Roamify API në një vend, të grupuara sipas modulit. Përdoreni për të kërkuar një gabim që morët dhe për të vendosur çfarë të bëni më pas. Çdo faqe moduli i rendit gjithashtu gabimet e saj pranë endpoint-eve.
+
+## Si ta lexoni një gabim [#reading-an-error]
+
+Çdo gabim ka një kod statusi HTTP në intervalin `4xx` ose `5xx`. Degëzoni logjikën fillimisht sipas statusit dhe trajtojeni mesazhin si tekst për njerëzit. Trupi merr një nga tri format:
+
+| Forma | Kur | Shembull |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Shumica e gabimeve. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Çdo gabim në [endpoint-et e rimbursimit](/esims/refunds#errors). Degëzoni sipas `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Një parametër query-je ose një fushë e trupit dështon në validim përpara se të ekzekutohet endpoint-i (`400`), ose ndodh një gabim i papritur në server (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Mesazhet në tabelat më poshtë citohen saktësisht siç i dërgon API, përfshirë gabimet e tyre të shkrimit.
+
+## Cilat gabime duhen riprovuar [#which-errors-to-retry]
+
+| HTTP | Çfarë do të thotë | Çfarë të bëni |
+| --- | --- | --- |
+| `400`, `404`, `422` | Diçka nuk shkon me vetë kërkesën. | Korrigjoni kërkesën. Dërgimi i saj përsëri pa ndryshime kthen të njëjtin gabim. |
+| `401`, `403` | Token-i mungon, është i pavlefshëm ose nuk lejohet ta bëjë këtë. | Korrigjoni token-in ose kërkojini mbështetjes të aktivizojë veçorinë. Shihni [Gabimet e autentifikimit](#authentication-errors). |
+| `409` | Burimi është në një gjendje që bie ndesh me kërkesën, për shembull një `referenceId` që është përdorur tashmë. | Lexoni mesazhin përpara se të riprovoni. Shpesh do të thotë që një përpjekje e mëparshme ka pasur sukses. |
+| `429` | Arritët një kufi përdorimi ose shpejtësie. | Prisni, pastaj provoni përsëri me backoff. |
+| `500`, `503` | Një dështim i përkohshëm në anën e Roamify. | Provoni përsëri me backoff dhe kontaktoni mbështetjen nëse vazhdon. |
+| `502` | Vetëm te `POST /api/insurance/apply`: lëshimi i policës dështoi. | Mesazhi tregon nëse duhet të provoni përsëri më vonë apo të verifikoni të dhënat e udhëtarit. Kontrolloni policën përpara se të riprovoni. |
+
+Riprovimi i një kërkese që krijon diçka mund ta krijojë atë dy herë. Lexoni [Ripërpjekjet dhe idempotenca](/guides/retries-and-idempotency) përpara se të riprovoni një porosi, një grup vauçerësh ose një policë sigurimi.
+
+## Gabimet e autentifikimit [#authentication-errors]
+
+Këto mund të vijnë nga çdo endpoint që kërkon autentifikim. Shihni [Autentifikimi](/authentication#response-and-error-handling).
+
+| HTTP | Mesazhi | Çfarë të bëni |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Dërgoni `Authorization: Bearer <token>`. Header-i mungon ose është i keqformuar, ose token-i është i çaktivizuar. |
+| `404` | API key not found, please make sure you have provided a valid API key | Token-i nuk njihet. Kontrolloni për gabime shkrimi dhe përdorni token-in aktual: një token i rrotulluar ndalon së funksionuari menjëherë. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Token-i është i vlefshëm, por nuk lejohet ta përdorë këtë endpoint. Kontaktoni mbështetjen nëse duhet të lejohej. |
+| `429` | API key usage exceeded or rate limited, please try again later | Prisni, pastaj provoni përsëri me backoff. |
+
+## Gabimet e porosive eSIM [#esim-order-errors]
+
+Nga [Porositë](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` dhe `GET /api/esim/order`.
+
+| HTTP | Mesazhi |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Gabimi i datës së fillimit të udhëtimit vjen nga porosia e menjëhershme, e cila nuk mund të marrë `startDate`. Në atë moment porosia është krijuar tashmë, prandaj përgjigja mban edhe një objekt `recovery` me `orderId`, `referenceId` dhe një sugjerim. Gjenerojeni eSIM-in me [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) dhe një `startDate` në vend që të porositni përsëri.
+
+## Gabimet e rimbursimit [#refund-errors]
+
+Nga [Rimbursimet](/esims/refunds#errors). Degëzoni sipas `code`.
+
+| HTTP | `code` | Kuptimi |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Një parametër mungon ose është i pavlefshëm. Për shembull, të dyja ose asnjëra nga `iccid` dhe `esimId`, më shumë se 20 elemente në grup, ose një `limit` i pavlefshëm. |
+| `400` | `REFUND_INVALID_REASON` | `reason` nuk është një nga arsyet e mbështetura. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` është `OTHER` pa `notes` prej të paktën 10 karakteresh. |
+| `404` | `ESIM_NOT_FOUND` | Asnjë eSIM i llogarisë suaj nuk e ka atë `iccid` ose `esimId`. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Asnjë kërkesë nuk përputhet me `refundId`, `esimId` ose `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM-i ka tashmë një kërkesë të hapur. Trupi mban `refundId` e saj. |
+| `409` | `REFUND_INVALID_STATUS` | Mund të anulohet vetëm një kërkesë `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM-i nuk mund të rimbursohet. `reasons` rendit arsyet, për shembull `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Mbështetet vetëm `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Një dështim i përkohshëm. Provoni përsëri më vonë. |
+
+Edhe gabimet e autentifikimit në endpoint-et e rimbursimit mbajnë një `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` ose `API_KEY_USAGE_EXCEEDED`.
+
+## Gabimet e vauçerëve [#voucher-errors]
+
+Nga [Vauçerët](/esims/vouchers). Endpoint-et e vauçerëve aktivizohen për çdo token aksesi veç e veç, për partnerë të përzgjedhur.
+
+| HTTP | Mesazhi | Endpoint-et |
+| --- | --- | --- |
+| `400` | "packageId" is required | Krijoni vauçerë |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Krijoni vauçerë |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Krijoni vauçerë |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Listoni vauçerët |
+| `400` | "limit" must be greater than or equal to 1 | Listoni vauçerët |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Të gjitha endpoint-et e vauçerëve |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Të gjitha endpoint-et e vauçerëve |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Krijoni vauçerë |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Merrni, merrni sipas kodit, revokoni |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Krijoni vauçerë |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Revokoni |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Revokoni |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Të gjitha endpoint-et e vauçerëve |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Krijoni vauçerë |
+
+Mesazhet `400` në thonjëza janë gabime validimi, prandaj mbërrijnë në një fushë `error`. Një vauçer që i përket një partneri tjetër kthen `404`, jo `403`.
+
+## Gabimet e sigurimeve [#insurance-errors]
+
+Nga [Porositë e sigurimeve](/insurance/orders#errors), [policat](/insurance/policies#errors) dhe [paketat](/insurance/packages#errors). Sigurimi është i disponueshëm për udhëtarët që janë shtetas ose banorë të Arabisë Saudite.
+
+### Porositë [#orders]
+
+| HTTP | Mesazhi |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+Një ID porosie eSIM kthen `404` te endpoint-i i porosive të sigurimeve, edhe pse porosia ekziston.
+
+### Aplikimi dhe leximi i policave [#applying-and-reading-policies]
+
+| HTTP | Mesazhi |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Një policë që i përket një partneri tjetër kthen `404`, jo `403`.
+
+### Paketat [#packages]
+
+| HTTP | Mesazhi |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

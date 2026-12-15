@@ -32,8 +32,13 @@ const sitemap = await fetch(`${base}/sitemap.xml`).then((response) => {
   return response.text();
 });
 const sources = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => new URL(match[1]).pathname);
-// The Markdown copies hold the same links in Markdown form.
-const markdownSources = sources.map((p) => (p === '/' ? '/index.md' : `${p.replace(/\/$/, '')}.md`));
+// The Markdown copies hold the same links in Markdown form. They are English only: a translated page,
+// under its /<lang>/ prefix, has no .md copy.
+const languagePrefix = /^\/([a-z]{2,3}(?:-[A-Za-z]+)?)\//;
+const isLocalized = (p) => languagePrefix.test(p) && !/^\/(api|og)\//.test(p);
+const markdownSources = sources
+  .filter((p) => !isLocalized(p))
+  .map((p) => (p === '/' ? '/index.md' : `${p.replace(/\/$/, '')}.md`));
 
 const links = []; // { from, href }
 for (const from of sources) {

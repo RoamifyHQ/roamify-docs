@@ -1,0 +1,283 @@
+---
+title: "Přehled eSIM API"
+sidebarTitle: "Přehled"
+description: "Co Roamify eSIM API pokrývá a jak vypadá typická integrace: najděte balíček, objednejte, vygenerujte eSIM, sledujte spotřebu a dobíjejte."
+---
+
+eSIM API vám umožňuje prodávat cestovní eSIM z vlastního produktu. Procházíte katalog, nakupujete eSIM z předplaceného zůstatku, předáte každou eSIM zákazníkovi a dobijete ji, když potřebuje více dat. Tato stránka mapuje endpointy a provede vás typickou integrací. Kratší verzi zaměřenou na konkrétní úkol najdete v průvodci [Jak prodávat eSIM ve vaší aplikaci](/guides/sell-esims-in-your-app).
+
+## Co eSIM API pokrývá [#roamify-esim-overview]
+<Cards>
+<Card title="Země" href="/esims/countries">Seznam destinací a hodnot pro filtrování balíčků.</Card>
+<Card title="Balíčky" href="/esims/packages">Procházejte katalog a vyberte balíček k prodeji.</Card>
+<Card title="Objednávky" href="/esims/orders">Nakupujte eSIM a dobití a dohledávejte své objednávky.</Card>
+<Card title="eSIM" href="/esims/esims">Generujte profily eSIM, vyhledávejte eSIM a kontrolujte spotřebu.</Card>
+<Card title="Postup dobití" href="/esims/topup-flow">Přidejte data k eSIM, kterou zákazník již má.</Card>
+<Card title="eSIMs Link" href="/esims/esims-link">Poskytněte zákazníkovi hostovanou stránku pro instalaci eSIM.</Card>
+<Card title="Události eSIM" href="/esims/events">Zobrazte historii životního cyklu eSIM.</Card>
+<Card title="Refundace" href="/esims/refunds">Žádejte o refundaci zakoupených eSIM.</Card>
+<Card title="Vouchery" href="/esims/vouchers">Vytvářejte uplatnitelné kódy eSIM. Pouze pro vybrané partnery.</Card>
+<Card title="Kompatibilní zařízení" href="/esims/compatible-devices">Ověřte, která zařízení podporují eSIM.</Card>
+<Card title="Zůstatek" href="/esims/balance">Zkontrolujte prostředky, ze kterých se hradí vaše objednávky.</Card>
+</Cards>
+
+## Postup integrace [#recommended-steps-to-use-esim-api]
+Každý požadavek směřuje do jednoho ze dvou prostředí. Vyvíjejte a testujte proti vývojovému prostředí a pro produkci pak přepněte hostitele:
+
+| Prostředí | Základní URL |
+| --- | --- |
+| Vývojové | `https://api-dev.getroamify.com` |
+| Produkční | `https://api.getroamify.com` |
+
+### Jak volání navazují [#step-0-flow-diagram]
+```mermaid
+sequenceDiagram
+    participant App as Vaše aplikace
+    participant API as Roamify API
+    participant C as Zákazník
+    App->>API: GET /api/esim/packages
+    API-->>App: Balíčky, každý s packageId
+    App->>API: POST /api/esim/order
+    API-->>App: Objednávka s esimId pro každou eSIM
+    App->>API: POST /api/esim/apply
+    API-->>App: Profil eSIM s ICCID a QR kódem
+    App->>C: QR kód nebo instalační odkaz
+    Note over C: Nainstaluje eSIM a cestuje
+    App->>API: GET /api/esim/usage?iccid=...
+    API-->>App: Spotřebovaná a zbývající data
+    App->>API: GET /api/esim/topup/packages?iccid=...
+    API-->>App: Kompatibilní balíčky pro dobití
+    App->>API: POST /api/esim/order/topup
+    API-->>App: Objednávka dobití
+```
+
+Následující kroky jdou ve stejném pořadí. Každý odkazuje na referenční stránku se všemi poli a chybami.
+
+### 1. Získejte přístupový token [#step-1-authentication]
+Zkopírujte svůj přístupový token z [Roamify Partner Portal](https://partner.getroamify.com/sign-in), kde se nazývá API Key. Pokud účet nemáte, [zaregistrujte se](https://partner.getroamify.com/sign-up) nebo kontaktujte [support@getroamify.com](mailto:support@getroamify.com).
+
+Token posílejte jako Bearer token v hlavičce `Authorization` každého požadavku. Příklady na této stránce ho čtou z proměnné prostředí `ROAMIFY_API_KEY`. Viz [Ověření](/authentication).
+
+### 2. Najděte balíček [#step-2-get-esim-packages]
+Zavolejte `GET /api/esim/packages`, procházejte katalog a uložte si `packageId` balíčku, který zákazník vybere.
+
+- Výsledky jsou stránkované. Předávejte `page` a `pageSize` a žádejte o další stránky, dokud je `pagination.hasNextPage` rovno `true`.
+- Chcete-li filtrovat podle destinace, nejprve zavolejte [`GET /api/esim/countries`](/esims/countries). Jeho hodnotu `name` předejte jako `country`, nebo hodnotu `code` jako `countryCode`.
+- Filtrovat můžete také podle `geography`, `days`, `gbs` a `isUnlimited`.
+
+#### Ukázkový požadavek [#usage---how-to-get-esim-packages]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/packages?countryCode=US&page=1&pageSize=50' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/packages', {
+    params: { countryCode: 'US', page: 1, pageSize: 50 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Úplná reference: [Balíčky](/esims/packages).
+
+### 3. Zkontrolujte zůstatek [#step-8-get-balance]
+Objednávky se hradí z předplaceného zůstatku vašeho účtu a objednávka selže s kódem `409`, pokud ji zůstatek nepokryje. Před velkými objednávkami zavolejte `GET /api/balance`, nebo se přihlaste k odběru [webhooku zůstatku partnera](/webhooks/types/partner-balance).
+
+#### Ukázkový požadavek [#usage---how-to-check-your-balance]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/balance' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/balance', {
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Úplná reference: [Zůstatek](/esims/balance).
+
+### 4. Zadejte objednávku [#step-3-submit-an-esim-order]
+Zavolejte `POST /api/esim/order` s polem `items` obsahujícím `packageId` a `quantity`. Přidejte vlastní `referenceId`: musí být jedinečné a umožní vám po vypršení časového limitu objednávku znovu najít, místo abyste nakoupili dvakrát. Odpověď obsahuje `esimId` pro každou eSIM.
+
+Chcete-li objednat a vygenerovat eSIM v jednom volání, použijte místo toho [okamžitou objednávku](/esims/orders#create-instant-esim-order) a krok 5 přeskočte.
+
+#### Ukázkový požadavek [#usage---how-to-create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Úplná reference: [Objednávky](/esims/orders).
+
+### 5. Vygenerujte profil eSIM [#step-4-generate-esim]
+Zavolejte `POST /api/esim/apply` a z objednané eSIM vytvořte profil, který si zákazník může nainstalovat. Pošlete právě jeden z těchto parametrů:
+
+- `esimId` z odpovědi objednávky, chcete-li vygenerovat jednu eSIM.
+- `referenceId` vaší objednávky, chcete-li vygenerovat všechny eSIM v této objednávce.
+
+Odpověď obsahuje `iccid` eSIM, její QR kód a aktivační kód LPA. Předejte je zákazníkovi, nebo pro něj vytvořte [eSIMs Link](/esims/esims-link).
+
+<Callout type="warn">
+Pokud má balíček `requirements.travelDate` nastaveno na `true`, musíte poslat také `startDate`, první den cesty, ve formátu `YYYY-MM-DD` (například `2026-07-01`). Viz [Vygenerování profilu eSIM](/esims/esims#generate-esim-profile).
+</Callout>
+
+#### Ukázkový požadavek [#usage---how-to-generate-an-esim-profile]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/apply',
+    { esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Úplná reference: [eSIM](/esims/esims#generate-esim-profile).
+
+### 6. Sledujte spotřebu [#step-5-get-esim-usage]
+Zavolejte `GET /api/esim/usage` s `iccid` eSIM a zjistěte, kolik dat zákazník spotřeboval. U balíčků, kde je `withUsageCheck` nastaveno na `false`, není spotřeba k dispozici. Chcete-li místo opakovaného dotazování dostávat upozornění, přihlaste se k odběru [webhooku spotřeby eSIM](/webhooks/types/esim-usage).
+
+#### Ukázkový požadavek [#usage---how-to-check-esim-usage]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/usage', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Úplná reference: [eSIM](/esims/esims#get-esim-usage).
+
+### 7. Najděte kompatibilní dobití [#step-6-get-compatible-top-up-packages-for-an-esim]
+Když zákazník potřebuje více dat, zavolejte `GET /api/esim/topup/packages` s `iccid` eSIM. Vrací pouze balíčky, které lze k dané eSIM přidat. Dobít lze pouze eSIM, které mají `withTopUp` nastaveno na `true`.
+
+| Parametr dotazu | Typ | Povinný | Popis |
+| --- | --- | --- | --- |
+| `iccid` | string | Ano | ICCID eSIM. |
+| `days` | number | Ne | Pouze balíčky s platností přesně tolik dní. |
+| `gbs` | number | Ne | Pouze balíčky s přesně tímto objemem dat v GB. |
+| `isUnlimited` | boolean | Ne | Pošlete `true`, chcete-li vrátit pouze balíčky s neomezenými daty. |
+| `packageId` | string | Ne | Pouze balíček s tímto ID. |
+
+#### Ukázkový požadavek [#usage---fetch-compatible-top-ups]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/topup/packages', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+[Postup dobití](/esims/topup-flow) popisuje rozhodovací body a chyby od začátku do konce.
+
+### 8. Dobijte eSIM [#step-7-top-up-an-esim]
+Zavolejte `POST /api/esim/order/topup` s `iccid` a `packageId` kompatibilního dobití. Stejně jako u každé objednávky přidejte jedinečné `referenceId`.
+
+#### Ukázkový požadavek [#usage---how-to-create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Úplná reference: [Objednávky](/esims/orders#create-top-up-order).
+
+## Další kroky [#the-end]
+- Nahraďte opakované dotazování [webhooky](/webhooks/overview) pro změny stavu eSIM, spotřeby a zůstatku.
+- Před spuštěním do provozu si přečtěte [Opakování požadavků a idempotence](/guides/retries-and-idempotency).
+- Jakoukoli chybovou zprávu vyhledejte v [Chybách API](/errors).
+
+Máte otázky? Kontaktujte [support@getroamify.com](mailto:support@getroamify.com).

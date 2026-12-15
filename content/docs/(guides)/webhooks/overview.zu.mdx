@@ -1,0 +1,153 @@
+---
+title: "Uhlolojikelele lwama-webhook"
+sidebarTitle: "Uhlolojikelele"
+description: "Thola izaziso zemicimbi ye-Roamify zokusetshenziswa kwe-eSIM, izinguquko zesimo se-eSIM, ibhalansi yozakwethu, ama-oda e-affiliate nezimbuyiselo zemali."
+---
+
+Ama-webhook avumela i-Roamify ukuthi yazise uhlelo lwakho uma kukhona okwenzekayo, ukuze ungadingi ukuhlala ubuza i-API. I-Roamify ithumela i-HTTPS `POST` ene-payload ye-JSON esayiniwe ku-URL ye-webhook oyisetha ku-dashboard ye-Roamify. Funda leli khasi ukuze ufunde ukuthi ukulethwa kusebenza kanjani nalokho i-endpoint yakho okufanele ikwenze. Umcimbi ngamunye unekhasi lawo ngaphansi kwe-Izinhlobo.
+
+## Imicimbi [#events]
+
+Yonke i-payload ine-`event_category` ne-`event_type`. Hlela umzila ngakho kokubili.
+
+| Umcimbi | `event_category` | `event_type` | Kuthunyelwa uma |
+| --- | --- | --- | --- |
+| [Isimo se-eSIM](/webhooks/types/esim-status) | `esim` | `status` | Isimo se-eSIM sishintsha, isibonelo uma ifakwa noma yenziwa isebenze. |
+| [Ukusetshenziswa kwe-eSIM](/webhooks/types/esim-usage) | `esim` | `usage` | Njalo emahoreni angu-4 ku-eSIM ngayinye esebenzayo, nalapho ukusetshenziswa kwedatha kufika ku-25%, 50%, 75%, 90% no-100%. |
+| [Ibhalansi yozakwethu](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | Ibhalansi yakho iyancipha, umsebenzi wokwenziwe udlula ibhalansi yakho, noma wengeza izimali. |
+| [Ama-oda e-affiliate](/webhooks/types/affiliate-orders) | `affiliate` | `order` | I-oda lenziwa ngezixhumanisi zakho ze-affiliate. |
+| [Imbuyiselo yemali](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | Ukwesekwa kwe-Roamify kunquma ngesinye sezicelo zakho zembuyiselo yemali. |
+
+Sengeza imicimbi ngokuhamba kwesikhathi. Vuma futhi unganaki noma iyiphi i-`event_category` noma i-`event_type` isiphathi sakho esingayazi, kunokuba uyenqabe.
+
+## Ukulethwa kusebenza kanjani [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as Your webhook endpoint
+    participant W as Your background worker
+    Note over R: An event occurs
+    R->>E: POST JSON payload with X-Roamify-Signature header
+    E->>E: Recompute the HMAC-SHA256 of the raw body and compare
+    alt Signature matches
+        E->>W: Queue the event
+        E-->>R: 200 OK within 3 seconds
+        W->>W: Handle it by event_category and event_type
+    else Signature does not match
+        E-->>R: 401 and discard the request
+    end
+```
+
+Uma i-endpoint yakho ingaphenduli kungakapheli amasekhondi angu-3, i-Roamify izama futhi i-webhook kuze kube izikhathi ezi-3 ngezikhathi ezikhulayo. I-[Ukuqinisekisa](/webhooks/verification) ichaza ngokuningiliziwe ukuhlolwa kwesiginesha nemizamo ephindiwe.
+
+## Izimfuneko eziyimpoqo [#mandatory-requirements]
+
+I-endpoint yakho ye-webhook kumele:
+
+- **Isebenzise i-HTTPS** enesitifiketi se-SSL esivumelekile.
+- **Iqinisekise isiginesha.** Isicelo ngasinye siphethe i-header ethi `X-Roamify-Signature`: i-HMAC-SHA256 ebhalwe nge-hex yomzimba wesicelo ongacutshungulwanga, ebalwe ngokhiye wakho oyimfihlo we-webhook. Yibale futhi bese wenqaba isicelo uma ingafani.
+- **Iphendule ngokushesha.** Buyisa u-`200 OK` kungakapheli amasekhondi angu-3, ngaphambi kwanoma yikuphi ukucubungula okuhamba kancane.
+
+## Isibonelo sesiphathi [#sample-webhook-flow]
+
+Lezi ziphathi ezincane ziqinisekisa isiginesha, zivume isicelo futhi zishiye umsebenzi wangempela kumsebenzi owenziwa ngemuva. Funda umzimba njengama-byte angacutshungulwanga. Uma uhlaziya i-JSON bese uyibhala futhi, ama-byte angashintsha futhi isiginesha ngeke ifane.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## Izindlela ezinconyiwe [#recommended-practices]
+
+- **Vuma kuqala, ucubungule kamuva.** Faka umcimbi emugqeni bese ubuyisa u-`200 OK` ngokushesha. Yenza ukubhalwa kwedathabheyisi nezingcingo eziya kwamanye amasevisi kumsebenzi owenziwa ngemuva.
+- **Lindela ukuphindwa.** Ukulethwa okuzanywe futhi kufika ne-payload efanayo, ngakho yenza ukucubungula kwakho kube yi-idempotent. Imicimbi yezimbuyiselo zemali iphethe i-[`event_id`](/webhooks/types/refund#handling-duplicates) ongayisebenzisa ukulahla okuphindiwe.
+- **Loga sonke isicelo** nempendulo yakho kuso, ukuze ukwazi ukuxazulula ukulethwa okwehlulekile noma okwenqatshiwe.
+- **Singatha amaphutha kumsebenzi owenziwa ngemuva.** Bamba, loga futhi uxwayise ngokwehluleka kokucubungula lapho, esikhundleni sokwenza isicelo se-webhook sehluleke.
+- **Hlola izimo ezingavamile:** isiginesha engalungile, i-`event_type` engaziwa, isevisi elandelayo ehamba kancane nomcimbi ofanayo olethwe kabili.
+- **Gcina imfihlo iyimfihlo.** Gcina ukhiye wakho oyimfihlo we-webhook ngaphandle kwekhodi yakho, isibonelo kokuguquguqukayo kwendawo yokusebenza, futhi ungalokothi uyiloge.

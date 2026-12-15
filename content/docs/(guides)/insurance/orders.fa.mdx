@@ -1,0 +1,344 @@
+---
+title: "سفارش‌های بیمه"
+sidebarTitle: "سفارش‌ها"
+description: "یک سفارش بیمه ثبت کنید تا بیمه‌نامه‌ها در برابر موجودی partner شما رزرو شوند، سپس یک سفارش را بیابید یا سفارش‌های بیمه خود را فهرست کنید."
+---
+
+از این endpointها برای خرید بیمه و یافتن آنچه خریده‌اید استفاده کنید. یک سفارش بیمه‌نامه‌ها را رزرو می‌کند و هزینه را از موجودی partner شما کسر می‌کند. سپس هر بیمه‌نامه رزروشده را در صفحه [بیمه‌نامه‌ها](/insurance/policies) برای یک مسافر مشخص صادر می‌کنید.
+
+<Callout type="idea">
+این درخواست‌ها را به‌صورت زنده و با توکن دسترسی خود در مرجع API امتحان کنید:
+
+- [ایجاد سفارش بیمه](/api-reference/insurance/create-insurance-order/)
+- [دریافت سفارش بیمه](/api-reference/insurance/get-insurance-order/)
+- [دریافت سفارش‌های بیمه](/api-reference/insurance/list-insurance-orders/)
+</Callout>
+
+<Callout type="warn">
+**شرایط واجد بودن: فقط شهروندان و ساکنان عربستان سعودی.** بسته‌های بیمه را فقط می‌توانید به مسافرانی بفروشید که شهروند یا ساکن عربستان سعودی هستند.
+</Callout>
+
+## نحوه کار سفارش بیمه [#how-an-insurance-order-works]
+
+سفارش و صدور دو مرحله جداگانه‌اند. سفارش به ازای هر واحد `quantity` یک بیمه‌نامه رزرو می‌کند و برای هر کدام یک `policyId` برمی‌گرداند. تا زمانی که اطلاعات مسافر را برای آن `policyId` ارسال نکنید، چیزی صادر نمی‌شود.
+
+```mermaid
+sequenceDiagram
+    participant App as برنامه شما
+    participant R as Roamify
+    App->>R: POST /api/insurance/order
+    Note over R: کسر هزینه از موجودی partner و رزرو یک بیمه‌نامه برای هر واحد
+    R-->>App: سفارش با یک policyId برای هر بیمه‌نامه رزروشده
+    loop برای هر policyId
+        App->>R: POST /api/insurance/apply با اطلاعات مسافر
+        R-->>App: بیمه‌نامه صادرشده با پیوند سند بیمه‌نامه
+    end
+```
+
+## ایجاد سفارش بیمه [#create-insurance-order]
+
+یک یا چند بیمه‌نامه را رزرو کنید و هزینه آن‌ها را از موجودی partner خود پرداخت کنید.
+
+`POST /api/insurance/order`
+
+**احراز هویت:** توکن دسترسی در هدر `Authorization: Bearer`. [احراز هویت](/authentication) را ببینید.
+
+### پارامترها [#parameters]
+
+یک body از نوع JSON ارسال کنید.
+
+| نام | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `items` | object[] | بله | بسته‌هایی که سفارش داده می‌شوند. دست‌کم یک مورد. |
+| `items[].packageId` | string | بله | شناسه بسته از [`GET /api/insurance/packages`](/insurance/packages#get-insurance-packages). باید با `insurance-` شروع شود. |
+| `items[].quantity` | integer | بله | تعداد بیمه‌نامه‌هایی که برای این بسته رزرو می‌شوند. دست‌کم `1`. |
+| `referenceId` | string | خیر | شناسه مرجع خود شما برای سفارش. باید در میان همه سفارش‌های شما، از جمله سفارش‌های eSIM، یکتا باشد. |
+
+محدودیت‌ها:
+
+- مجموع `quantity` همه موارد در یک سفارش نمی‌تواند از `5` بیشتر شود.
+- هر `packageId` باید با `insurance-` شروع شود. بسته‌های eSIM را به‌جای آن با `POST /api/esim/order` سفارش دهید. عکس آن نیز صادق است: endpointهای سفارش eSIM بسته‌های بیمه را رد می‌کنند.
+
+<Callout type="info">
+با هر سفارش یک `referenceId` ارسال کنید. استفاده مجدد از آن `409` برمی‌گرداند، بنابراین درخواست تکراری به‌جای ایجاد سفارش دوم رد می‌شود. اگر درخواستی با timeout مواجه شد، پیش از ارسال دوباره، سفارش را با `referenceId` آن جست‌وجو کنید. [تلاش مجدد و idempotency](/guides/retries-and-idempotency) را ببینید.
+</Callout>
+
+### نمونه درخواست [#usage---create-an-insurance-order]
+
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/insurance/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+        {
+            "packageId": "insurance-saudi-arabia-individual-7days",
+            "quantity": 1
+        }
+    ],
+    "referenceId": "ref-123456"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'insurance-saudi-arabia-individual-7days',
+            quantity: 1
+        }
+    ],
+    referenceId: 'ref-123456'
+}, {
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### نمونه پاسخ [#sample-response]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### فیلدهای پاسخ [#response-fields]
+
+هر سه endpoint این صفحه سفارش‌ها را با این ساختار برمی‌گردانند.
+
+| فیلد | نوع | توضیحات |
+| --- | --- | --- |
+| `id` | string | شناسه سفارش. |
+| `referenceId` | string | شناسه مرجعی که ارسال کرده‌اید، یا رشته خالی. |
+| `orderType` | string | نحوه ثبت سفارش. برای سفارش‌هایی که از طریق این endpoint ایجاد شده‌اند همیشه `api` است. |
+| `status` | string | وضعیت سفارش، برای مثال `COMPLETED`. |
+| `total` | number | مبلغ کل کسرشده برای سفارش. |
+| `currency` | string | ارز `total`. |
+| `createdAt` | number | Unix timestamp زمان ایجاد سفارش. |
+| `updatedAt` | number | Unix timestamp آخرین به‌روزرسانی سفارش. |
+| `items` | object[] | یک مورد برای هر بیمه‌نامه رزروشده. |
+| `items[].policyId` | string | شناسه بیمه‌نامه رزروشده. آن را به [`POST /api/insurance/apply`](/insurance/policies#apply-insurance) ارسال کنید. |
+| `items[].packageId` | string | شناسه بسته سفارش‌داده‌شده. |
+| `items[].package` | string | نام نمایشی بسته. |
+| `items[].type` | string | نوع سرویس. همیشه `insurance`. |
+| `items[].price` | number | قیمت بسته. |
+| `items[].currency` | string | ارز `price`. همیشه `USD`. |
+| `items[].createdAt` | number | Unix timestamp زمان ایجاد سفارش. |
+| `items[].updatedAt` | number | Unix timestamp آخرین به‌روزرسانی سفارش. |
+
+<Callout type="info">
+`items` به ازای هر بیمه‌نامه یک مورد دارد، نه به ازای هر بسته. `quantity` برابر `2` دو مورد با `packageId` یکسان می‌دهد که هر کدام `policyId` خاص خود را دارد. هر کدام را جداگانه صادر کنید.
+</Callout>
+
+### خطاها [#errors]
+
+| وضعیت HTTP | پیام |
+| --- | --- |
+| `400` | یک پیام اعتبارسنجی درخواست در فیلد `error`، برای مثال `"items" is required` یا `"quantity" must be greater than or equal to 1` |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+خطاهای احراز هویت (`401`، `403`) در [خطاهای API](/errors#authentication-errors) فهرست شده‌اند.
+
+## دریافت سفارش بیمه [#get-insurance-order]
+
+یک سفارش بیمه را با شناسه آن یا با `referenceId` خود دریافت کنید، برای مثال برای بازیابی مقادیر `policyId` پس از timeout.
+
+`GET /api/insurance/order`
+
+**احراز هویت:** توکن دسترسی در هدر `Authorization: Bearer`. [احراز هویت](/authentication) را ببینید.
+
+### پارامترها [#parameters-1]
+
+دقیقاً یکی از این پارامترهای query را ارسال کنید. ارسال هر دو، یا هیچ‌کدام، `400` برمی‌گرداند.
+
+| نام | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `orderId` | string | یکی از این دو | شناسه سفارشی که هنگام ایجاد سفارش برگردانده شد. |
+| `referenceId` | string | یکی از این دو | `referenceId` که هنگام ایجاد سفارش ارسال کرده‌اید. |
+
+### نمونه درخواست [#usage---fetch-an-insurance-order]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/order?orderId=67bbabb7-e893-410a-b0a8-4fa62d347b6c' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/order', {
+    params: { orderId: '67bbabb7-e893-410a-b0a8-4fa62d347b6c' },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### نمونه پاسخ [#sample-response-1]
+
+فیلدها همان فیلدهای [فیلدهای پاسخ](#response-fields) هستند.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"referenceId": "ref-123456",
+		"orderType": "api",
+		"status": "COMPLETED",
+		"total": 12,
+		"currency": "USD",
+		"createdAt": 1731837535,
+		"updatedAt": 1731837539,
+		"items": [
+			{
+				"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"packageId": "insurance-saudi-arabia-individual-7days",
+				"package": "Individual - 7 Days",
+				"type": "insurance",
+				"price": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539
+			}
+		]
+	}
+}
+```
+
+### خطاها [#errors-1]
+
+| وضعیت HTTP | پیام |
+| --- | --- |
+| `400` | یک پیام اعتبارسنجی درخواست در فیلد `error`، برای مثال وقتی هم `orderId` و هم `referenceId` را ارسال می‌کنید |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+
+<Callout type="info">
+این endpoint فقط سفارش‌های بیمه را پیدا می‌کند. شناسه سفارش eSIM در اینجا `404` برمی‌گرداند، حتی اگر آن سفارش وجود داشته باشد. برای سفارش‌های eSIM از `GET /api/esim/order` استفاده کنید.
+</Callout>
+
+## دریافت سفارش‌های بیمه [#get-insurance-orders]
+
+سفارش‌های بیمه خود را، از جدیدترین، فهرست کنید.
+
+`GET /api/insurance/orders`
+
+**احراز هویت:** توکن دسترسی در هدر `Authorization: Bearer`. [احراز هویت](/authentication) را ببینید.
+
+### پارامترها [#parameters-2]
+
+همه پارامترها پارامترهای query اختیاری هستند.
+
+| نام | نوع | الزامی | توضیحات |
+| --- | --- | --- | --- |
+| `status` | string | خیر | فقط سفارش‌هایی با این وضعیت را برمی‌گرداند، برای مثال `COMPLETED`. تطبیق دقیق و حساس به بزرگی و کوچکی حروف است. |
+| `limit` | number | خیر | حداکثر تعداد سفارش‌هایی که برگردانده می‌شوند. مقدار پیش‌فرض `50`. |
+
+سفارش‌ها بر اساس `createdAt`، از جدیدترین، مرتب می‌شوند. این فهرست فقط سفارش‌هایی را شامل می‌شود که از طریق API ثبت کرده‌اید.
+
+### نمونه درخواست [#usage---fetch-a-list-of-insurance-orders]
+
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/insurance/orders?status=COMPLETED&limit=10' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/orders', {
+    params: { status: 'COMPLETED', limit: 10 },
+    headers: {
+        Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}`
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error.response?.data ?? error);
+});
+```
+
+### نمونه پاسخ [#sample-response-2]
+
+`data.orders` فهرستی از سفارش‌ها با فیلدهای [فیلدهای پاسخ](#response-fields) است. وقتی هیچ موردی مطابقت نداشته باشد، یک آرایه خالی است.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"orders": [
+			{
+				"id": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"referenceId": "ref-123456",
+				"orderType": "api",
+				"status": "COMPLETED",
+				"total": 12,
+				"currency": "USD",
+				"createdAt": 1731837535,
+				"updatedAt": 1731837539,
+				"items": [
+					{
+						"policyId": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+						"packageId": "insurance-saudi-arabia-individual-7days",
+						"package": "Individual - 7 Days",
+						"type": "insurance",
+						"price": 12,
+						"currency": "USD",
+						"createdAt": 1731837535,
+						"updatedAt": 1731837539
+					}
+				]
+			}
+		]
+	}
+}
+```

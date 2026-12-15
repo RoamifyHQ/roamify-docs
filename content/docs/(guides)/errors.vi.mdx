@@ -1,0 +1,153 @@
+---
+title: "Lỗi API"
+description: "Các lỗi của Roamify API theo mã trạng thái HTTP và mô-đun: định dạng response, lỗi xác thực, lỗi đơn hàng eSIM, hoàn tiền, voucher và bảo hiểm, và những lỗi nên thử lại."
+---
+
+Trang này tổng hợp các lỗi của Roamify API tại một nơi, nhóm theo mô-đun. Hãy dùng trang này để tra cứu lỗi bạn nhận được và quyết định bước tiếp theo. Trang của mỗi mô-đun cũng liệt kê các lỗi bên cạnh các endpoint của mô-đun đó.
+
+## Đọc một lỗi [#reading-an-error]
+
+Mọi lỗi đều có mã trạng thái HTTP trong khoảng `4xx` hoặc `5xx`. Hãy phân nhánh xử lý theo mã trạng thái trước và coi thông báo là văn bản dành cho người đọc. Body có một trong ba dạng:
+
+| Dạng | Khi nào | Ví dụ |
+| --- | --- | --- |
+| `{ "message": "...", "status": "failed" }` | Hầu hết các lỗi. | `{ "message": "Order not found, please make sure your have provided the correct orderId or referenceId", "status": "failed" }` |
+| `{ "message": "...", "status": "failed", "code": "..." }` | Mọi lỗi trên các [endpoint hoàn tiền](/esims/refunds#errors). Phân nhánh theo `code`. | `{ "message": "Invalid refund reason, please provide one of the supported refund reasons", "status": "failed", "code": "REFUND_INVALID_REASON" }` |
+| `{ "error": "..." }` | Một tham số query hoặc trường body không vượt qua bước xác thực dữ liệu trước khi endpoint chạy (`400`), hoặc một lỗi máy chủ không mong đợi (`500`). | `{ "error": "\"packageId\" is required" }` |
+
+Các thông báo trong những bảng bên dưới được trích nguyên văn như API gửi, kể cả lỗi chính tả.
+
+## Những lỗi nên thử lại [#which-errors-to-retry]
+
+| HTTP | Ý nghĩa | Cách xử lý |
+| --- | --- | --- |
+| `400`, `404`, `422` | Bản thân request có vấn đề. | Sửa request. Gửi lại mà không thay đổi sẽ trả về cùng lỗi. |
+| `401`, `403` | Token bị thiếu, không hợp lệ hoặc không được phép thực hiện thao tác này. | Sửa token hoặc đề nghị bộ phận hỗ trợ bật tính năng. Xem [Lỗi xác thực](#authentication-errors). |
+| `409` | Tài nguyên đang ở trạng thái xung đột với request, ví dụ một `referenceId` đã được dùng. | Đọc thông báo trước khi thử lại. Mã này thường có nghĩa là một lần thử trước đó đã thành công. |
+| `429` | Bạn đã chạm giới hạn sử dụng hoặc giới hạn tần suất. | Chờ, sau đó thử lại với backoff. |
+| `500`, `503` | Lỗi tạm thời phía Roamify. | Thử lại với backoff, và liên hệ bộ phận hỗ trợ nếu lỗi vẫn tiếp diễn. |
+| `502` | Chỉ có trên `POST /api/insurance/apply`: việc phát hành hợp đồng bảo hiểm thất bại. | Thông báo cho biết nên thử lại sau hay kiểm tra lại thông tin khách du lịch. Hãy kiểm tra hợp đồng trước khi thử lại. |
+
+Thử lại một request tạo mới có thể tạo ra hai bản. Hãy đọc [Thử lại và tính idempotent](/guides/retries-and-idempotency) trước khi thử lại một đơn hàng, một lô voucher hoặc một hợp đồng bảo hiểm.
+
+## Lỗi xác thực [#authentication-errors]
+
+Các lỗi này có thể đến từ bất kỳ endpoint nào cần xác thực. Xem [Xác thực](/authentication#response-and-error-handling).
+
+| HTTP | Thông báo | Cách xử lý |
+| --- | --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Gửi `Authorization: Bearer <token>`. Header bị thiếu hoặc sai định dạng, hoặc token đã bị vô hiệu hóa. |
+| `404` | API key not found, please make sure you have provided a valid API key | Token không được nhận dạng. Kiểm tra lỗi gõ và dùng token hiện tại: token đã bị xoay vòng sẽ ngừng hoạt động ngay lập tức. |
+| `403` | API key does not have permission to access this resource, please make sure your API key has the correct permissions | Token hợp lệ nhưng không được phép dùng endpoint này. Liên hệ bộ phận hỗ trợ nếu token cần có quyền này. |
+| `429` | API key usage exceeded or rate limited, please try again later | Chờ, sau đó thử lại với backoff. |
+
+## Lỗi đơn hàng eSIM [#esim-order-errors]
+
+Từ [Đơn hàng](/esims/orders): `POST /api/esim/order`, `POST /api/esim/order/instant`, `POST /api/esim/order/topup` và `GET /api/esim/order`.
+
+| HTTP | Thông báo |
+| --- | --- |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Insurance packages cannot be ordered through the eSIM endpoints. Use POST /insurance/order for any packageId starting with 'insurance-' |
+| `400` | This eSIM requires a travel start date. Please provide startDate in the format YYYY-MM-DD (e.g. 2025-06-01) |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+
+Lỗi ngày khởi hành đến từ đơn hàng tức thì, vốn không nhận `startDate`. Tại thời điểm đó đơn hàng đã được tạo, vì vậy response còn mang theo một object `recovery` chứa `orderId`, `referenceId` và một gợi ý. Hãy tạo eSIM bằng [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) với `startDate` thay vì đặt hàng lại.
+
+## Lỗi hoàn tiền [#refund-errors]
+
+Từ [Hoàn tiền](/esims/refunds#errors). Phân nhánh theo `code`.
+
+| HTTP | `code` | Ý nghĩa |
+| --- | --- | --- |
+| `400` | `INVALID_PARAMETER` | Một tham số bị thiếu hoặc không hợp lệ. Ví dụ gửi cả hai hoặc không gửi `iccid` và `esimId`, quá 20 phần tử trong request hàng loạt, hoặc `limit` không hợp lệ. |
+| `400` | `REFUND_INVALID_REASON` | `reason` không thuộc các lý do được hỗ trợ. |
+| `400` | `REFUND_NOTES_REQUIRED` | `reason` là `OTHER` nhưng không có `notes` dài ít nhất 10 ký tự. |
+| `404` | `ESIM_NOT_FOUND` | Không có eSIM nào trong tài khoản của bạn có `iccid` hoặc `esimId` đó. |
+| `404` | `REFUND_REQUEST_NOT_FOUND` | Không có yêu cầu nào khớp với `refundId`, `esimId` hoặc `iccid`. |
+| `409` | `REFUND_REQUEST_ALREADY_EXISTS` | eSIM đã có một yêu cầu đang mở. Body chứa `refundId` của yêu cầu đó. |
+| `409` | `REFUND_INVALID_STATUS` | Chỉ có thể hủy yêu cầu ở trạng thái `PENDING`. |
+| `422` | `REFUND_NOT_ELIGIBLE` | eSIM không thể được hoàn tiền. `reasons` liệt kê lý do, ví dụ `ESIM_ALREADY_REFUNDED`. |
+| `422` | `REFUND_PRODUCT_TYPE_NOT_SUPPORTED` | Chỉ hỗ trợ `esim`. |
+| `500` | `REFUND_CREATE_FAILED`, `REFUND_GET_FAILED`, `REFUND_CANCEL_FAILED`, `REFUND_SERVICE_NOT_CONFIGURED` | Lỗi tạm thời. Hãy thử lại sau. |
+
+Lỗi xác thực trên các endpoint hoàn tiền cũng mang `code`: `UNAUTHORIZED`, `API_KEY_NOT_FOUND`, `API_KEY_FORBIDDEN` hoặc `API_KEY_USAGE_EXCEEDED`.
+
+## Lỗi voucher [#voucher-errors]
+
+Từ [Voucher](/esims/vouchers). Các endpoint voucher được bật theo từng access token cho một số đối tác.
+
+| HTTP | Thông báo | Endpoint |
+| --- | --- | --- |
+| `400` | "packageId" is required | Tạo voucher |
+| `400` | "quantity" must be a number, must be greater than or equal to 1, or must be less than or equal to 10 | Tạo voucher |
+| `400` | Invalid quantity, please provide a whole number of at least 1 | Tạo voucher |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] | Liệt kê voucher |
+| `400` | "limit" must be greater than or equal to 1 | Liệt kê voucher |
+| `401` | Unauthorized, please make sure your have provided the correct api key | Tất cả endpoint voucher |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled | Tất cả endpoint voucher |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account | Tạo voucher |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code | Lấy, lấy theo mã, thu hồi |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId | Tạo voucher |
+| `409` | Voucher has already been redeemed and can no longer be revoked | Thu hồi |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active | Thu hồi |
+| `500` | Failed to create, get or revoke vouchers, please try again later | Tất cả endpoint voucher |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support | Tạo voucher |
+
+Các thông báo `400` có dấu ngoặc kép là lỗi xác thực dữ liệu, vì vậy chúng nằm trong trường `error`. Một voucher thuộc về đối tác khác sẽ trả về `404`, không phải `403`.
+
+## Lỗi bảo hiểm [#insurance-errors]
+
+Từ [Đơn hàng bảo hiểm](/insurance/orders#errors), [hợp đồng bảo hiểm](/insurance/policies#errors) và [gói](/insurance/packages#errors). Bảo hiểm dành cho khách du lịch là công dân hoặc cư dân của Saudi Arabia.
+
+### Đơn hàng [#orders]
+
+| HTTP | Thông báo |
+| --- | --- |
+| `400` | Only insurance packages can be ordered through this endpoint. Every packageId must start with 'insurance-'; use POST /esim/order for eSIM packages |
+| `400` | Invalid quantity, please make sure your have provided the correct quantity |
+| `400` | Exceed maximum total quantity of 5, please make sure your have provided the correct quantity and the quantity does not exceed the maximum allowed quantity 5 |
+| `400` | Missing required fields, please provide all required fields according to the documentation |
+| `404` | Order not found, please make sure your have provided the correct orderId or referenceId |
+| `409` | Order with the same referenceId already exists, please make sure your have provided a unique referenceId |
+| `409` | Insufficient partner balance, please recharge it first before placing order |
+
+ID của đơn hàng eSIM sẽ trả về `404` trên endpoint đơn hàng bảo hiểm, dù đơn hàng đó tồn tại.
+
+### Phát hành và đọc hợp đồng bảo hiểm [#applying-and-reading-policies]
+
+| HTTP | Thông báo |
+| --- | --- |
+| `400` | This insurance package requires idNumber, please provide insurer.idNumber |
+| `400` | This insurance package requires passportNumber, please provide insurer.passportNumber |
+| `400` | This insurance package requires dateOfBirth, please provide insurer.dateOfBirth in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | This insurance package requires phoneNumber, please provide mobile in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid traveller name, please provide both insurer.firstName and insurer.lastName |
+| `400` | Invalid nationality, please provide insurer.nationality |
+| `400` | Invalid idNumber, please provide a valid identification number for the traveller |
+| `400` | Invalid passportNumber, please provide a valid passport number for the traveller |
+| `400` | Invalid dateOfBirth, please provide a past date in the format DD/MM/YYYY (e.g. 24/06/1990) |
+| `400` | Invalid mobile, please provide 8 to 15 digits in international format without the leading '+' (e.g. 966512345678) |
+| `400` | Invalid email, please provide a valid email address for the traveller |
+| `400` | Invalid startDate, please provide the coverage start date in the format DD/MM/YYYY (e.g. 01/08/2026) |
+| `400` | Invalid endDate, please provide the coverage end date in the format DD/MM/YYYY (e.g. 08/08/2026) and make sure it is after startDate |
+| `400` | Coverage cannot start today, please provide a startDate at least 1 day in the future |
+| `400` | The requested coverage window is longer than the purchased package allows, please shorten it or buy a longer package |
+| `400` | Insurance details failed validation, please make sure you have provided all the required traveller fields |
+| `404` | Insurance policy not found, please make sure you have provided the correct policyId |
+| `409` | This insurance policy has already been issued and cannot be applied again |
+| `409` | This insurance policy is currently being issued, please retry with GET /insurance/policy?policyId=id after some time |
+| `409` | A policy has already been issued for this reference, please contact support if you believe this is an error |
+| `502` | Failed to issue the insurance policy, please try again later or contact support |
+| `502` | The insurance provider rejected the request, please verify the traveller details and try again |
+
+Một hợp đồng thuộc về đối tác khác sẽ trả về `404`, không phải `403`.
+
+### Gói [#packages]
+
+| HTTP | Thông báo |
+| --- | --- |
+| `404` | Insurance package not found, please make sure you have provided a valid packageId |
+| `500` | Failed to get insurance packages, please try again later |

@@ -1,0 +1,102 @@
+---
+title: "Xaqiijinta webhook"
+sidebarTitle: "Xaqiijinta"
+description: "Hubi header-ka X-Roamify-Signature ee webhook kasta oo Roamify ah, oo buuxi shuruudaha HTTPS iyo jawaabta 3-da ilbiriqsi."
+---
+
+Qof kasta oo yaqaan URL-ka webhook-gaaga ayaa codsi u diri kara. Xaqiiji header-ka `X-Roamify-Signature` ee codsi kasta si aad uga jawaabto kaliya dhacdooyinka runtii ka yimid Roamify oo aan jidka lagu beddelin. Boggani wuxuu taxayaa waxa endpoint-kaagu waajib ku yahay inuu sameeyo, wuxuuna muujinayaa sida loo hubiyo saxeexa.
+
+## Shuruudaha endpoint-ka [#pre-requisites]
+
+1. **HTTPS.** Endpoint-ka webhook-gaagu waa inuu ku gaari karaa HTTPS, si xogta loo sir-qariyo inta ay socoto.
+2. **Shahaado SSL oo ansax ah.** Shahaadadu waa inay ahaataa mid ansax ah oo la isku halleyn karo.
+3. **Jawaab degdeg ah.** Ku jawaab `200 OK` gudaha 3 ilbiriqsi si aad u qirto webhook-ga. Haddii endpoint-kaagu aanu waqtigaas ku jawaabin, Roamify wuxuu webhook-ga isku dayaa ilaa 3 jeer, iyadoo muddooyinka u dhexeeyaa sii kordhayaan.
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Endpoint-kaaga
+    R->>E: POST dhacdada
+    alt 200 OK gudaha 3 ilbiriqsi
+        E-->>R: 200 OK
+        Note over R: Waa la gaarsiiyay, dib-u-isku-day ma jiro
+    else Jawaab lama helin waqtigii
+        loop Ilaa 3 dib-u-isku-day, muddooyin sii kordhaya
+            R->>E: POST isla dhacdadii mar kale
+        end
+    end
+```
+
+Dib-u-isku-dayadda awgood, isla dhacdadu waxay ku gaari kartaa in ka badan hal mar. Ka dhig habka aad u farsamayso mid idempotent ah.
+
+## Habka xaqiijinta [#verification-process]
+
+`X-Roamify-Signature` waa HMAC-SHA256 hex-encoded ah oo laga xisaabiyay body-ga cayriinka ah ee codsiga, iyadoo la isticmaalayo furahaaga sirta ah ee webhook-ga. Isla marka codsi gaaro endpoint-kaaga:
+
+1. Akhri body-ga cayriinka ah ee codsiga adigoo bytes ah, ka hor wax kasta oo JSON parsing ah.
+2. Akhri header-ka `X-Roamify-Signature`.
+3. Xisaabi HMAC-SHA256 ee body-ga cayriinka ah adigoo isticmaalaya furahaaga sirta ah ee webhook-ga, oo ah qoraal hex ah.
+4. Barbardhig header-ka adigoo isticmaalaya isbarbardhig waqti go'an (constant-time).
+5. Haddii aanay is lahayn, diid codsiga, tusaale ahaan `401`. Haddii ay is leeyihiin, soo celi `200 OK` oo ka shaqee dhacdada.
+
+<Callout type="warn">
+Saxeexa ku xisaabi bytes-ka saxda ah ee aad heshay. In JSON-ka la parse-gareeyo oo mar kale la serialize-gareeyo waxay beddeli kartaa meelaha bannaan ama kala horreynta furayaasha, saxeexuna mar dambe ma waafaqi doono.
+</Callout>
+
+### Tusaale koodh xaqiijin [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Si aad u hesho handler dhammaystiran oo xaqiijiya, qirta oo safka geliya dhacdada, eeg [tusaalaha handler-ka](/webhooks/overview#sample-webhook-flow).

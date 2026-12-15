@@ -1,0 +1,102 @@
+---
+title: "Webhook-ների ստուգում"
+sidebarTitle: "Ստուգում"
+description: "Ստուգեք X-Roamify-Signature header-ը Roamify-ի յուրաքանչյուր webhook-ում և բավարարեք HTTPS-ի և 3 վայրկյանում պատասխանելու պահանջները։"
+---
+
+Յուրաքանչյուր ոք, ով գիտի ձեր webhook URL-ը, կարող է հարցում ուղարկել դրան։ Ստուգեք `X-Roamify-Signature` header-ը յուրաքանչյուր հարցումում, որպեսզի գործեք միայն այն իրադարձությունների հիման վրա, որոնք իսկապես գալիս են Roamify-ից և ճանապարհին չեն փոփոխվել։ Այս էջում թվարկված է, թե ինչ պետք է անի ձեր endpoint-ը, և ցույց է տրված, թե ինչպես ստուգել ստորագրությունը։
+
+## Endpoint-ի պահանջներ [#pre-requisites]
+
+1. **HTTPS։** Ձեր webhook endpoint-ը պետք է հասանելի լինի HTTPS-ով, որպեսզի տվյալները փոխանցման ընթացքում գաղտնագրված լինեն։
+2. **Վավեր SSL վկայական։** Վկայականը պետք է լինի վավեր և վստահելի։
+3. **Արագ պատասխան։** Webhook-ը հաստատելու համար 3 վայրկյանի ընթացքում պատասխանեք `200 OK`։ Եթե ձեր endpoint-ն այդ ընթացքում չի պատասխանում, Roamify-ն կրկնում է webhook-ը մինչև 3 անգամ՝ աճող ընդմիջումներով։
+
+```mermaid
+sequenceDiagram
+    participant R as Roamify
+    participant E as Ձեր endpoint-ը
+    R->>E: POST իրադարձություն
+    alt 200 OK 3 վայրկյանի ընթացքում
+        E-->>R: 200 OK
+        Note over R: Առաքված է, կրկնություն չկա
+    else Պատասխան չկա ժամանակին
+        loop Մինչև 3 կրկնություն՝ աճող ընդմիջումներով
+            R->>E: Նույն իրադարձության կրկնակի POST
+        end
+    end
+```
+
+Կրկնակի փորձերի պատճառով նույն իրադարձությունը կարող է ձեզ հասնել մեկից ավելի անգամ։ Ձեր մշակումը դարձրեք իդեմպոտենտ։
+
+## Ստուգման գործընթաց [#verification-process]
+
+`X-Roamify-Signature`-ը հարցման չմշակված մարմնի hex-կոդավորված HMAC-SHA256-ն է՝ հաշվարկված ձեր webhook-ի գաղտնի բանալիով։ Հենց որ հարցումը հասնում է ձեր endpoint-ին.
+
+1. Կարդացեք հարցման չմշակված մարմինը որպես բայթեր՝ նախքան JSON-ի ցանկացած վերլուծություն։
+2. Կարդացեք `X-Roamify-Signature` header-ը։
+3. Հաշվարկեք չմշակված մարմնի HMAC-SHA256-ը ձեր webhook-ի գաղտնի բանալիով՝ որպես hex տող։
+4. Համեմատեք այն header-ի հետ՝ օգտագործելով հաստատուն ժամանակով համեմատություն։
+5. Եթե դրանք չեն համընկնում, մերժեք հարցումը, օրինակ՝ `401`-ով։ Եթե համընկնում են, վերադարձրեք `200 OK` և մշակեք իրադարձությունը։
+
+<Callout type="warn">
+Հաշվարկեք ստորագրությունը ստացված ճշգրիտ բայթերի վրա։ JSON-ի վերլուծությունը և նորից սերիալիզացումը կարող են փոխել բացատները կամ բանալիների հերթականությունը, և ստորագրությունն այլևս չի համընկնի։
+</Callout>
+
+### Ստուգման կոդի օրինակ [#sample-verification-code]
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+
+// rawBody is a Buffer with the exact request bytes,
+// for example from express.raw({ type: 'application/json' })
+function isValidSignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+const signature = req.headers['x-roamify-signature'] || '';
+
+if (!isValidSignature(req.body, signature, secret)) {
+  throw new Error('Invalid signature');
+}
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    throw new Exception('Invalid signature');
+}
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import request
+
+secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+raw_body = request.get_data()  # raw bytes, before any JSON parsing
+signature = request.headers.get('X-Roamify-Signature', '')
+
+computed_signature = hmac.new(
+    secret.encode('utf-8'),
+    raw_body,
+    hashlib.sha256,
+).hexdigest()
+
+if not hmac.compare_digest(computed_signature, signature):
+    raise Exception('Invalid signature')
+```
+
+Ամբողջական մշակիչի համար, որը ստուգում, հաստատում և հերթագրում է իրադարձությունը, տե՛ս [մշակիչի օրինակը](/webhooks/overview#sample-webhook-flow)։

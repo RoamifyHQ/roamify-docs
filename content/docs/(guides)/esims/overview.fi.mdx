@@ -1,0 +1,283 @@
+---
+title: "eSIM API:n yleiskatsaus"
+sidebarTitle: "Yleiskatsaus"
+description: "Mitä Roamify eSIM API kattaa ja tyypillinen integraatio: etsi paketti, tilaa, luo eSIM, seuraa käyttöä ja lisälataa."
+---
+
+eSIM API:n avulla voit myydä matka-eSIMejä omassa tuotteessasi. Selaat katalogia, ostat eSIMejä ennakkomaksetulla saldollasi, luovutat jokaisen eSIMin asiakkaallesi ja lisälataat sitä, kun hän tarvitsee lisää dataa. Tällä sivulla esitellään päätepisteet ja käydään läpi tyypillinen integraatio. Lyhyempi, tehtäväkeskeinen versio on oppaassa [Näin myyt eSIMejä sovelluksessasi](/guides/sell-esims-in-your-app).
+
+## Mitä eSIM API kattaa [#roamify-esim-overview]
+<Cards>
+<Card title="Maat" href="/esims/countries">Listaa kohteet ja arvot, joilla paketteja suodatetaan.</Card>
+<Card title="Paketit" href="/esims/packages">Selaa katalogia ja valitse myytävä paketti.</Card>
+<Card title="Tilaukset" href="/esims/orders">Osta eSIMejä ja lisälatauksia ja hae tilauksiasi.</Card>
+<Card title="eSIMit" href="/esims/esims">Luo eSIM-profiileja, hae eSIMejä ja tarkista käyttö.</Card>
+<Card title="Lisälatauksen kulku" href="/esims/topup-flow">Lisää dataa asiakkaasi olemassa olevaan eSIMiin.</Card>
+<Card title="eSIMs Link" href="/esims/esims-link">Anna asiakkaallesi isännöity sivu eSIMin asentamiseen.</Card>
+<Card title="eSIM-tapahtumat" href="/esims/events">Katso eSIMin elinkaarihistoria.</Card>
+<Card title="Hyvitykset" href="/esims/refunds">Pyydä hyvityksiä ostamistasi eSIMeistä.</Card>
+<Card title="Voucherit" href="/esims/vouchers">Luo lunastettavia eSIM-koodeja. Vain valituille kumppaneille.</Card>
+<Card title="Yhteensopivat laitteet" href="/esims/compatible-devices">Tarkista, mitkä laitteet tukevat eSIMiä.</Card>
+<Card title="Saldo" href="/esims/balance">Tarkista varat, joista tilauksesi maksetaan.</Card>
+</Cards>
+
+## Integraation kulku [#recommended-steps-to-use-esim-api]
+Jokainen pyyntö menee toiseen kahdesta ympäristöstä. Rakenna ja testaa kehitysympäristöä vasten ja vaihda sitten isäntä tuotantoa varten:
+
+| Ympäristö | Perus-URL |
+| --- | --- |
+| Kehitys | `https://api-dev.getroamify.com` |
+| Tuotanto | `https://api.getroamify.com` |
+
+### Miten kutsut liittyvät toisiinsa [#step-0-flow-diagram]
+```mermaid
+sequenceDiagram
+    participant App as Sovelluksesi
+    participant API as Roamify API
+    participant C as Asiakas
+    App->>API: GET /api/esim/packages
+    API-->>App: Paketit, kussakin packageId
+    App->>API: POST /api/esim/order
+    API-->>App: Tilaus, jossa esimId kullekin eSIMille
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM-profiili, jossa ICCID ja QR-koodi
+    App->>C: QR-koodi tai asennuslinkki
+    Note over C: Asentaa eSIMin ja matkustaa
+    App->>API: GET /api/esim/usage?iccid=...
+    API-->>App: Käytetty ja jäljellä oleva data
+    App->>API: GET /api/esim/topup/packages?iccid=...
+    API-->>App: Yhteensopivat lisälatauspaketit
+    App->>API: POST /api/esim/order/topup
+    API-->>App: Lisälataustilaus
+```
+
+Alla olevat vaiheet noudattavat samaa järjestystä. Jokaisesta on linkki viitesivulle, jolla on kaikki kentät ja virheet.
+
+### 1. Hanki käyttöoikeustunnus [#step-1-authentication]
+Kopioi käyttöoikeustunnuksesi [Roamify Partner Portalista](https://partner.getroamify.com/sign-in), jossa sitä kutsutaan nimellä API Key. Jos sinulla ei ole tiliä, [rekisteröidy](https://partner.getroamify.com/sign-up) tai ota yhteyttä osoitteeseen [support@getroamify.com](mailto:support@getroamify.com).
+
+Lähetä tunnus Bearer-tunnuksena jokaisen pyynnön `Authorization`-otsakkeessa. Tämän sivun esimerkit lukevat sen ympäristömuuttujasta `ROAMIFY_API_KEY`. Katso [Todennus](/authentication).
+
+### 2. Etsi paketti [#step-2-get-esim-packages]
+Kutsu `GET /api/esim/packages` selataksesi katalogia ja tallenna asiakkaasi valitseman paketin `packageId`.
+
+- Tulokset sivutetaan. Välitä `page` ja `pageSize` ja jatka sivujen pyytämistä niin kauan kuin `pagination.hasNextPage` on `true`.
+- Jos haluat suodattaa kohteen mukaan, kutsu ensin [`GET /api/esim/countries`](/esims/countries). Välitä sen `name`-arvo parametrina `country` tai sen `code`-arvo parametrina `countryCode`.
+- Voit myös suodattaa parametreilla `geography`, `days`, `gbs` ja `isUnlimited`.
+
+#### Esimerkkipyyntö [#usage---how-to-get-esim-packages]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/packages?countryCode=US&page=1&pageSize=50' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/packages', {
+    params: { countryCode: 'US', page: 1, pageSize: 50 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täydellinen viite: [Paketit](/esims/packages).
+
+### 3. Tarkista saldosi [#step-8-get-balance]
+Tilaukset maksetaan ennakkomaksetusta tilisaldostasi, ja tilaus epäonnistuu koodilla `409`, jos saldo ei riitä sen kattamiseen. Kutsu `GET /api/balance` ennen suuria tilauksia tai tilaa [kumppanisaldon webhook](/webhooks/types/partner-balance).
+
+#### Esimerkkipyyntö [#usage---how-to-check-your-balance]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/balance' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/balance', {
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täydellinen viite: [Saldo](/esims/balance).
+
+### 4. Tee tilaus [#step-3-submit-an-esim-order]
+Kutsu `POST /api/esim/order` ja anna `items`-taulukko, jossa ovat `packageId` ja `quantity`. Lisää oma `referenceId`: sen on oltava yksilöllinen, ja sen avulla löydät tilauksen uudelleen aikakatkaisun jälkeen sen sijaan, että ostaisit kahdesti. Vastaus sisältää `esimId`-arvon kullekin eSIMille.
+
+Jos haluat tilata ja luoda eSIMit yhdellä kutsulla, käytä sen sijaan [pikatilausta](/esims/orders#create-instant-esim-order) ja ohita vaihe 5.
+
+#### Esimerkkipyyntö [#usage---how-to-create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täydellinen viite: [Tilaukset](/esims/orders).
+
+### 5. Luo eSIM-profiili [#step-4-generate-esim]
+Kutsu `POST /api/esim/apply` muuttaaksesi tilatun eSIMin profiiliksi, jonka asiakkaasi voi asentaa. Lähetä täsmälleen toinen seuraavista:
+
+- `esimId` tilausvastauksesta, jos haluat luoda yhden eSIMin.
+- `referenceId` tilauksestasi, jos haluat luoda tilauksen kaikki eSIMit.
+
+Vastaus sisältää eSIMin `iccid`-arvon, sen QR-koodin ja sen LPA-aktivointikoodin. Anna nämä asiakkaallesi tai luo hänelle [eSIMs Link](/esims/esims-link).
+
+<Callout type="warn">
+Jos paketin `requirements.travelDate` on `true`, sinun on lähetettävä myös `startDate`, matkan ensimmäinen päivä, muodossa `YYYY-MM-DD` (esimerkiksi `2026-07-01`). Katso [Luo eSIM-profiili](/esims/esims#generate-esim-profile).
+</Callout>
+
+#### Esimerkkipyyntö [#usage---how-to-generate-an-esim-profile]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/apply',
+    { esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täydellinen viite: [eSIMit](/esims/esims#generate-esim-profile).
+
+### 6. Seuraa käyttöä [#step-5-get-esim-usage]
+Kutsu `GET /api/esim/usage` eSIMin `iccid`-arvolla nähdäksesi, kuinka paljon dataa asiakkaasi on käyttänyt. Käyttötietoja ei ole saatavilla paketeille, joissa `withUsageCheck` on `false`. Jos haluat ilmoitukset kyselyn sijaan, tilaa [eSIMin käytön webhook](/webhooks/types/esim-usage).
+
+#### Esimerkkipyyntö [#usage---how-to-check-esim-usage]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/usage', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täydellinen viite: [eSIMit](/esims/esims#get-esim-usage).
+
+### 7. Etsi yhteensopivat lisälataukset [#step-6-get-compatible-top-up-packages-for-an-esim]
+Kun asiakkaasi tarvitsee lisää dataa, kutsu `GET /api/esim/topup/packages` eSIMin `iccid`-arvolla. Se palauttaa vain paketit, jotka voidaan lisätä kyseiseen eSIMiin. Vain eSIMejä, joissa `withTopUp` on `true`, voi lisäladata.
+
+| Kyselyparametri | Tyyppi | Pakollinen | Kuvaus |
+| --- | --- | --- | --- |
+| `iccid` | string | Kyllä | eSIMin ICCID. |
+| `days` | number | Ei | Vain paketit, jotka ovat voimassa täsmälleen näin monta päivää. |
+| `gbs` | number | Ei | Vain paketit, joissa on täsmälleen näin paljon dataa gigatavuina (GB). |
+| `isUnlimited` | boolean | Ei | Lähetä `true`, jos haluat vain rajattoman datan paketit. |
+| `packageId` | string | Ei | Vain paketti, jolla on tämä tunniste. |
+
+#### Esimerkkipyyntö [#usage---fetch-compatible-top-ups]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/topup/packages', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+[Lisälatauksen kulku](/esims/topup-flow) käsittelee päätöskohdat ja virheet alusta loppuun.
+
+### 8. Lisälataa eSIM [#step-7-top-up-an-esim]
+Kutsu `POST /api/esim/order/topup` yhteensopivan lisälatauksen `iccid`- ja `packageId`-arvoilla. Lisää yksilöllinen `referenceId` kuten mihin tahansa tilaukseen.
+
+#### Esimerkkipyyntö [#usage---how-to-create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Täydellinen viite: [Tilaukset](/esims/orders#create-top-up-order).
+
+## Seuraavat vaiheet [#the-end]
+- Korvaa kyselyt [webhookeilla](/webhooks/overview) eSIMin tilan, käytön ja saldon muutoksia varten.
+- Lue [Uudelleenyritykset ja idempotenssi](/guides/retries-and-idempotency) ennen käyttöönottoa.
+- Etsi mikä tahansa virheviesti sivulta [API-virheet](/errors).
+
+Kysyttävää? Ota yhteyttä osoitteeseen [support@getroamify.com](mailto:support@getroamify.com).

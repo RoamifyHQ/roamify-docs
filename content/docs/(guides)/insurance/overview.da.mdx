@@ -1,0 +1,276 @@
+---
+title: "Oversigt over Insurance API"
+sidebarTitle: "Oversigt"
+description: "Sådan fungerer Roamify Insurance API: gennemse forsikringsprodukter, reservér policer med en ordre, og udsted derefter hver police til en navngiven rejsende."
+---
+
+Med Insurance API kan du sælge rejseforsikring sammen med eSIM'er. Læs denne side først: den forklarer, hvordan forsikring adskiller sig fra eSIM'er, og gennemgår en komplet integration, fra du finder en pakke, til du sender din kunde sin police.
+
+<Callout type="warn">
+**Berettigelse: kun statsborgere i og personer med bopæl i Saudi-Arabien.** Du må kun sælge forsikringspakker til rejsende, der er statsborgere i eller har bopæl i Saudi-Arabien. Roamifys tjek af anmodninger er mindre strenge end forsikringsselskabets, så en rejsende, der ikke er berettiget, kan bestå valideringen på `POST /api/insurance/apply` og alligevel blive afvist, når policen udstedes.
+</Callout>
+
+## Det dækker Insurance API [#roamify-insurance-overview]
+
+<Cards>
+<Card title="Lande" href="/insurance/countries">Vis de lande, forsikringskataloget dækker.</Card>
+<Card title="Pakker" href="/insurance/packages">Gennemse forsikringsprodukter og de oplysninger om den rejsende, hvert produkt kræver.</Card>
+<Card title="Ordrer" href="/insurance/orders">Reservér policer, og følg dine forsikringsordrer.</Card>
+<Card title="Policer" href="/insurance/policies">Udsted en reserveret police til en rejsende, og tjek dens status.</Card>
+</Cards>
+
+## Sådan adskiller forsikring sig fra eSIM'er [#how-insurance-differs-from-esims]
+Hvis du allerede har integreret eSIM API'et, fungerer tre ting anderledes:
+
+1. **Bestilling og udstedelse er separate trin.** `POST /api/insurance/order` reserverer én police pr. enhed af `quantity` og returnerer et `policyId` for hver. Policen udstedes først, når du kalder `POST /api/insurance/apply` med den rejsendes oplysninger.
+2. **Du indsamler oplysninger om den rejsende før udstedelsen.** Hver pakke har et `requirements`-objekt, der viser de felter om den rejsende, du skal indsamle. Se [Policer](/insurance/policies).
+3. **De to kataloger blandes ikke.** Hvert forsikrings-`packageId` starter med `insurance-`. Du kan ikke bestille forsikringspakker via `POST /api/esim/order` eller eSIM-pakker via `POST /api/insurance/order`.
+
+## Flowet i overblik [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as Din app
+    participant R as Roamify
+    participant T as Rejsende
+    App->>R: GET /api/insurance/packages
+    R-->>App: Pakker, hver med sine krav
+    App->>T: Indsaml de påkrævede oplysninger om den rejsende
+    App->>R: POST /api/insurance/order
+    R-->>App: Ordre med ét policyId pr. police
+    App->>R: POST /api/insurance/apply
+    R-->>App: Udstedt police med policyLink
+    App->>T: Send policyLink
+```
+
+## Integrationstrin [#recommended-steps-to-use-insurance-api]
+Hvert trin linker til sin referenceside, som har de fulde skemaer for anmodning og svar.
+
+### 1. Få et adgangstoken [#step-1-authentication]
+Alle anmodninger undtagen listen over lande kræver dit adgangstoken. Hent det fra [Partner Portal](https://partner.getroamify.com/sign-in), hvor det kaldes en API Key. Hvis du ikke har en konto, kan du [oprette dig](https://partner.getroamify.com/sign-up) eller kontakte [support@getroamify.com](mailto:support@getroamify.com).
+
+Send tokenet som Bearer-token i headeren `Authorization`. Se [Godkendelse](/authentication).
+
+### 2. Vis understøttede lande [#step-2-get-supported-countries]
+Kald `GET /api/insurance/countries` for at se, hvilke lande forsikringskataloget dækker. Dette endpoint kræver ikke et adgangstoken.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Se [Lande](/insurance/countries) for den fulde reference.
+
+### 3. Find en pakke [#step-3-get-insurance-packages]
+Kald `GET /api/insurance/packages` for at vise forsikringspakker. For at filtrere efter land skal du bruge en værdi fra trin 2: landets `name` som `country` eller dets `code` som `countryCode`. Du kan også filtrere efter `geography`, `day` og `packageId`.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+Læs `requirements`-objektet på den pakke, du vil sælge. Det fortæller dig, hvilke oplysninger om den rejsende du skal indsamle, før du kan udstede policen i trin 5.
+</Callout>
+
+Se [Pakker](/insurance/packages) for den fulde reference.
+
+### 4. Reservér policer med en ordre [#step-4-submit-an-insurance-order]
+Kald `POST /api/insurance/order` for at reservere policer. Ordren trækkes fra din partnersaldo.
+
+| Body-felt | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `items` | `array` | Ja | De pakker, der skal bestilles, mindst én vare. |
+| `items[].packageId` | `string` | Ja | Forsikringspakkens ID. Skal starte med `insurance-`. |
+| `items[].quantity` | `integer` | Ja | Hvor mange policer der skal reserveres for denne pakke, mindst `1`. En ordre kan i alt indeholde op til 5 policer. |
+| `referenceId` | `string` | Nej | Din egen reference for ordren. Må ikke være den samme som en af dine tidligere ordrers. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Svaret har én vare pr. reserveret police, hver med sit eget `policyId`. En `quantity` på `2` returnerer to varer med to forskellige `policyId`-værdier. Se [Ordrer](/insurance/orders) for den fulde reference.
+
+### 5. Udsted hver police [#step-5-apply-insurance]
+En reserveret police har endnu ingen rejsende. For at udstede den skal du kalde `POST /api/insurance/apply` med et `policyId` fra trin 4 og den rejsendes oplysninger.
+
+| Body-felt | Type | Påkrævet | Beskrivelse |
+| --- | --- | --- | --- |
+| `policyId` | `string` | Ja | ID'et for den reserverede police. |
+| `startDate` | `string` | Ja | Startdato for dækningen, `DD/MM/YYYY`. |
+| `endDate` | `string` | Ja | Slutdato for dækningen, `DD/MM/YYYY`. |
+| `mobile` | `string` | Ja | Den rejsendes mobilnummer: 8 til 15 cifre i internationalt format uden det foranstillede `+`. |
+| `email` | `string` | Ja | Den rejsendes e-mailadresse. |
+| `insurer` | `object` | Ja | Den primære forsikrede rejsende. `firstName`, `lastName` og `nationality` er altid påkrævet. `dateOfBirth`, `idNumber` og `passportNumber` er påkrævet, når pakkens `requirements` beder om dem. |
+
+<Callout type="warn">
+Dækningen kan ikke starte i dag. `startDate` skal ligge mindst 1 dag ude i fremtiden, `endDate` skal ligge efter `startDate`, og perioden skal ligge inden for de dage, pakken dækker.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Ved succes er svaret den udstedte police. Dens `policy`-objekt indeholder forsikringsselskabets policenummer, `policyNo`, og et `policyLink`, du kan sende til din kunde. Se [Policer](/insurance/policies) for den fulde reference, herunder [hvilke felter om den rejsende der er påkrævet](/insurance/policies#which-traveller-fields-are-required).
+
+### 6. Tjek policen [#step-6-get-policy]
+Kald `GET /api/insurance/policy` med `policyId` for at læse en polices aktuelle tilstand.
+
+<Callout type="info">
+Hvis `POST /api/insurance/apply` returnerer `409` med besked om, at policen er ved at blive udstedt, skal du ikke kalde apply igen. Poll `GET /api/insurance/policy?policyId=...`, indtil `status` er `ISSUED`.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Se [Policer](/insurance/policies) for den fulde reference og listen over [policestatusser](/insurance/policies#policy-statuses).
+
+## Få hjælp [#the-end]
+Det fuldender integrationen. Hvis du har spørgsmål, kan du kontakte [support@getroamify.com](mailto:support@getroamify.com).

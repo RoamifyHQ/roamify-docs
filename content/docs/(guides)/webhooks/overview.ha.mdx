@@ -1,0 +1,153 @@
+---
+title: "Bayani gabaɗaya kan webhooks"
+sidebarTitle: "Bayani gabaɗaya"
+description: "Karɓi sanarwar abubuwan da suka faru daga Roamify game da amfanin eSIM, canjin matsayin eSIM, ma'aunin kuɗin abokin hulɗa, odar affiliate da mayar da kuɗi."
+---
+
+Webhooks suna ba Roamify damar sanar da tsarinku idan wani abu ya faru, don kada ku riƙa tambayar API akai-akai. Roamify yana aika HTTPS `POST` tare da JSON payload mai sa hannu zuwa URL na webhook da kuka saita a cikin dashboard na Roamify. Karanta wannan shafi don koyon yadda isarwa ke aiki da abin da endpoint ɗinku dole ya yi. Kowane abu yana da shafinsa ƙarƙashin Nau'o'i.
+
+## Abubuwan da ke faruwa [#events]
+
+Kowane payload yana da `event_category` da `event_type`. Yi rarrabewa bisa duka biyun.
+
+| Abu | `event_category` | `event_type` | Ana aikawa idan |
+| --- | --- | --- | --- |
+| [Matsayin eSIM](/webhooks/types/esim-status) | `esim` | `status` | Matsayin eSIM ya canza, misali idan aka shigar da shi ko aka kunna shi. |
+| [Amfanin eSIM](/webhooks/types/esim-usage) | `esim` | `usage` | Kowace awa 4 ga kowane eSIM da aka kunna, da kuma idan amfanin data ya kai 25%, 50%, 75%, 90% da 100%. |
+| [Ma'aunin kuɗin abokin hulɗa](/webhooks/types/partner-balance) | `partner` | `low_balance`, `insufficient_balance`, `top_up` | Ma'aunin kuɗinku ya yi ƙasa, wata hada-hada ta zarce ma'aunin kuɗinku, ko kun ƙara kuɗi. |
+| [Odar affiliate](/webhooks/types/affiliate-orders) | `affiliate` | `order` | An yi oda ta hanyoyin haɗinku na affiliate. |
+| [Mayar da kuɗi](/webhooks/types/refund) | `refund` | `refunded`, `rejected` | Tallafin Roamify ya yanke hukunci kan ɗaya daga cikin buƙatunku na mayar da kuɗi. |
+
+Muna ƙara abubuwa a hankali. Ku karɓa kuma ku yi watsi da duk wani `event_category` ko `event_type` da mai sarrafa ku bai gane ba, maimakon ƙin shi.
+
+## Yadda isarwa ke aiki [#architecture-diagram]
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Roamify
+    participant E as Endpoint na webhook ɗinku
+    participant W as Ma'aikacin bango naku
+    Note over R: Wani abu ya faru
+    R->>E: POST JSON payload tare da header na X-Roamify-Signature
+    E->>E: Sake lissafa HMAC-SHA256 na raw body kuma ku kwatanta
+    alt Sa hannu ya dace
+        E->>W: Sa abin a layi
+        E-->>R: 200 OK cikin daƙiƙa 3
+        W->>W: Sarrafa shi bisa event_category da event_type
+    else Sa hannu bai dace ba
+        E-->>R: 401 kuma ku watsar da buƙatar
+    end
+```
+
+Idan endpoint ɗinku bai amsa cikin daƙiƙa 3 ba, Roamify yana sake aika webhook har sau 3 a tazarar lokaci mai ƙaruwa. [Tabbatarwa](/webhooks/verification) tana bayani dalla-dalla kan duba sa hannu da sake aikawa.
+
+## Buƙatun wajibi [#mandatory-requirements]
+
+Endpoint na webhook ɗinku dole ne:
+
+- **Ya yi amfani da HTTPS** tare da ingantaccen takardar shaidar SSL.
+- **Ya tabbatar da sa hannu.** Kowace buƙata tana ɗauke da header na `X-Roamify-Signature`: HMAC-SHA256 na raw body na buƙatar a tsarin hex, wanda aka lissafa da maɓallin sirrin webhook ɗinku. Sake lissafa shi kuma ku ƙi buƙatar idan bai dace ba.
+- **Ya amsa da sauri.** Dawo da `200 OK` cikin daƙiƙa 3, kafin duk wani aiki mai ɗaukar lokaci.
+
+## Misalin mai sarrafawa [#sample-webhook-flow]
+
+Waɗannan ƙananan masu sarrafawa suna tabbatar da sa hannu, suna karɓar buƙatar kuma suna barin ainihin aikin ga aiki na bango. Karanta jikin a matsayin raw bytes. Idan kuka fassara JSON ɗin kuma kuka sake mayar da shi rubutu, bytes za su iya canzawa kuma sa hannu ba zai dace ba.
+
+```javascript tab="javascript"
+const crypto = require('crypto');
+const express = require('express');
+
+const app = express();
+
+function verifySignature(rawBody, signature, secret) {
+  const computed = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(signature, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// express.raw keeps the body as the exact bytes Roamify signed
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const secret = process.env.ROAMIFY_WEBHOOK_SECRET;
+  const signature = req.header('x-roamify-signature') || '';
+
+  if (!verifySignature(req.body, signature, secret)) {
+    return res.status(401).json({ code: 401, status: 'invalid signature' });
+  }
+
+  const payload = JSON.parse(req.body.toString('utf8'));
+  const { event_category, event_type } = payload;
+
+  // Queue the event for background processing here, for example:
+  // queue.add({ event_category, event_type, payload });
+
+  return res.status(200).json({ code: 200, status: 'success' });
+});
+```
+
+```php tab="php"
+<?php
+$secret = getenv('ROAMIFY_WEBHOOK_SECRET');
+$rawBody = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? '';
+
+$computed = hash_hmac('sha256', $rawBody, $secret);
+
+if (!hash_equals($computed, $signature)) {
+    http_response_code(401);
+    echo json_encode(['code' => 401, 'status' => 'invalid signature']);
+    exit;
+}
+
+$payload = json_decode($rawBody, true);
+$eventCategory = $payload['event_category'] ?? null;
+$eventType = $payload['event_type'] ?? null;
+
+// Queue the event for background processing here
+
+http_response_code(200);
+echo json_encode(['code' => 200, 'status' => 'success']);
+```
+
+```python tab="python"
+import hashlib
+import hmac
+import os
+
+from flask import Flask, jsonify, request
+
+app = Flask(__name__)
+
+
+def verify_signature(raw_body: bytes, signature: str, secret: str) -> bool:
+    computed = hmac.new(secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(computed, signature)
+
+
+@app.route('/webhooks/roamify', methods=['POST'])
+def roamify_webhook():
+    secret = os.environ['ROAMIFY_WEBHOOK_SECRET']
+    raw_body = request.get_data()  # raw bytes, before any JSON parsing
+    signature = request.headers.get('X-Roamify-Signature', '')
+
+    if not verify_signature(raw_body, signature, secret):
+        return jsonify({'code': 401, 'status': 'invalid signature'}), 401
+
+    payload = request.get_json(silent=True) or {}
+    event_category = payload.get('event_category')
+    event_type = payload.get('event_type')
+
+    # Queue the event for background processing here
+
+    return jsonify({'code': 200, 'status': 'success'}), 200
+```
+
+## Shawarwarin aiki [#recommended-practices]
+
+- **Fara karɓa, sannan ku sarrafa daga baya.** Sa abin a layi kuma ku dawo da `200 OK` nan da nan. Yi rubutu a database da kiran wasu sabis a cikin ma'aikacin bango.
+- **Ku sa ran maimaitawa.** Isarwa da aka sake aikawa tana zuwa da payload iri ɗaya, don haka ku sa sarrafawarku ta kasance mai idempotency. Abubuwan mayar da kuɗi suna ɗauke da [`event_id`](/webhooks/types/refund#handling-duplicates) da za ku iya amfani da shi don watsar da kwafi.
+- **Rubuta log na kowace buƙata** da amsarku gare ta, don ku iya binciken isarwar da ta gaza ko aka ƙi.
+- **Sarrafa kurakurai a cikin ma'aikacin.** Kama, rubuta log da faɗakarwa kan gazawar sarrafawa a can, maimakon sa buƙatar webhook ta gaza.
+- **Gwada yanayi na musamman:** sa hannu mara kyau, `event_type` da ba a sani ba, sabis na gaba mai jinkiri da abu iri ɗaya da aka isar sau biyu.
+- **Kiyaye sirrin.** Ajiye maɓallin sirrin webhook ɗinku a wajen lambarku, misali a cikin environment variable, kuma kada ku taɓa rubuta shi a log.

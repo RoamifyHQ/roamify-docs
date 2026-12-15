@@ -1,0 +1,87 @@
+---
+title: "Programmaňyzda eSIM nädip satmaly"
+sidebarTitle: "Programmaňyzda eSIM satmak"
+description: "Roamify API bilen programmaňyzda syýahat eSIM-lerini satmak boýunça ädimme-ädim gollanma: paketi tapyň, sargyt ediň, profili dörediň, ony paýlaşyň we ulanylyşy yzarlaň."
+---
+
+Bu gollanma sizi giriş tokeninden müşderiňiziň gurnap bilýän eSIM-ine çenli iň gysga ýoldan alyp barýar. Ol maglumatnama sahypalaryndaky şol bir endpointleri ulanýar, şonuň üçin her bir meýdan we jogap üçin salgylara eýeriň.
+
+```mermaid
+sequenceDiagram
+    participant App as Siziň programmaňyz
+    participant API as Roamify API
+    participant C as Müşderi
+    App->>API: GET /api/esim/packages
+    API-->>App: Paketler
+    App->>API: POST /api/esim/order
+    API-->>App: Her eSIM üçin esimId bilen sargyt
+    App->>API: POST /api/esim/apply
+    API-->>App: eSIM profili
+    App->>API: POST /api/esim/link
+    API-->>App: Gurnama salgysy we giriş kody
+    App->>C: Gurnama salgysyny iberýär
+    API--)App: Status we ulanylyş üçin webhooklar
+```
+
+## Başlamazdan öň [#before-you-start]
+
+1. [Roamify Partner Portal](https://partner.getroamify.com/sign-up)-da hasaba duruň we **API Keys** bölüminden giriş tokeniňizi göçürip alyň (Partner Portal ony API Key diýip atlandyrýar).
+2. Development gurşawynda, `https://api-dev.getroamify.com`, guruň. Işe girizenizde `https://api.getroamify.com` salgysyna geçiň.
+3. Her talapda `Authorization: Bearer <token>` iberiň. [Autentifikasiýa](/authentication) bölümine serediň.
+
+## 1. Paketi tapyň [#1-find-the-package]
+
+Satyp bolýan ugurlaryňyzyň sanawyny almak üçin [`GET /api/esim/countries`](/esims/countries) çagyryň. Soňra gaýtarylan `name` bahasyny `country` hökmünde ýa-da gaýtarylan `code` bahasyny `countryCode` hökmünde geçirip, [`GET /api/esim/packages`](/esims/packages) soraň.
+
+Paketler sahypalara bölünýär: `page` we `pageSize` geçiriň we doly katalog gerek bolanda sahypalar boýunça geçiň. Şeýle hem `geography`, `days`, `gbs` we `isUnlimited` boýunça süzüp bilersiňiz. Müşderiňiziň saýlan paketiniň `packageId` bahasyny saklaň.
+
+Bahalary müşderiňiziň walýutasynda görkezmek üçin [walýuta kurslary API-sini](/exchange-rates/overview) ulanyň.
+
+## 2. Sargyt ediň [#2-place-the-order]
+
+Iki usul bilen sargyt edip bilersiňiz. Ikisi hem `{ packageId, quantity }` elementlerinden ybarat `items` massiwini we öz goşmaça `referenceId` bahaňyzy kabul edýär.
+
+| | Sargyt, soňra apply | Derrew sargyt |
+| --- | --- | --- |
+| Endpoint | `POST /api/esim/order`, soňra `POST /api/esim/apply` | `POST /api/esim/order/instant` |
+| Çagyryşlar | Iki | Bir: jogap eýýäm eSIM-leri öz içine alýar |
+| Haçan ulanmaly | eSIM-i soňra döretmek isleseňiz ýa-da paket syýahat senesini talap etse | eSIM-i derrew almak isleseňiz |
+| Bellikler | Her bir eSIM-iň `esimId` bahasyny gaýtarýar, ony `/apply` endpointine geçirýärsiňiz | Müşderi tarapynda azyndan 60 sekuntlyk garaşma wagtyny belläň, sebäbi ýerine ýetiriş wagty sargyt edýän zadyňyza baglylykda üýtgeýär |
+
+Sargytlar hyzmatdaş balansyňyzdan tölenýär. Ony [`GET /api/balance`](/esims/balance) arkaly barlaň ýa-da [hyzmatdaş balansy webhooklaryna](/webhooks/types/partner-balance) ýazylyň.
+
+<Callout type="info">
+Her bir sargyt bilen `referenceId` iberiň. Ol siziň sargytlaryňyzyň arasynda özboluşly bolmaly (gaýtalama `409` gaýtarýar) we sargydy `GET /api/esim/order?referenceId=...` arkaly gözläp bilersiňiz. Eger talabyň wagty geçse, ony täzeden ibermezden öň sargydy gözläň. [Gaýtadan synanyşmalar we idempotentlik](/guides/retries-and-idempotency) sahypasyna serediň.
+</Callout>
+
+## 3. eSIM profilini dörediň [#3-generate-the-esim-profile]
+
+Derrew sargydy ulanan bolsaňyz, bu ädimi geçiriň.
+
+Beýle bolmasa, sargyt elementlerindäki `esimId` bilen ýa-da sargydyň ähli eSIM-lerini bir gezekde döretmek üçin onuň `referenceId` bahasy bilen [`POST /api/esim/apply`](/esims/esims#generate-esim-profile) çagyryň. Jogap eSIM profilini öz içine alýar.
+
+Eger paket syýahat senesini talap etse (`requirements.travelDate` bahasy `true`), `startDate` bahasyny hem `YYYY-MM-DD` görnüşinde iberiň. Derrew sargyt `startDate` kabul edip bilmeýär, şonuň üçin bu paketler üçin sargyt-soňra-apply usulyny ulanyň. Eger şeýle paketi barybir derrew sargyt etseňiz, sargyt döredilýär: `400` jogaby `orderId` we `referenceId` saklaýan `recovery` obýektini öz içine alýar we siz `POST /api/esim/apply` arkaly tamamlaýarsyňyz.
+
+## 4. Müşderä eSIM-i beriň [#4-give-the-customer-the-esim]
+
+[`POST /api/esim/link`](/esims/esims-link) arkaly gurnama salgysyny dörediň we ony müşderiňize iberiň. Jogap salgyny, giriş koduny we taýýar WhatsApp paýlaşma URL-ini öz içine alýar.
+
+Müşderiňiziň telefonynyň eSIM-i goldaýandygyny barlamak üçin [`GET /api/compatible-devices`](/esims/compatible-devices) ulanyň.
+
+## 5. Ulanylyşy yzarlaň we dolduryň [#5-track-usage-and-top-up]
+
+Galan maglumaty `GET /api/esim/usage?iccid=...` arkaly, günme-gün bölünişigi bolsa `GET /api/esim/usage/details?iccid=...` arkaly okaň. [eSIM-ler](/esims/esims) sahypasyna serediň.
+
+Müşderiňize has köp maglumat gerek bolanda, [doldurma prosesine](/esims/topup-flow) eýeriň. Doldurma diňe ony goldaýan eSIM-ler üçin işleýär (`withTopUp` bahasy `true`).
+
+## 6. Wakalary diňläň [#6-listen-for-events]
+
+Yzygiderli soramagyň ýerine webhook URL-ini sazlaň we Roamify-a size habar bermäge mümkinçilik beriň. Roamify [eSIM statusy](/webhooks/types/esim-status), [eSIM ulanylyşy](/webhooks/types/esim-usage), [hyzmatdaş balansy](/webhooks/types/partner-balance), [affiliat sargytlary](/webhooks/types/affiliate-orders) we [pul gaýtarmalary](/webhooks/types/refund) üçin gol çekilen wakalary iberýär. [Webhooklar](/webhooks/overview) sahypasyna serediň.
+
+Her bir talaby `X-Roamify-Signature` header-i (HMAC-SHA256) arkaly barlaň we 3 sekundyň içinde `200 OK` jogabyny beriň. [Webhook barlagy](/webhooks/verification) sahypasyna serediň.
+
+## Bir zat nädogry bolsa [#if-something-goes-wrong]
+
+- Statusy we habary [API ýalňyşlyklary](/errors) sahypasynda gözläň.
+- Eger müşderiňiz eSIM-i ulanyp bilmese, [pul gaýtarma talabyny](/esims/refunds) iberiň. Roamify goldaw topary ony gözden geçirýär we pul diňe tassyklanandan soň gaýtarylýar.
+- Beýleki ähli meseleler boýunça [support@getroamify.com](mailto:support@getroamify.com) salgysyna ýazyň ýa-da [FAQ](/faq) sahypasyna serediň.

@@ -1,0 +1,283 @@
+---
+title: "eSIM API-yə ümumi baxış"
+sidebarTitle: "Ümumi baxış"
+description: "Roamify eSIM API nələri əhatə edir və tipik inteqrasiya necə qurulur: paket tapın, sifariş verin, eSIM yaradın, istifadəni izləyin və top-up edin."
+---
+
+eSIM API öz məhsulunuzdan səyahət eSIM-ləri satmağa imkan verir. Kataloqa baxırsınız, qabaqcadan ödənilmiş balansınızdan eSIM-lər alırsınız, hər eSIM-i müştərinizə təqdim edirsiniz və onlara daha çox data lazım olduqda top-up edirsiniz. Bu səhifə endpoint-lərin xəritəsini verir və tipik inteqrasiyanı addım-addım izah edir. Daha qısa, tapşırığa yönəlmiş versiya üçün [Tətbiqinizdə eSIM-ləri necə satmalı](/guides/sell-esims-in-your-app) səhifəsinə baxın.
+
+## eSIM API nələri əhatə edir [#roamify-esim-overview]
+<Cards>
+<Card title="Ölkələr" href="/esims/countries">İstiqamətləri və paketləri süzmək üçün dəyərləri siyahılayın.</Card>
+<Card title="Paketlər" href="/esims/packages">Kataloqa baxın və satmaq üçün paket seçin.</Card>
+<Card title="Sifarişlər" href="/esims/orders">eSIM-lər və top-up-lar alın, sifarişlərinizi axtarın.</Card>
+<Card title="eSIM-lər" href="/esims/esims">eSIM profilləri yaradın, eSIM-ləri axtarın və istifadəni yoxlayın.</Card>
+<Card title="Top-up axını" href="/esims/topup-flow">Müştərinizin artıq istifadə etdiyi eSIM-ə data əlavə edin.</Card>
+<Card title="eSIMs Link" href="/esims/esims-link">Müştərinizə eSIM-i quraşdırmaq üçün hostinqli səhifə verin.</Card>
+<Card title="eSIM hadisələri" href="/esims/events">eSIM-in həyat dövrü tarixçəsinə baxın.</Card>
+<Card title="Geri ödənişlər" href="/esims/refunds">Aldığınız eSIM-lər üçün geri ödəniş tələb edin.</Card>
+<Card title="Vauçerlər" href="/esims/vouchers">İstifadə oluna bilən eSIM kodları yaradın. Yalnız seçilmiş partnyorlar üçün.</Card>
+<Card title="Uyğun cihazlar" href="/esims/compatible-devices">Hansı cihazların eSIM dəstəklədiyini yoxlayın.</Card>
+<Card title="Balans" href="/esims/balance">Sifarişlərinizin ödənildiyi vəsaiti yoxlayın.</Card>
+</Cards>
+
+## İnteqrasiya axını [#recommended-steps-to-use-esim-api]
+Hər sorğu iki mühitdən birinə göndərilir. Development mühitində qurun və test edin, sonra production üçün host-u dəyişin:
+
+| Mühit | Əsas URL |
+| --- | --- |
+| Development | `https://api-dev.getroamify.com` |
+| Production | `https://api.getroamify.com` |
+
+### Çağırışlar bir-biri ilə necə əlaqələnir [#step-0-flow-diagram]
+```mermaid
+sequenceDiagram
+    participant App as Tətbiqiniz
+    participant API as Roamify API
+    participant C as Müştəri
+    App->>API: GET /api/esim/packages
+    API-->>App: Hər birində packageId olan paketlər
+    App->>API: POST /api/esim/order
+    API-->>App: Hər eSIM üçün esimId olan sifariş
+    App->>API: POST /api/esim/apply
+    API-->>App: ICCID və QR kodu olan eSIM profili
+    App->>C: QR kod və ya quraşdırma linki
+    Note over C: eSIM-i quraşdırır və səyahət edir
+    App->>API: GET /api/esim/usage?iccid=...
+    API-->>App: İstifadə olunan və qalan data
+    App->>API: GET /api/esim/topup/packages?iccid=...
+    API-->>App: Uyğun top-up paketləri
+    App->>API: POST /api/esim/order/topup
+    API-->>App: Top-up sifarişi
+```
+
+Aşağıdakı addımlar eyni ardıcıllığı izləyir. Hər biri bütün sahələrin və xətaların olduğu arayış səhifəsinə keçid verir.
+
+### 1. Giriş tokeni alın [#step-1-authentication]
+Giriş tokeninizi [Roamify Partner Portal](https://partner.getroamify.com/sign-in)-dan kopyalayın; orada o, API Key adlanır. Hesabınız yoxdursa, [qeydiyyatdan keçin](https://partner.getroamify.com/sign-up) və ya [support@getroamify.com](mailto:support@getroamify.com) ilə əlaqə saxlayın.
+
+Tokeni hər sorğunun `Authorization` başlığında Bearer token kimi göndərin. Bu səhifədəki nümunələr onu `ROAMIFY_API_KEY` mühit dəyişənindən oxuyur. [Autentifikasiya](/authentication) səhifəsinə baxın.
+
+### 2. Paket tapın [#step-2-get-esim-packages]
+Kataloqa baxmaq üçün `GET /api/esim/packages` çağırın və müştərinizin seçdiyi paketin `packageId` dəyərini saxlayın.
+
+- Nəticələr səhifələnir. `page` və `pageSize` ötürün və `pagination.hasNextPage` dəyəri `true` olduqca səhifələri sorğulamağa davam edin.
+- İstiqamətə görə süzmək üçün əvvəlcə [`GET /api/esim/countries`](/esims/countries) çağırın. Onun `name` dəyərini `country` kimi, yaxud `code` dəyərini `countryCode` kimi ötürün.
+- Həmçinin `geography`, `days`, `gbs` və `isUnlimited` üzrə süzə bilərsiniz.
+
+#### Sorğu nümunəsi [#usage---how-to-get-esim-packages]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/packages?countryCode=US&page=1&pageSize=50' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/packages', {
+    params: { countryCode: 'US', page: 1, pageSize: 50 },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Tam arayış: [Paketlər](/esims/packages).
+
+### 3. Balansınızı yoxlayın [#step-8-get-balance]
+Sifarişlər qabaqcadan ödənilmiş hesab balansınızdan ödənilir və balans sifarişi ödəməyə kifayət etmirsə, sifariş `409` ilə uğursuz olur. Böyük sifarişlərdən əvvəl `GET /api/balance` çağırın və ya [partnyor balansı webhook-una](/webhooks/types/partner-balance) abunə olun.
+
+#### Sorğu nümunəsi [#usage---how-to-check-your-balance]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/balance' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/balance', {
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Tam arayış: [Balans](/esims/balance).
+
+### 4. Sifariş verin [#step-3-submit-an-esim-order]
+`packageId` və `quantity` dəyərlərindən ibarət `items` massivi ilə `POST /api/esim/order` çağırın. Öz `referenceId` dəyərinizi əlavə edin: o, unikal olmalıdır və vaxt bitdikdən sonra iki dəfə almaq əvəzinə sifarişi yenidən tapmağa imkan verir. Cavabda hər eSIM üçün `esimId` var.
+
+eSIM-ləri bir çağırışda sifariş etmək və yaratmaq üçün əvəzində [ani sifarişdən](/esims/orders#create-instant-esim-order) istifadə edin və 5-ci addımı buraxın.
+
+#### Sorğu nümunəsi [#usage---how-to-create-an-esim-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "items": [
+      { "packageId": "esim-cambodia-7days-1gb-all", "quantity": 1 }
+    ],
+    "referenceId": "ref-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order',
+    {
+      items: [{ packageId: 'esim-cambodia-7days-1gb-all', quantity: 1 }],
+      referenceId: 'ref-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Tam arayış: [Sifarişlər](/esims/orders).
+
+### 5. eSIM profilini yaradın [#step-4-generate-esim]
+Sifariş edilmiş eSIM-i müştərinizin quraşdıra biləcəyi profilə çevirmək üçün `POST /api/esim/apply` çağırın. Aşağıdakılardan yalnız birini göndərin:
+
+- bir eSIM yaratmaq üçün sifariş cavabından `esimId`.
+- həmin sifarişdəki bütün eSIM-ləri yaratmaq üçün sifarişinizin `referenceId` dəyəri.
+
+Cavabda eSIM-in `iccid` dəyəri, QR kodu və LPA aktivləşdirmə kodu var. Bunları müştərinizə verin və ya onun üçün [eSIMs Link](/esims/esims-link) yaradın.
+
+<Callout type="warn">
+Paketin `requirements.travelDate` dəyəri `true`-dursa, həmçinin səyahətin ilk günü olan `startDate` dəyərini `YYYY-MM-DD` formatında (məsələn, `2026-07-01`) göndərməlisiniz. [eSIM profilini yaradın](/esims/esims#generate-esim-profile) bölməsinə baxın.
+</Callout>
+
+#### Sorğu nümunəsi [#usage---how-to-generate-an-esim-profile]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/apply' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "esimId": "b06036c5-eadc-4f88-aa31-8c207fec91ec"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/apply',
+    { esimId: 'b06036c5-eadc-4f88-aa31-8c207fec91ec' },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Tam arayış: [eSIM-lər](/esims/esims#generate-esim-profile).
+
+### 6. İstifadəni izləyin [#step-5-get-esim-usage]
+Müştərinizin nə qədər data istifadə etdiyini görmək üçün eSIM-in `iccid` dəyəri ilə `GET /api/esim/usage` çağırın. `withUsageCheck` dəyəri `false` olan paketlər üçün istifadə məlumatı mövcud deyil. Dövri sorğulama əvəzinə bildiriş almaq üçün [eSIM istifadəsi webhook-una](/webhooks/types/esim-usage) abunə olun.
+
+#### Sorğu nümunəsi [#usage---how-to-check-esim-usage]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/usage?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/usage', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Tam arayış: [eSIM-lər](/esims/esims#get-esim-usage).
+
+### 7. Uyğun top-up paketlərini tapın [#step-6-get-compatible-top-up-packages-for-an-esim]
+Müştərinizə daha çox data lazım olduqda eSIM-in `iccid` dəyəri ilə `GET /api/esim/topup/packages` çağırın. O, yalnız həmin eSIM-ə əlavə oluna bilən paketləri qaytarır. Yalnız `withTopUp` dəyəri `true` olan eSIM-lər top-up edilə bilər.
+
+| Sorğu parametri | Tip | Məcburi | Təsvir |
+| --- | --- | --- | --- |
+| `iccid` | string | Bəli | eSIM-in ICCID-si. |
+| `days` | number | Xeyr | Yalnız dəqiq bu qədər gün etibarlı olan paketlər. |
+| `gbs` | number | Xeyr | Yalnız GB ilə dəqiq bu qədər data olan paketlər. |
+| `isUnlimited` | boolean | Xeyr | Yalnız limitsiz data paketlərini qaytarmaq üçün `true` göndərin. |
+| `packageId` | string | Xeyr | Yalnız bu ID-li paket. |
+
+#### Sorğu nümunəsi [#usage---fetch-compatible-top-ups]
+```bash tab="curl"
+curl --request GET \
+  --url 'https://api-dev.getroamify.com/api/esim/topup/packages?iccid=894000000000029365' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY"
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .get('https://api-dev.getroamify.com/api/esim/topup/packages', {
+    params: { iccid: '894000000000029365' },
+    headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` },
+  })
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+[Top-up axını](/esims/topup-flow) qərar nöqtələrini və xətaları əvvəldən axıra qədər əhatə edir.
+
+### 8. eSIM-i top-up edin [#step-7-top-up-an-esim]
+Uyğun top-up paketinin `iccid` və `packageId` dəyərləri ilə `POST /api/esim/order/topup` çağırın. İstənilən sifarişdə olduğu kimi unikal `referenceId` əlavə edin.
+
+#### Sorğu nümunəsi [#usage---how-to-create-a-top-up-order]
+```bash tab="curl"
+curl --request POST \
+  --url 'https://api-dev.getroamify.com/api/esim/order/topup' \
+  --header "Authorization: Bearer $ROAMIFY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{
+    "iccid": "894000000000029365",
+    "packageId": "esim-cambodia-7days-1gb-all",
+    "referenceId": "ref-topup-123456"
+  }'
+```
+
+```javascript tab="JavaScript"
+const axios = require('axios');
+
+axios
+  .post(
+    'https://api-dev.getroamify.com/api/esim/order/topup',
+    {
+      iccid: '894000000000029365',
+      packageId: 'esim-cambodia-7days-1gb-all',
+      referenceId: 'ref-topup-123456',
+    },
+    { headers: { Authorization: `Bearer ${process.env.ROAMIFY_API_KEY}` } },
+  )
+  .then((response) => console.log(response.data))
+  .catch((error) => console.error(error.response?.data ?? error));
+```
+
+Tam arayış: [Sifarişlər](/esims/orders#create-top-up-order).
+
+## Növbəti addımlar [#the-end]
+- eSIM statusu, istifadəsi və balans dəyişiklikləri üçün dövri sorğulamanı [webhook-larla](/webhooks/overview) əvəz edin.
+- Canlıya keçməzdən əvvəl [Təkrar cəhdlər və idempotentlik](/guides/retries-and-idempotency) səhifəsini oxuyun.
+- İstənilən xəta mesajını [API xətaları](/errors) səhifəsində axtarın.
+
+Suallarınız var? [support@getroamify.com](mailto:support@getroamify.com) ilə əlaqə saxlayın.

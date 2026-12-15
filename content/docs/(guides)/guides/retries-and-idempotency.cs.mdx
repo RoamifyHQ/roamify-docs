@@ -1,0 +1,52 @@
+---
+title: "Opakování požadavků a idempotence"
+description: "Bezpečně opakujte požadavky na Roamify API: které chyby jsou dočasné, jak referenceId zabraňuje duplicitním objednávkám a voucherům a proč neopakovat naslepo požadavky na pojištění."
+---
+
+Síťová volání selhávají a požadavek, u kterého vypršel časový limit, mohl přesto uspět. Tento průvodce ukazuje, jak opakovat požadavky na Roamify API, aniž byste vytvořili duplicitní objednávku, dávku voucherů nebo pojistku.
+
+## Opakujte pouze dočasné chyby [#retry-only-temporary-errors]
+
+Odpovědi `429`, `500` a `503` opakujte s exponenciálním backoffem, a pokud přetrvávají, kontaktujte podporu. `400`, `404` a `422` popisují problém s požadavkem, proto požadavek opravte, místo abyste ho opakovali. Před opakováním si přečtěte odpověď `409`: znamená, že prostředek je již ve stavu, který je s vaším požadavkem v konfliktu, často proto, že dřívější pokus uspěl. Úplný seznam najdete v [Chybách API](/errors#which-errors-to-retry).
+
+## Používejte referenceId [#use-a-referenceid]
+
+Objednávky a dávky voucherů přijímají volitelné vlastní `referenceId`. Posílejte ho pokaždé. API odmítne druhý požadavek se stejným `referenceId` kódem `409`, takže opakování nemůže vytvořit duplikát a vy můžete dohledat, co vytvořil první pokus.
+
+Když u požadavku na vytvoření vyprší časový limit nebo selže s chybou `5xx`, dohledejte ho podle `referenceId` dříve, než ho pošlete znovu:
+
+```mermaid
+flowchart TD
+    A["U požadavku na vytvoření vyprší časový limit nebo selže s 5xx"] --> B["Dohledání podle referenceId"]
+    B -->|"Nalezeno"| C["Použití toho, co vytvořil první pokus"]
+    B -->|"Nenalezeno"| D["Opětovné odeslání se stejným referenceId"]
+```
+
+- **Objednávky eSIM** (`POST /api/esim/order`, `POST /api/esim/order/instant` a `POST /api/esim/order/topup`): `referenceId` musí být jedinečné napříč všemi vašimi objednávkami, včetně objednávek pojištění. Opakování vrátí `409` „Order with the same referenceId already exists“. Objednávku dohledáte pomocí `GET /api/esim/order?referenceId=...`. Viz [Objednávky](/esims/orders).
+- **Objednávky pojištění** (`POST /api/insurance/order`): platí stejné pravidlo a opakování vrátí `409`. Viz [Objednávky pojištění](/insurance/orders).
+- **Vouchery** (`POST /api/esim/vouchers`): požadavek bez `referenceId` není idempotentní a opakování vytvoří celou druhou dávku. S `referenceId` vrátí opakování již vytvořené dávky `409` a tuto dávku můžete načíst pomocí `GET /api/esim/vouchers?referenceId=...`. Viz [Vouchery](/esims/vouchers).
+
+### Okamžité objednávky [#instant-orders]
+
+`POST /api/esim/order/instant` vytvoří objednávku a poté v rámci téhož volání vygeneruje její eSIM, což může chvíli trvat. Nastavte časový limit klienta alespoň na 60 sekund.
+
+Pokud volání vyprší, dohledejte objednávku podle `referenceId` dříve, než ho zopakujete. Pokud objednávka existuje, neobjednávejte znovu: přečtěte `esimId` každé položky, načtěte eSIM pomocí `GET /api/esim?esimId=...` a každou eSIM, která ještě není připravená, vygenerujte pomocí [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Totéž platí, když okamžitá objednávka odpoví `400` s objektem `recovery`, k čemuž dochází, když balíček vyžaduje datum cesty. Objednávka byla vytvořena, proto neobjednávejte znovu. Dokončete ji pomocí `POST /api/esim/apply` a `startDate` a předejte `referenceId` z `recovery`. Pokud jste `referenceId` neposlali, získejte hodnoty `esimId` pomocí `GET /api/esim/order?orderId=...` a aplikujte každou z nich.
+
+## Vydání pojistky není idempotentní [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` vydává pojistku. Aplikace na pojistku, která je již ve stavu `ISSUED`, `ACTIVE` nebo `EXPIRED`, vrátí `409`, proto ji naslepo neopakujte. Místo toho si přečtěte zprávu:
+
+- **„currently being issued“**: dotazujte se pomocí `GET /api/insurance/policy?policyId=...`, dokud nebude dokument pojistky připraven.
+- **„already been issued“**: pojistka existuje a nelze ji aplikovat znovu.
+
+`502` znamená, že vydání selhalo. Před dalším pokusem o aplikaci zkontrolujte pojistku pomocí `GET /api/insurance/policy` a řiďte se zprávou: zkuste to později, nebo opravte údaje cestovatele. Viz [Pojistky](/insurance/policies).
+
+## Žádosti o refundaci [#refund-requests]
+
+eSIM může mít současně jen jednu otevřenou žádost o refundaci. Druhá žádost, zatímco je první ve stavu `PENDING` nebo `PROCESSING`, vrátí `409` s `refundId` otevřené žádosti, takže opakování nemůže vytvořit duplikát. V hromadném požadavku se opakované `iccid` nebo `esimId` vrátí jako `DUPLICATE` a zachová se pouze první položka. Viz [Refundace](/esims/refunds).
+
+## Webhooky se mohou opakovat [#webhooks-can-repeat]
+
+Roamify může stejný webhook doručit vícekrát, proto obslužnou rutinu navrhněte tak, aby bylo bezpečné ji spustit dvakrát. Pokud váš endpoint neodpoví `200 OK` do 3 sekund, Roamify webhook zopakuje až 3krát s prodlužujícími se intervaly (viz [Ověření webhooků](/webhooks/verification)). Událost refundace má stálé `event_id`, které je u každého doručení téže události stejné, takže můžete zahodit již zpracované události. Viz [Událost refundace](/webhooks/types/refund#handling-duplicates).

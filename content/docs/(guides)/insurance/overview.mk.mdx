@@ -1,0 +1,276 @@
+---
+title: "Преглед на Insurance API"
+sidebarTitle: "Преглед"
+description: "Како функционира Roamify Insurance API: прелистајте производи за осигурување, резервирајте полиси со нарачка, а потоа издадете ја секоја полиса за именуван патник."
+---
+
+Insurance API ви овозможува да продавате патничко осигурување заедно со eSIM. Прво прочитајте ја оваа страница: објаснува како осигурувањето се разликува од eSIM и ве води низ целосна интеграција, од пронаоѓање пакет до испраќање на полисата на вашиот клиент.
+
+<Callout type="warn">
+**Услов: само државјани и жители на Саудиска Арабија.** Пакетите за осигурување можете да ги продавате само на патници што се државјани или жители на Саудиска Арабија. Проверките на барањата кај Roamify се поблаги од оние на осигурителот, па неподобен патник може да ја помине валидацијата на `POST /api/insurance/apply`, а сепак да биде одбиен при издавањето на полисата.
+</Callout>
+
+## Што опфаќа Insurance API [#roamify-insurance-overview]
+
+<Cards>
+<Card title="Земји" href="/insurance/countries">Прикажете ги земјите што ги покрива каталогот за осигурување.</Card>
+<Card title="Пакети" href="/insurance/packages">Прелистајте производи за осигурување и податоците за патникот што ги бара секој од нив.</Card>
+<Card title="Нарачки" href="/insurance/orders">Резервирајте полиси и следете ги вашите нарачки за осигурување.</Card>
+<Card title="Полиси" href="/insurance/policies">Издадете резервирана полиса за патник и проверете го нејзиниот статус.</Card>
+</Cards>
+
+## Како осигурувањето се разликува од eSIM [#how-insurance-differs-from-esims]
+Ако веќе сте го интегрирале eSIM API, три работи функционираат поинаку:
+
+1. **Нарачувањето и издавањето се посебни чекори.** `POST /api/insurance/order` резервира по една полиса за секоја единица од `quantity` и враќа `policyId` за секоја. Полисата се издава дури кога ќе повикате `POST /api/insurance/apply` со податоците за патникот.
+2. **Податоците за патникот ги собирате пред издавањето.** Секој пакет има објект `requirements` што ги наведува полињата за патникот што мора да ги соберете. Видете [Полиси](/insurance/policies).
+3. **Двата каталога не се мешаат.** Секој `packageId` за осигурување почнува со `insurance-`. Не можете да нарачувате пакети за осигурување преку `POST /api/esim/order`, ниту eSIM пакети преку `POST /api/insurance/order`.
+
+## Текот накратко [#step-0-flow-diagram]
+
+```mermaid
+sequenceDiagram
+    participant App as Вашата апликација
+    participant R as Roamify
+    participant T as Патник
+    App->>R: GET /api/insurance/packages
+    R-->>App: Пакети, секој со своите requirements
+    App->>T: Соберете ги потребните податоци за патникот
+    App->>R: POST /api/insurance/order
+    R-->>App: Нарачка со по еден policyId за секоја полиса
+    App->>R: POST /api/insurance/apply
+    R-->>App: Издадена полиса со policyLink
+    App->>T: Испратете го policyLink
+```
+
+## Чекори за интеграција [#recommended-steps-to-use-insurance-api]
+Секој чекор води до својата референтна страница, која ги има целосните шеми на барањето и одговорот.
+
+### 1. Добијте токен за пристап [#step-1-authentication]
+Секое барање освен списокот на земји бара ваш токен за пристап. Добијте го од [Partner Portal](https://partner.getroamify.com/sign-in), каде што се нарекува API Key. Ако немате сметка, [регистрирајте се](https://partner.getroamify.com/sign-up) или контактирајте со [support@getroamify.com](mailto:support@getroamify.com).
+
+Испраќајте го токенот како Bearer токен во заглавието `Authorization`. Видете [Автентикација](/authentication).
+
+### 2. Прикажете ги поддржаните земји [#step-2-get-supported-countries]
+Повикајте `GET /api/insurance/countries` за да видите кои земји ги покрива каталогот за осигурување. Оваа крајна точка не бара токен за пристап.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/countries' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/countries', {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Видете [Земји](/insurance/countries) за целосната референца.
+
+### 3. Пронајдете пакет [#step-3-get-insurance-packages]
+Повикајте `GET /api/insurance/packages` за да ги прикажете пакетите за осигурување. За да филтрирате по земја, користете вредност од чекор 2: `name` на земјата како `country` или нејзиниот `code` како `countryCode`. Можете да филтрирате и по `geography`, `day` и `packageId`.
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/packages?countryCode=SA' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/packages', {
+    params: {
+        countryCode: 'SA'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+<Callout type="info">
+Прочитајте го објектот `requirements` на пакетот што планирате да го продавате. Тој ви кажува кои податоци за патникот да ги соберете пред да можете да ја издадете полисата во чекор 5.
+</Callout>
+
+Видете [Пакети](/insurance/packages) за целосната референца.
+
+### 4. Резервирајте полиси со нарачка [#step-4-submit-an-insurance-order]
+Повикајте `POST /api/insurance/order` за да резервирате полиси. Нарачката се наплаќа од вашето партнерско салдо.
+
+| Поле во телото | Тип | Задолжително | Опис |
+| --- | --- | --- | --- |
+| `items` | `array` | Да | Пакетите што се нарачуваат, најмалку една ставка. |
+| `items[].packageId` | `string` | Да | ID на пакетот за осигурување. Мора да почнува со `insurance-`. |
+| `items[].quantity` | `integer` | Да | Колку полиси да се резервираат за овој пакет, најмалку `1`. Една нарачка може да содржи најмногу 5 полиси вкупно. |
+| `referenceId` | `string` | Не | Ваша сопствена референца за нарачката. Не смее да се совпаѓа со некоја од вашите претходни нарачки. |
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/order' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "items": [
+        {
+            "packageId": "Package ID",
+            "quantity": 1
+        }
+    ]
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/order', {
+    items: [
+        {
+            packageId: 'Package ID',
+            quantity: 1
+        }
+    ]
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Одговорот има по една ставка за секоја резервирана полиса, секоја со свој `policyId`. `quantity` од `2` враќа две ставки со две различни вредности `policyId`. Видете [Нарачки](/insurance/orders) за целосната референца.
+
+### 5. Издадете ја секоја полиса [#step-5-apply-insurance]
+Резервираната полиса сè уште нема патник. За да ја издадете, повикајте `POST /api/insurance/apply` со `policyId` од чекор 4 и податоците за патникот.
+
+| Поле во телото | Тип | Задолжително | Опис |
+| --- | --- | --- | --- |
+| `policyId` | `string` | Да | ID на резервираната полиса. |
+| `startDate` | `string` | Да | Датум на почеток на покриеноста, `DD/MM/YYYY`. |
+| `endDate` | `string` | Да | Датум на крај на покриеноста, `DD/MM/YYYY`. |
+| `mobile` | `string` | Да | Мобилниот број на патникот: од 8 до 15 цифри во меѓународен формат, без почетниот `+`. |
+| `email` | `string` | Да | Адресата за е-пошта на патникот. |
+| `insurer` | `object` | Да | Главниот осигуреник. `firstName`, `lastName` и `nationality` се секогаш задолжителни. `dateOfBirth`, `idNumber` и `passportNumber` се задолжителни кога `requirements` на пакетот ги бараат. |
+
+<Callout type="warn">
+Покриеноста не може да почне денес. `startDate` мора да биде најмалку 1 ден во иднина, `endDate` мора да биде по `startDate`, а периодот мора да се вклопи во деновите што ги покрива пакетот.
+</Callout>
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/insurance/apply' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "policyId": "Policy ID",
+    "startDate": "01/08/2026",
+    "endDate": "08/08/2026",
+    "mobile": "966512345678",
+    "email": "traveller@example.com",
+    "insurer": {
+        "firstName": "Fahad",
+        "lastName": "Al Otaibi",
+        "nationality": "Saudi Arabia",
+        "dateOfBirth": "24/06/1990",
+        "idNumber": "1012345678"
+    }
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/insurance/apply', {
+    policyId: 'Policy ID',
+    startDate: '01/08/2026',
+    endDate: '08/08/2026',
+    mobile: '966512345678',
+    email: 'traveller@example.com',
+    insurer: {
+        firstName: 'Fahad',
+        lastName: 'Al Otaibi',
+        nationality: 'Saudi Arabia',
+        dateOfBirth: '24/06/1990',
+        idNumber: '1012345678'
+    }
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+При успех, одговорот е издадената полиса. Нејзиниот објект `policy` го содржи бројот на полисата на осигурителот, `policyNo`, и `policyLink` што можете да му го испратите на вашиот клиент. Видете [Полиси](/insurance/policies) за целосната референца, вклучително и [кои полиња за патникот се задолжителни](/insurance/policies#which-traveller-fields-are-required).
+
+### 6. Проверете ја полисата [#step-6-get-policy]
+Повикајте `GET /api/insurance/policy` со `policyId` за да ја прочитате тековната состојба на полисата.
+
+<Callout type="info">
+Ако `POST /api/insurance/apply` врати `409` со порака дека полисата моментално се издава, не повикувајте apply повторно. Проверувајте периодично со `GET /api/insurance/policy?policyId=...` додека `status` не стане `ISSUED`.
+</Callout>
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/insurance/policy?policyId=Policy ID' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/insurance/policy', {
+    params: {
+        policyId: 'Policy ID'
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+Видете [Полиси](/insurance/policies) за целосната референца и списокот на [статуси на полисата](/insurance/policies#policy-statuses).
+
+## Помош [#the-end]
+Со ова интеграцијата е завршена. Ако имате прашања, контактирајте со [support@getroamify.com](mailto:support@getroamify.com).

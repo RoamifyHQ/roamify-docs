@@ -1,0 +1,52 @@
+---
+title: "Uudelleenyritykset ja idempotenssi"
+description: "Yritä Roamify API -pyyntöjä uudelleen turvallisesti: mitkä virheet ovat tilapäisiä, miten referenceId estää päällekkäiset tilaukset ja voucherit ja miksi vakuutuksia ei pidä yrittää uudelleen sokeasti."
+---
+
+Verkkokutsut epäonnistuvat, ja aikakatkaistu pyyntö on voinut silti onnistua. Tämä opas näyttää, miten voit yrittää Roamify API -pyyntöjä uudelleen luomatta päällekkäistä tilausta, voucher-erää tai vakuutusta.
+
+## Yritä uudelleen vain tilapäisiä virheitä [#retry-only-temporary-errors]
+
+Yritä uudelleen vastauksia `429`, `500` ja `503` eksponentiaalisesti kasvavin viivein ja ota yhteyttä tukeen, jos ne jatkuvat. `400`, `404` ja `422` kuvaavat ongelmaa pyynnössä, joten korjaa pyyntö sen sijaan, että toistaisit sen. Lue `409` ennen kuin yrität uudelleen: se tarkoittaa, että resurssin tila on jo ristiriidassa pyyntösi kanssa, usein siksi, että aiempi yritys onnistui. Täydellinen luettelo on sivulla [API-virheet](/errors#which-errors-to-retry).
+
+## Käytä referenceId-arvoa [#use-a-referenceid]
+
+Tilaukset ja voucher-erät hyväksyvät valinnaisen oman `referenceId`-arvon. Lähetä se joka kerta. API hylkää toisen pyynnön, jolla on sama `referenceId`, koodilla `409`, joten uudelleenyritys ei voi luoda kaksoiskappaletta, ja voit tarkistaa, mitä ensimmäinen yritys loi.
+
+Kun luontipyyntö aikakatkaistaan tai epäonnistuu `5xx`-virheellä, hae se `referenceId`-arvolla ennen kuin lähetät sen uudelleen:
+
+```mermaid
+flowchart TD
+    A["Luontipyyntö aikakatkaistaan tai epäonnistuu 5xx-virheellä"] --> B["Hae se referenceId-arvolla"]
+    B -->|"Löytyy"| C["Käytä sitä, mitä ensimmäinen yritys loi"]
+    B -->|"Ei löydy"| D["Lähetä se uudelleen samalla referenceId-arvolla"]
+```
+
+- **eSIM-tilaukset** (`POST /api/esim/order`, `POST /api/esim/order/instant` ja `POST /api/esim/order/topup`): `referenceId`-arvon on oltava yksilöllinen kaikkien tilaustesi kesken, vakuutustilaukset mukaan lukien. Toisto palauttaa `409` "Order with the same referenceId already exists". Hae tilaus kutsulla `GET /api/esim/order?referenceId=...`. Katso [Tilaukset](/esims/orders).
+- **Vakuutustilaukset** (`POST /api/insurance/order`): sama sääntö pätee, ja toisto palauttaa `409`. Katso [Vakuutustilaukset](/insurance/orders).
+- **Voucherit** (`POST /api/esim/vouchers`): pyyntö ilman `referenceId`-arvoa ei ole idempotentti, ja uudelleenyritys luo kokonaan toisen erän. Kun `referenceId` on mukana, jo luodun erän toisto palauttaa `409`, ja voit hakea kyseisen erän kutsulla `GET /api/esim/vouchers?referenceId=...`. Katso [Voucherit](/esims/vouchers).
+
+### Pikatilaukset [#instant-orders]
+
+`POST /api/esim/order/instant` luo tilauksen ja luo sitten sen eSIMit samassa kutsussa, mikä voi kestää jonkin aikaa. Aseta asiakkaan aikakatkaisuksi vähintään 60 sekuntia.
+
+Jos kutsu aikakatkaistaan, hae tilaus `referenceId`-arvolla ennen kuin yrität uudelleen. Jos tilaus on olemassa, älä tilaa uudelleen: lue kunkin rivin `esimId`, hae eSIM kutsulla `GET /api/esim?esimId=...` ja luo jokainen eSIM, joka ei ole vielä valmis, kutsulla [`POST /api/esim/apply`](/esims/esims#generate-esim-profile).
+
+Sama pätee, kun pikatilaus vastaa `400` ja `recovery`-objektin, mikä tapahtuu, kun paketti tarvitsee matkapäivän. Tilaus luotiin, joten älä tilaa uudelleen. Viimeistele se kutsulla `POST /api/esim/apply` ja `startDate`-arvolla ja välitä `recovery`-objektin `referenceId`. Jos et lähettänyt `referenceId`-arvoa, hae `esimId`-arvot kutsulla `GET /api/esim/order?orderId=...` ja käsittele kukin niistä apply-kutsulla.
+
+## Vakuutuksen myöntäminen ei ole idempotenttia [#insurance-issuance-is-not-idempotent]
+
+`POST /api/insurance/apply` myöntää vakuutuksen. Jos vakuutus on jo tilassa `ISSUED`, `ACTIVE` tai `EXPIRED`, kutsu palauttaa `409`, joten älä yritä sitä uudelleen sokeasti. Lue sen sijaan viesti:
+
+- **"currently being issued"**: kysele `GET /api/insurance/policy?policyId=...` toistuvasti, kunnes vakuutusasiakirja on valmis.
+- **"already been issued"**: vakuutus on olemassa, eikä sitä voi myöntää uudelleen.
+
+`502` tarkoittaa, että myöntäminen epäonnistui. Tarkista vakuutus kutsulla `GET /api/insurance/policy` ennen uutta yritystä ja toimi viestin mukaan: yritä myöhemmin uudelleen tai korjaa matkustajan tiedot. Katso [Vakuutukset](/insurance/policies).
+
+## Hyvityspyynnöt [#refund-requests]
+
+eSIMillä voi olla kerrallaan vain yksi avoin hyvityspyyntö. Toinen pyyntö, kun edellinen on tilassa `PENDING` tai `PROCESSING`, palauttaa `409` ja avoimen pyynnön `refundId`-arvon, joten uudelleenyritys ei voi luoda kaksoiskappaletta. Joukkopyynnössä toistuva `iccid` tai `esimId` palautuu tilassa `DUPLICATE`, ja vain ensimmäinen merkintä säilytetään. Katso [Hyvitykset](/esims/refunds).
+
+## Webhookit voivat toistua [#webhooks-can-repeat]
+
+Roamify voi toimittaa saman webhookin useammin kuin kerran, joten tee käsittelijästäsi sellainen, että sen voi ajaa turvallisesti kahdesti. Jos päätepisteesi ei vastaa `200 OK` 3 sekunnin kuluessa, Roamify yrittää webhookia uudelleen enintään 3 kertaa kasvavin välein (katso [Webhookien varmennus](/webhooks/verification)). Hyvitystapahtumalla on pysyvä `event_id`, joka on sama saman tapahtuman jokaisessa toimituksessa, joten voit hylätä jo käsittelemäsi tapahtumat. Katso [Hyvitystapahtuma](/webhooks/types/refund#handling-duplicates).

@@ -1,0 +1,520 @@
+---
+title: "eSIM API: vautšerid"
+sidebarTitle: "Vautšerid"
+description: "Looge lunastatavate vautšerikoodide partiisid, millest igaüks annab ühe eSIM-i selle lunastajale. Saadaval valitud partneritele, lubatakse juurdepääsuloa kaupa."
+---
+
+Kasutage vautšereid, kui soovite eSIM-e jagada teadmata, kes neid kasutama hakkab. Loote koodide partii, jagate need välja omal valikul ja iga koodist saab üks eSIM inimesele, kes selle lunastab.
+
+<Callout type="idea">
+Proovige neid päringuid reaalajas API viites oma juurdepääsuloaga:
+
+- [Vautšerite loomine](/api-reference/vouchers/create-vouchers/)
+- [Vautšerite hankimine](/api-reference/vouchers/list-vouchers/)
+- [Vautšeri hankimine](/api-reference/vouchers/get-voucher/)
+- [Vautšeri hankimine koodi järgi](/api-reference/vouchers/get-voucher-by-code/)
+- [Vautšeri tühistamine](/api-reference/vouchers/revoke-voucher/)
+</Callout>
+
+<Callout type="warn">
+**Ainult valitud partneritele.** Vautšerite lõpp-punktid ei kuulu tavalisse partneri API-sse. Roamify lubab need juurdepääsuloa kaupa (Partner Portal nimetab seda API Key'ks) koos lubatud pakettide loendiga, mille jaoks see luba tohib vautšereid luua. Kui funktsioon pole teie loal lubatud, tagastab iga sellel lehel olev lõpp-punkt `403`. Selle lubamiseks võtke ühendust aadressil [support@getroamify.com](mailto:support@getroamify.com).
+</Callout>
+
+## Kuidas vautšerid toimivad [#how-vouchers-work]
+Vautšer on lunastatav kood, mille väärtus on üks eSIM. Erinevalt [tellimusest](/esims/orders) ei ole vautšer selle loomisel seotud ühegi reisijaga. Loote partii, jagate koodid laiali (kinkekaardid, kampaaniad, hotelli registreerimine, klienditoe heakskiiduks) ja koodi lunastaja saab eSIM-i endale.
+
+Roamify loob iga vautšeri taga oleva eSIM-i vautšeri loomisel, seega on partii piiratud 10 vautšeriga. Igal vautšeril on `code` ja `redeemUrl` kujul `https://www.getroamify.com/voucher/{code}`. Andke kliendile kood, kui ta sisestab selle käsitsi, või URL, kui saadate lingi.
+
+```mermaid
+sequenceDiagram
+    participant App as Teie rakendus
+    participant R as Roamify
+    participant C as Klient
+    App->>R: POST /api/esim/vouchers
+    R-->>App: Vautšerid koos code ja redeemUrl väärtusega
+    App->>C: Saatke code või redeemUrl
+    C->>R: Lunastamine Roamify veebisaidil
+    Note over R: Vautšeri olekuks saab REDEEMED
+    App->>R: GET /api/esim/voucher/code/...
+    R-->>App: Vautšer koos selle praeguse olekuga
+```
+
+## Juurdepääsunõuded [#access-requirements]
+Vautšeripäringute puhul tehakse kaks kontrolli, mõlemad seotud teie juurdepääsuloaga:
+
+| Kontroll | Kehtib | Viga ebaõnnestumisel |
+| --- | --- | --- |
+| Vautšerite funktsioon on teie loal lubatud | Iga vautšerite lõpp-punkt | `403` Voucher creation is not enabled for this API key |
+| `packageId` on teie loa lubatud loendis | Ainult [Vautšerite loomine](#create-vouchers) | `403` This packageId is not allowed for voucher creation with this API key |
+
+Lubatud loend annab juurdepääsu; see ei filtreeri. Luba, mille loendis pole ühtegi paketti, ei saa midagi luua. Lubatud paketid lepite Roamifyga kokku funktsiooni sisselülitamisel. API seda loendit ei tagasta, seega hoidke selle koopiat enda juures.
+
+## Vautšerite loomine [#create-vouchers]
+Loob ühe paketi jaoks vautšerite partii.
+
+`POST /api/esim/vouchers`. Nõuab teie juurdepääsuluba.
+
+| Sisu väli | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `packageId` | `string` | Jah | eSIM-i pakett, mille jaoks vautšereid luua. Peab olema teie loa lubatud loendis. |
+| `quantity` | `integer` | Ei | Mitu vautšerit luua, `1` kuni `10`. Vaikimisi `1`. |
+| `referenceId` | `string` | Ei | Teie enda identifikaator partii jaoks. Ei tohi olla tühi ega kattuda varasema partiiga. |
+| `notes` | `string` | Ei | Vabatekstiline märkus, mis salvestatakse partii igale vautšerile. Võib olla tühi string. |
+
+<Callout type="warn">
+**Saatke alati `referenceId`.** Vautšerite loomine ei ole iseenesest idempotentne: korratud päring ilma väärtuseta `referenceId` loob teise partii. Väärtusega `referenceId` tagastab juba läbi läinud partii kordamine `409` ja selle loodud vautšerid saate hankida päringuga [`GET /api/esim/vouchers?referenceId=...`](#get-vouchers).
+</Callout>
+
+### Näidispäring [#usage---create-a-batch-of-vouchers]
+
+```bash tab="curl"
+curl --request POST \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json' \
+--data '{
+    "packageId": "esim-global-one-year-365days-0gb-all",
+    "quantity": 2,
+    "referenceId": "campaign-2026-03",
+    "notes": "Spring campaign giveaway"
+}'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.post('https://api-dev.getroamify.com/api/esim/vouchers', {
+    packageId: 'esim-global-one-year-365days-0gb-all',
+    quantity: 2,
+    referenceId: 'campaign-2026-03',
+    notes: 'Spring campaign giveaway'
+}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Näidisvastus [#sample-response]
+Edukas päring tagastab `201 Created`.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"requestedQuantity": 2,
+		"quantity": 2,
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			},
+			{
+				"id": "3f9c1d42-6a77-4a0e-9d19-9d4c1c2f77ab",
+				"code": "T4W8ZP2N6C5H",
+				"redeemUrl": "https://www.getroamify.com/voucher/T4W8ZP2N6C5H",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "0c1a7b55-9f34-4b62-9a4e-2b7e5d0c9a11",
+				"orderId": "a1d2f3c4-5b6e-4f70-8a9b-0c1d2e3f4a5b",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Vastuse väljad [#response-fields]
+
+| Väli | Tüüp | Kirjeldus |
+| --- | --- | --- |
+| `referenceId` | `string` | Teie saadetud `referenceId` või tühi string, kui te seda ei saatnud. |
+| `requestedQuantity` | `integer` | Mitu vautšerit te taotlesite. |
+| `quantity` | `integer` | Mitu vautšerit tegelikult loodi. |
+| `vouchers` | `array` | Loodud vautšerid. Vt [vautšeri objekt](#the-voucher-object). |
+
+<Callout type="warn">
+Partii hõlmab mitut eSIM-i tellimust, seega võib `quantity` olla väiksem kui `requestedQuantity`, kui partii peatus poolel teel. Võrrelge neid kahte iga vastuse puhul. Ärge korrake sama päringut vahe tasategemiseks: loodud vautšerid on juba teie omad ja saate need hankida väärtuse `referenceId` järgi. Looge puuduolev kogus uue partiina uue väärtusega `referenceId`.
+</Callout>
+
+### Vead [#errors]
+
+| HTTP olek | Teade |
+| --- | --- |
+| `400` | "packageId" is required |
+| `400` | "quantity" must be a number |
+| `400` | "quantity" must be an integer |
+| `400` | "quantity" must be greater than or equal to 1 |
+| `400` | "quantity" must be less than or equal to 10 |
+| `400` | "referenceId" is not allowed to be empty |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `403` | This packageId is not allowed for voucher creation with this API key, please use one of the packages allowed for your account |
+| `409` | Vouchers with the same referenceId already exist, please make sure you have provided a unique referenceId |
+| `500` | Failed to create vouchers, please try again later |
+| `503` | Vouchers cannot be issued at the moment, please retry shortly or contact support |
+
+## Vautšerite hankimine [#get-vouchers]
+Loetleb teie vautšerid, uusimad eespool, valikuliste filtritega.
+
+`GET /api/esim/vouchers`. Nõuab teie juurdepääsuluba.
+
+| Päringuparameeter | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `referenceId` | `string` | Ei | Tagastab ainult selle väärtusega `referenceId` loodud vautšerid. |
+| `status` | `string` | Ei | Tagastab ainult selle olekuga vautšerid: `ACTIVE`, `REDEEMED` või `CANCELLED`, suurtähtedega. Vt [vautšerite olekud](#voucher-statuses). |
+| `packageId` | `string` | Ei | Tagastab ainult selle paketi vautšerid. |
+| `limit` | `integer` | Ei | Tagastatavate vautšerite maksimaalne arv, vähemalt `1`. |
+
+Tulemused on sorteeritud välja `createdAt` järgi, uusimad eespool. `limit` rakendub pärast sorteerimist, seega tagastab see kõige uuemad vautšerid. Ilma parameetrita `limit` saate kõik sobivad vautšerid.
+
+<Callout type="info">
+See lõpp-punkt ei ole lehekülgedeks jaotatud. Kui loote suuri koguseid, filtreerige väärtuse `referenceId` järgi, et lugeda üks partii korraga.
+</Callout>
+
+### Näidispäring [#usage---fetch-a-list-of-vouchers]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/vouchers?referenceId=campaign-2026-03&status=ACTIVE&limit=10' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+axios.get('https://api-dev.getroamify.com/api/esim/vouchers', {
+    params: {
+        referenceId: 'campaign-2026-03',
+        status: 'ACTIVE',
+        limit: 10
+    },
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Näidisvastus [#sample-response-1]
+`data.referenceId` kordab väärtust `referenceId`, mille järgi filtreerisite, või on tühi string, kui te selle järgi ei filtreerinud.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"referenceId": "campaign-2026-03",
+		"vouchers": [
+			{
+				"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+				"code": "R7K2M9QX4B1D",
+				"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+				"status": "ACTIVE",
+				"referenceId": "campaign-2026-03",
+				"packageId": "esim-global-one-year-365days-0gb-all",
+				"package": "1 GB - 365 Days",
+				"destination": "Global",
+				"price": 9,
+				"currency": "USD",
+				"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+				"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+				"notes": "Spring campaign giveaway",
+				"redeemedAt": null,
+				"createdAt": 1731837535,
+				"updatedAt": 1731837535
+			}
+		]
+	}
+}
+```
+
+### Vead [#errors-1]
+
+| HTTP olek | Teade |
+| --- | --- |
+| `400` | "status" must be one of [ACTIVE, REDEEMED, CANCELLED] |
+| `400` | "limit" must be a number |
+| `400` | "limit" must be an integer |
+| `400` | "limit" must be greater than or equal to 1 |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `500` | Failed to get vouchers, please try again later |
+
+## Vautšeri hankimine [#get-voucher]
+Tagastab ühe vautšeri selle ID järgi.
+
+`GET /api/esim/voucher/{voucherId}`. Nõuab teie juurdepääsuluba.
+
+| Teeparameeter | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Jah | Vautšeri `id`. |
+
+### Näidispäring [#usage---fetch-a-voucher-by-id]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Näidisvastus [#sample-response-2]
+See vautšer on lunastatud, seega on `redeemedAt` määratud.
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "REDEEMED",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": 1731999000,
+		"createdAt": 1731837535,
+		"updatedAt": 1731999000
+	}
+}
+```
+
+### Vead [#errors-2]
+Teisele partnerile kuuluv vautšer tagastab `404`, mitte `403`.
+
+| HTTP olek | Teade |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Vautšeri hankimine koodi järgi [#get-voucher-by-code]
+Tagastab ühe vautšeri teie välja antud koodi järgi. Kasutage seda, kui klient võtab teiega ühendust ainult koodiga.
+
+`GET /api/esim/voucher/code/{code}`. Nõuab teie juurdepääsuluba.
+
+| Teeparameeter | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `code` | `string` | Jah | Vautšeri kood. |
+
+Roamify normaliseerib koodi enne sobitamist: eemaldab tühikud alguses ja lõpus, teisendab selle suurtähtedeks ning eemaldab kõik märgid, mis ei ole tähed ega numbrid. Seega leiavad `r7k2-m9qx-4b1d` ja `R7K2M9QX4B1D` sama vautšeri. Pärast normaliseerimist peab kood koosnema täpselt **12 tähest ja numbrist**; kõik muu tagastab `404`.
+
+### Näidispäring [#usage---fetch-a-voucher-by-code]
+
+```bash tab="curl"
+curl --request GET \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/code/R7K2M9QX4B1D' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const code = 'R7K2M9QX4B1D';
+
+axios.get(`https://api-dev.getroamify.com/api/esim/voucher/code/${code}`, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Näidisvastus [#sample-response-3]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"code": "R7K2M9QX4B1D",
+		"redeemUrl": "https://www.getroamify.com/voucher/R7K2M9QX4B1D",
+		"status": "ACTIVE",
+		"referenceId": "campaign-2026-03",
+		"packageId": "esim-global-one-year-365days-0gb-all",
+		"package": "1 GB - 365 Days",
+		"destination": "Global",
+		"price": 9,
+		"currency": "USD",
+		"esimId": "f72d9b90-52b3-47d9-95f6-2cf61ab176aa",
+		"orderId": "67bbabb7-e893-410a-b0a8-4fa62d347b6c",
+		"notes": "Spring campaign giveaway",
+		"redeemedAt": null,
+		"createdAt": 1731837535,
+		"updatedAt": 1731837535
+	}
+}
+```
+
+### Vead [#errors-3]
+
+| HTTP olek | Teade |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `500` | Failed to get vouchers, please try again later |
+
+## Vautšeri tühistamine [#revoke-voucher]
+Tühistab vautšeri ja selle taga oleva eSIM-i. Kasutage seda koodi puhul, mis saadeti ekslikult, on lekkinud või mida enam ei soovita.
+
+`PUT /api/esim/voucher/{voucherId}/revoke`. Nõuab teie juurdepääsuluba. Päringu sisu puudub.
+
+| Teeparameeter | Tüüp | Kohustuslik | Kirjeldus |
+| --- | --- | --- | --- |
+| `voucherId` | `string` | Jah | Tühistatava vautšeri `id`. |
+
+<Callout type="warn">
+Tühistamine on lõplik: see tühistab nii koodi kui ka selle taga oleva eSIM-i. Tühistada saate ainult vautšereid olekus `ACTIVE`. Vautšerit, mille klient on juba lunastanud, ei saa tagasi võtta ja see tagastab `409`.
+</Callout>
+
+### Näidispäring [#usage---revoke-a-voucher]
+
+```bash tab="curl"
+curl --request PUT \
+--url 'https://api-dev.getroamify.com/api/esim/voucher/b06036c5-eadc-4f88-aa31-8c207fec91ec/revoke' \
+--header "Authorization: Bearer $ROAMIFY_API_KEY" \
+--header 'Content-Type: application/json'
+```
+
+```javascript tab="javascript"
+const axios = require('axios');
+
+const voucherId = 'b06036c5-eadc-4f88-aa31-8c207fec91ec';
+
+axios.put(`https://api-dev.getroamify.com/api/esim/voucher/${voucherId}/revoke`, {}, {
+    headers: {
+        'Authorization': `Bearer ${process.env.ROAMIFY_API_KEY}`,
+        'Content-Type': 'application/json'
+    }
+})
+.then(response => {
+    console.log(response.data);
+})
+.catch(error => {
+    console.error(error);
+});
+```
+
+### Näidisvastus [#sample-response-4]
+
+```json
+{
+	"status": "success",
+	"data": {
+		"id": "b06036c5-eadc-4f88-aa31-8c207fec91ec",
+		"status": "CANCELLED"
+	}
+}
+```
+
+### Vead [#errors-4]
+
+| HTTP olek | Teade |
+| --- | --- |
+| `401` | Unauthorized, please make sure your have provided the correct api key |
+| `403` | Voucher creation is not enabled for this API key, please contact support to have it enabled |
+| `404` | Voucher not found, please make sure you have provided the correct voucher ID or code |
+| `409` | Voucher has already been redeemed and can no longer be revoked |
+| `409` | Only active vouchers can be revoked, this voucher is no longer active |
+| `500` | Failed to revoke voucher, please try again later |
+
+## Vautšeri objekt [#the-voucher-object]
+Vautšerite loomine, vautšerite hankimine, vautšeri hankimine ja vautšeri hankimine koodi järgi tagastavad kõik vautšerid sellisel kujul.
+
+| Väli | Tüüp | Kirjeldus |
+| --- | --- | --- |
+| `id` | `string` | Vautšeri ID. Kasutage seda toimingutega [vautšeri hankimine](#get-voucher) ja [vautšeri tühistamine](#revoke-voucher). |
+| `code` | `string` | 12-märgiline kood, mille annate kliendile. |
+| `redeemUrl` | `string` | Lunastamislink, `https://www.getroamify.com/voucher/{code}`. |
+| `status` | `string` | Vautšeri olek. Vt [vautšerite olekud](#voucher-statuses). |
+| `referenceId` | `string` | Partii `referenceId` või tühi string. |
+| `packageId` | `string` | eSIM-i pakett, mida vautšer väärt on. |
+| `package` | `string` | Paketi kuvatav nimi, näiteks `1 GB - 365 Days`. |
+| `destination` | `string` | Riik või piirkond, mida pakett katab. |
+| `price` | `number` | Paketi hind. |
+| `currency` | `string` | Välja `price` valuuta. Alati `USD`. |
+| `esimId` | `string` | Vautšeri taga oleva eSIM-i ID. |
+| `orderId` | `string` | Tellimuse ID, mille alusel eSIM loodi. |
+| `notes` | `string` | Partiile salvestatud märkus või tühi string. |
+| `redeemedAt` | `number \| null` | Lunastamise Unixi ajatempel või `null`, kui vautšerit pole veel lunastatud. |
+| `createdAt` | `number` | Vautšeri loomise Unixi ajatempel. |
+| `updatedAt` | `number` | Vautšeri viimase muudatuse Unixi ajatempel. |
+
+## Vautšerite olekud [#voucher-statuses]
+
+| Olek | Tähendus |
+| --- | --- |
+| `ACTIVE` | Loodud ja veel lunastamata. Koodi saab lunastada ja saate vautšeri tühistada. |
+| `REDEEMED` | Klient on vautšeri lunastanud. `redeemedAt` on määratud ja te ei saa seda enam tühistada. |
+| `CANCELLED` | Tühistasite vautšeri. Kood ja selle taga olev eSIM enam ei tööta. |
