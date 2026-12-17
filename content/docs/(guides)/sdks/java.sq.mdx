@@ -1,0 +1,102 @@
+---
+title: "SDK Java"
+sidebarTitle: "Java"
+description: "Ndërtoni com.getroamify:roamify-sdk, ndërtoni një klient Roamify, bëni një porosi eSIM, kapni përjashtimet e emërtuara dhe verifikoni nënshkrimet e webhook-eve në Java 11+."
+---
+
+Klient zyrtar Java për API-në e partnerit të Roamify. Java 11+, `java.net.http` dhe Jackson, paketa `com.getroamify.sdk`. Artefakti: `com.getroamify:roamify-sdk`. Burimi: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java). Klienti është thread-safe; ndani një instancë.
+
+Emrat e metodave janë camelCase (`roamify.esims().listPackages`). Parametrat e kërkesës janë një objekt i vogël parametrash për thirrje (`EsimsListPackagesParams`). Lista e plotë e metodave është te [përmbledhja e SDK-ve](/sdks/overview#calls).
+
+<Callout type="warn">
+Artefakti nuk është ende në Maven Central. Derisa të jetë, ndërtojeni nga [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) dhe instalojeni në depon lokale Maven.
+</Callout>
+
+## Instalimi [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## Klienti [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+Një parametër shtegu është argumenti i parë. Trupi i kërkesës është një model i gjeneruar ose një `Map`. `RequestOptions` vjen në fund (`new RequestOptions().timeout(Duration.ofSeconds(120))`).
+
+## Fillim i shpejtë [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+Shihni [Shisni eSIM në aplikacionin tuaj](/guides/sell-esims-in-your-app).
+
+## Gabimet [#errors]
+
+Dështimet hedhin `com.getroamify.sdk.RoamifyException`. Lexoni `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` dhe `getHeaders()`. Nënklasat e emërtuara: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Shihni [Gabimet e SDK-së](/sdks/overview#errors).
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+Argumentet e pavlefshme hedhin `IllegalArgumentException`.
+
+## Webhook-et [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` mund të jetë `String` ose `byte[]`. Verifikojeni para dekódimit të JSON. Shihni [Verifikimin e webhook-eve](/webhooks/verification).

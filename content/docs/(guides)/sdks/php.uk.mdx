@@ -1,0 +1,91 @@
+---
+title: "PHP SDK"
+sidebarTitle: "PHP"
+description: "Установіть roamify/sdk через Composer, створіть клієнт Roamify, оформіть замовлення eSIM, перехопіть іменовані винятки та перевірте підписи вебхуків у PHP 8.1+."
+---
+
+Офіційний PHP-клієнт партнерського API Roamify. PHP 8.1+, Guzzle 7, простір імен `Roamify`. Пакет: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Пакет публікується з окремого репозиторію [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); issues відкривайте в [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Вихідний код: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Імена методів — camelCase (`$roamify->esims->listPackages`). Повний список — на сторінці [огляду SDK](/sdks/overview#calls).
+
+## Встановлення [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Клієнт [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Параметр шляху — перший аргумент, параметри запиту — один масив з іменами API, тіло запиту — згенерована модель або звичайний масив. Параметри виклику (`['timeout' => 120]`) йдуть останніми.
+
+## Швидкий старт [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Див. [Продаж eSIM у вашому застосунку](/guides/sell-esims-in-your-app).
+
+## Помилки [#errors]
+
+Збої викидають `Roamify\RoamifyException`. Читайте `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` і `getHeaders()`. Іменовані підкласи: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Див. [Помилки SDK](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Неприпустимі аргументи (відсутній ключ, невідомий параметр) викидають `InvalidArgumentException`.
+
+## Вебхуки [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Перевіряйте сире тіло до декодування. Див. [Перевірка вебхуків](/webhooks/verification).

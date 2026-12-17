@@ -1,0 +1,100 @@
+---
+title: "SDK Dart"
+sidebarTitle: "Dart"
+description: "Pasang pakej pub roamify, bina klien Roamify, buat pesanan eSIM, tangkap pengecualian bernama dan sahkan tandatangan webhook dalam Dart 3 dan Flutter."
+---
+
+Pustaka klien untuk Roamify partner API. Pakej pub [`roamify`](https://pub.dev/packages/roamify), Dart 3. Berjalan di Dart VM dan Flutter (Android, iOS, desktop). Sumber: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+Model yang dijana mengimport `dart:io`, jadi SDK ini belum berjalan di web. Panggil API dari pelayan anda, atau pakai SDK bahasa lain di backend.
+</Callout>
+
+Nama kaedah camelCase (`roamify.esims.listPackages`). Parameter pertanyaan ialah hujah bernama dengan nama API. Senarai kaedah penuh ada pada [Gambaran keseluruhan SDK](/sdks/overview#calls). Guna semula satu klien, dan panggil `close()` apabila selesai.
+
+## Pasang [#install]
+
+```bash
+dart pub add roamify
+```
+
+Atau di `pubspec.yaml`:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## Klien [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+Parameter path ialah hujah pertama. Badan permintaan adalah model yang dijana atau `Map` biasa. Medan yang tidak di-set (null) pada model dibuang daripada JSON, kerana API menolak `null` untuk medan pilihan. Setiap kaedah juga menerima `timeout:` untuk panggilan itu.
+
+## Mula pantas [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+Lihat [Jual eSIM dalam aplikasi anda](/guides/sell-esims-in-your-app).
+
+## Ralat [#errors]
+
+Kegagalan melontar `RoamifyException` (`status`, `message`, `code`, `body`, `headers`). Subkelas bernama: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Lihat [Ralat SDK](/sdks/overview#errors).
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhook [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+Body mentah boleh `String` atau byte. Lihat [Pengesahan webhook](/webhooks/verification).

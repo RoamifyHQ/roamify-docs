@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Roamify Go 모듈을 설치하고, 클라이언트를 만들고, eSIM을 주문하고, 이름 있는 오류를 맞추고, 웹훅 서명을 검증합니다. Go 1.21+, 표준 라이브러리만 사용합니다."
+---
+
+Roamify 파트너 API의 Go 클라이언트입니다. Go 1.21 이상, 표준 라이브러리 외 의존성 없음. 동시 사용에 안전합니다. 클라이언트를 하나 만들어 공유하세요. 모듈: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). 소스: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+리소스와 메서드는 PascalCase입니다(`client.Esims.ListPackages`). 전체 메서드 목록은 [SDK 개요](/sdks/overview#calls)에 있습니다. 모듈은 roamify-sdks의 하위 폴더에 있으므로 릴리스는 `sdks/go/vX.Y.Z`로 태깅됩니다.
+
+## 설치 [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## 클라이언트 [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+모든 호출의 첫 번째 인자는 `context.Context`입니다. 쿼리 매개변수는 `*EsimsListPackagesParams` 형태의 구조체 하나입니다. nil 필드는 전송되지 않습니다. 값을 설정하려면 `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64`, `roamify.PtrBool`을 사용하세요. 호출별 옵션은 마지막에 둡니다: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## 빠른 시작 [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+[앱에서 eSIM 판매하기](/guides/sell-esims-in-your-app)를 참고하세요.
+
+## 오류 [#errors]
+
+실패한 호출은 `*roamify.Error`를 반환합니다. Go에는 서브클래스가 없습니다. `errors.Is`와 이름 있는 오류(`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout` 등)로 검사하세요. 타임아웃은 `ErrConnection`에도 맞습니다. [SDK 오류](/sdks/overview#errors)를 참고하세요.
+
+```go
+_, err := client.Vouchers.Get(ctx, voucherID)
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## 웹훅 [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+JSON을 파싱하기 전에 원본 바이트를 검증하세요. [웹훅 검증](/webhooks/verification)을 참고하세요.

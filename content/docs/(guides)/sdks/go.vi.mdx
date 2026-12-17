@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Cài đặt module Go của Roamify, khởi tạo client, đặt đơn eSIM, khớp lỗi có tên và xác minh chữ ký webhook. Go 1.21+, chỉ thư viện chuẩn."
+---
+
+Client Go cho Roamify partner API. Go 1.21 trở lên, không phụ thuộc ngoài thư viện chuẩn. An toàn khi dùng đồng thời: tạo một client và chia sẻ. Module: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Nguồn: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+Resource và phương thức là PascalCase (`client.Esims.ListPackages`). Danh sách phương thức đầy đủ nằm trên [Tổng quan SDK](/sdks/overview#calls). Module nằm trong thư mục con của roamify-sdks, nên các bản phát hành được gắn thẻ `sdks/go/vX.Y.Z`.
+
+## Cài đặt [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## Client [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+Đối số đầu của mọi lời gọi là `context.Context`. Query parameter là một struct kiểu `*EsimsListPackagesParams`; trường nil không được gửi. Dùng `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` và `roamify.PtrBool` để gán. Options mỗi lời gọi ở cuối: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Bắt đầu nhanh [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+Xem [Bán eSIM trong ứng dụng của bạn](/guides/sell-esims-in-your-app).
+
+## Lỗi [#errors]
+
+Lời gọi thất bại trả về `*roamify.Error`. Go không có subclass: kiểm tra bằng `errors.Is` và lỗi có tên (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). Hết thời gian cũng khớp `ErrConnection`. Xem [Lỗi SDK](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, voucherID)
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhook [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+Xác minh các byte thô trước khi phân tích JSON. Xem [Xác minh webhook](/webhooks/verification).

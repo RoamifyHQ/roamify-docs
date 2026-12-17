@@ -1,0 +1,82 @@
+---
+title: "SDK مربوط به Ruby"
+sidebarTitle: "Ruby"
+description: "جم roamify را نصب کنید، یک Roamify::Client بسازید، سفارش eSIM ثبت کنید، خطاهای نام‌دار را rescue کنید و امضاهای webhook را در Ruby 3.0+ تأیید کنید."
+---
+
+کلاینت Ruby برای API شریک Roamify. Ruby 3.0 یا جدیدتر، بدون وابستگی زمان اجرا (درخواست‌ها از `Net::HTTP` می‌روند). جم: [`roamify`](https://rubygems.org/gems/roamify). منبع: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+نقطه ورود `Roamify::Client` است (Ruby از قبل `Roamify` را به‌عنوان ماژول استفاده می‌کند). نام متدها و کوئری‌ها snake_case است (`list_packages`، `country_code:` به‌صورت `countryCode` ارسال می‌شود). هش‌های بدنه درخواست نام فیلدهای API را نگه می‌دارند یا می‌توانید یک مدل تولیدشده پاس دهید. فهرست کامل متدها در [نمای کلی SDK](/sdks/overview#calls) است.
+
+## نصب [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+یا `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## کلاینت [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+بدون `api_key:` کلاینت `ROAMIFY_API_KEY` را می‌خواند و اگر تنظیم نشده باشد `ArgumentError` بالا می‌آورد. پارامتر مسیر اولین آرگومان موقعیتی است. پارامترهای کوئری آرگومان‌های کلیدواژه‌ای snake_case هستند؛ نام‌های خود API هم پذیرفته می‌شوند. گزینه‌های هر فراخوانی: `request_options: { timeout: 120 }`. ویژگی‌های مدل snake_case هستند (`package_id`)؛ `to_hash` JSON مربوط به API را برمی‌گرداند.
+
+## شروع سریع [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+usage = client.esims.get_usage(iccid: "8988000000000000001")
+puts order.data.id, usage.data.remaining_data
+```
+
+[فروش eSIM در اپلیکیشن شما](/guides/sell-esims-in-your-app) را ببینید.
+
+## خطاها [#errors]
+
+فراخوانی‌های ناموفق `Roamify::Error` (`status`، `message`، `code`، `body`، `headers`) را بالا می‌آورند. زیرکلاس‌های نام‌دار: `Roamify::BadRequestError`، `Roamify::AuthenticationError`، `Roamify::PermissionDeniedError`، `Roamify::NotFoundError`، `Roamify::ConflictError`، `Roamify::UnprocessableEntityError`، `Roamify::RateLimitError`، `Roamify::InternalServerError`، `Roamify::APIConnectionError`، `Roamify::APITimeoutError`. آرگومان‌های نامعتبر قبل از ارسال هر درخواست `ArgumentError` بالا می‌آورند. [خطاهای SDK](/sdks/overview#errors) را ببینید.
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhookها [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+بدنه خام را قبل از تجزیه تأیید کنید. [تأیید webhook](/webhooks/verification) را ببینید.

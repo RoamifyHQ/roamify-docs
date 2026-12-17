@@ -1,0 +1,91 @@
+---
+title: "SDK PHP"
+sidebarTitle: "PHP"
+description: "Instalați roamify/sdk cu Composer, construiți un client Roamify, plasați o comandă eSIM, prindeți excepții denumite și verificați semnăturile webhook în PHP 8.1+."
+---
+
+Client PHP oficial pentru Roamify partner API. PHP 8.1+, Guzzle 7, namespace `Roamify`. Pachet: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Pachetul este publicat din depozitul separat [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); deschideți issue-uri în [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Sursă: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Numele metodelor sunt camelCase (`$roamify->esims->listPackages`). Lista completă este în [prezentarea generală SDK](/sdks/overview#calls).
+
+## Instalare [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Client [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Un parametru de cale este primul argument, parametrii de interogare sunt un array cu numele API-ului, iar corpul cererii este un model generat sau un array simplu. Opțiunile per apel (`['timeout' => 120]`) vin ultimele.
+
+## Start rapid [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Consultați [Cum vindeți eSIM-uri în aplicația dvs.](/guides/sell-esims-in-your-app).
+
+## Erori [#errors]
+
+Eșecurile aruncă `Roamify\RoamifyException`. Citiți `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` și `getHeaders()`. Subclase denumite: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Consultați [Erori SDK](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Argumentele invalide (o cheie lipsă, o opțiune necunoscută) aruncă `InvalidArgumentException`.
+
+## Webhookuri [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Verificați corpul brut înainte de a-l decodifica. Consultați [Verificarea webhookurilor](/webhooks/verification).

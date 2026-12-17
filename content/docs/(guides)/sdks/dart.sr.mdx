@@ -1,0 +1,100 @@
+---
+title: "Dart SDK"
+sidebarTitle: "Dart"
+description: "Инсталирајте pub пакет roamify, направите Roamify клијента, поручите eSIM, ухватите именоване изузетке и проверите потписе вебхукова у Dart 3 и Flutter-у."
+---
+
+Клијентска библиотека за Roamify партнерски API. pub пакет [`roamify`](https://pub.dev/packages/roamify), Dart 3. Ради на Dart VM и Flutter-у (Android, iOS, десктоп). Извор: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+Генерисани модели увозе `dart:io`, па овај SDK још не ради на вебу. Позовите API са свог сервера или користите SDK другог језика на бекенду.
+</Callout>
+
+Називи метода су camelCase (`roamify.esims.listPackages`). Параметри упита су именовани аргументи са називима API-ја. Цео списак метода је на [прегледу SDK-ова](/sdks/overview#calls). Поново користите једног клијента и позовите `close()` кад завршите.
+
+## Инсталација [#install]
+
+```bash
+dart pub add roamify
+```
+
+Или у `pubspec.yaml`:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## Клијент [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+Параметар путање је први аргумент. Тело захтева је генерисани модел или обичан `Map`. Не постављена (null) поља модела остају ван JSON-а јер API одбија `null` за опционална поља. Сваки метод такође прима `timeout:` за тај позив.
+
+## Брзи почетак [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+Погледајте [Продаја eSIM картица у вашој апликацији](/guides/sell-esims-in-your-app).
+
+## Грешке [#errors]
+
+Неуспех баца `RoamifyException` (`status`, `message`, `code`, `body`, `headers`). Именоване подкласе: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Погледајте [Грешке SDK-а](/sdks/overview#errors).
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Вебхукови [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+Сирово тело може бити `String` или бајтови. Погледајте [Проверу вебхукова](/webhooks/verification).

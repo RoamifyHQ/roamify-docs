@@ -1,0 +1,91 @@
+---
+title: "SDK PHP"
+sidebarTitle: "PHP"
+description: "Pasang roamify/sdk dengan Composer, bina klien Roamify, buat pesanan eSIM, tangkap pengecualian bernama dan sahkan tandatangan webhook dalam PHP 8.1+."
+---
+
+Klien PHP rasmi untuk Roamify partner API. PHP 8.1+, Guzzle 7, namespace `Roamify`. Pakej: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Pakej dipublikasikan dari repositori terpisah [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); buka issue di [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Sumber: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Nama kaedah camelCase (`$roamify->esims->listPackages`). Senarai penuh ada pada [Gambaran keseluruhan SDK](/sdks/overview#calls).
+
+## Pasang [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Klien [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Parameter path ialah hujah pertama, parameter query satu array dengan nama API, dan body permintaan adalah model yang dijana atau array biasa. Opsi per panggilan (`['timeout' => 120]`) di akhir.
+
+## Mula pantas [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Lihat [Jual eSIM dalam aplikasi anda](/guides/sell-esims-in-your-app).
+
+## Ralat [#errors]
+
+Kegagalan melontar `Roamify\RoamifyException`. Baca `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()`, dan `getHeaders()`. Subkelas bernama: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Lihat [Ralat SDK](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Argumen tidak valid (kunci hilang, opsi tidak dikenal) melontar `InvalidArgumentException`.
+
+## Webhook [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Sahkan body mentah sebelum mendekodenya. Lihat [Pengesahan webhook](/webhooks/verification).

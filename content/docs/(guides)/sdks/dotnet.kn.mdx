@@ -1,0 +1,97 @@
+---
+title: ".NET SDK"
+sidebarTitle: ".NET"
+description: "Roamify NuGet ಪ್ಯಾಕೇಜ್ ಸ್ಥಾಪಿಸಿ, RoamifyClient ನಿರ್ಮಿಸಿ, eSIM ಆರ್ಡರ್ ಮಾಡಿ, ಹೆಸರಿಸಲಾದ exception ಹಿಡಿಯಿರಿ ಮತ್ತು net8.0 ನಲ್ಲಿ ವೆಬ್‌ಹುಕ್ ಸಹಿ ಪರಿಶೀಲಿಸಿ."
+---
+
+Roamify partner API ಗಾಗಿ ಕ್ಲೈಂಟ್ ಲೈಬ್ರರಿ. NuGet ಪ್ಯಾಕೇಜ್ [`Roamify`](https://www.nuget.org/packages/Roamify), ನೇಮ್‌ಸ್ಪೇಸ್ `Roamify` (`Roamify.Model` ನಲ್ಲಿ ಮಾದರಿಗಳು), ಗುರಿ `net8.0`. ಮೂಲ: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). ಒಂದು ಕ್ಲೈಂಟ್ ನಿರ್ಮಿಸಿ ಮರುಬಳಕೆ ಮಾಡಿ; ಇದು ಥ್ರೆಡ್-ಸುರಕ್ಷಿತ.
+
+Resource ಗಳು PascalCase ಪ್ರಾಪರ್ಟಿಗಳು; ವಿಧಾನಗಳು `Async` ನೊಂದಿಗೆ PascalCase (`roamify.Esims.ListPackagesAsync`). ಪೂರ್ಣ ವಿಧಾನ ಪಟ್ಟಿ [SDK ಅವಲೋಕನ](/sdks/overview#calls) ನಲ್ಲಿದೆ.
+
+## ಸ್ಥಾಪಿಸಿ [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## ಕ್ಲೈಂಟ್ [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+ಕ್ಲೈಂಟ್ ಅನ್ನು dispose ಮಾಡುವುದು ಅದು ರಚಿಸಿದ `HttpClient` ಅನ್ನು ಬಿಡುಗಡೆ ಮಾಡುತ್ತದೆ. ನೀವು ನೀಡಿದ ಹ್ಯಾಂಡ್ಲರ್ ಅಥವಾ `HttpClient` dispose ಆಗುವುದಿಲ್ಲ. ಪಾತ್ ಪ್ಯಾರಾಮೀಟರ್ ಮೊದಲ ಆರ್ಗ್ಯುಮೆಂಟ್; ಕ್ವೆರಿ ಪ್ಯಾರಾಮೀಟರ್ ಒಂದು ಆಬ್ಜೆಕ್ಟ್ (`new EsimsListPackagesQuery { CountryCode = "JP" }`); ಹೊಂದಿಸದ ಪ್ರಾಪರ್ಟಿಗಳನ್ನು ಕಳುಹಿಸಲಾಗುವುದಿಲ್ಲ. ಪ್ರತಿ-ಕರೆ ಆಯ್ಕೆಗಳು ಕೊನೆಯಲ್ಲಿ.
+
+## ತ್ವರಿತ ಆರಂಭ [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+[ನಿಮ್ಮ ಆ್ಯಪ್‌ನಲ್ಲಿ eSIMಗಳನ್ನು ಮಾರಾಟ ಮಾಡಿ](/guides/sell-esims-in-your-app) ನೋಡಿ.
+
+## ದೋಷಗಳು [#errors]
+
+ವೈಫಲ್ಯಗಳು `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`) ಎಸೆಯುತ್ತವೆ. ಹೆಸರಿಸಲಾದ ಉಪವರ್ಗಗಳು: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. ನಿಮ್ಮ `CancellationToken` ಮೂಲಕ ರದ್ದುಪಡಿಸುವುದು ಇನ್ನೂ `OperationCanceledException` ಎಸೆಯುತ್ತದೆ. [SDK ದೋಷಗಳು](/sdks/overview#errors) ನೋಡಿ.
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## ವೆಬ್‌ಹುಕ್‌ಗಳು [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+JSON ಪಾರ್ಸ್ ಮಾಡುವ ಮೊದಲು ಕಚ್ಚಾ ಬಾಡಿ ಓದಿ. [ವೆಬ್‌ಹುಕ್ ಪರಿಶೀಲನೆ](/webhooks/verification) ನೋಡಿ.

@@ -1,0 +1,178 @@
+---
+title: "MCP-Server"
+sidebarTitle: "MCP"
+description: "Verbinden Sie Claude, Cursor oder VS Code mit dem Roamify MCP-Server: OAuth oder ein Bearer-Token, Berechtigungen, Bestätigung und die 49 Tools für die Partner-API."
+---
+
+Ein [Model Context Protocol](https://modelcontextprotocol.io)-Server für die Roamify Partner-API. Er ermöglicht KI-Assistenten wie Claude, Cursor und VS Code, eSIM-Pakete zu durchsuchen, Bestellungen aufzugeben und zu verwalten, die Nutzung zu prüfen, Wechselkurse nachzuschlagen und Gutscheine, Rückerstattungen und Reiseversicherungen zu bearbeiten – mit Ihrem eigenen Access Token.
+
+Der gehostete Server ist **`https://mcp.roamify.io/mcp`**. Er verwendet den Streamable-HTTP-Transport und hält keinen Sitzungszustand. Quellcode: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Das ist nicht der [Docs-MCP](/api-reference#use-the-docs-from-your-ai-tools) unter `https://docs.getroamify.com/api/mcp/`. Der Docs-MCP durchsucht und liest nur diese Seiten. Der Server auf dieser Seite **ruft die Roamify API** in Ihrem Namen auf.
+
+<Callout type="warn">
+Bestell-, Gutschein- und Versicherungstools belasten Ihr Partnerguthaben. Verbinden Sie sich zuerst mit einem Entwicklungs-Token (`https://mcp.roamify.io/mcp/dev` oder wählen Sie Entwicklung auf der Anmeldeseite).
+</Callout>
+
+## 1. Verbinden [#1-connect]
+
+Kopieren Sie Ihr Access Token unter **API Keys** im [Partner Portal](https://partner.getroamify.com/sign-in). Im Partner Portal heißt es API Key.
+
+### Claude (claude.ai und Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Öffnen Sie **Settings**, **Connectors**, **Add custom connector** und fügen Sie `https://mcp.roamify.io/mcp` ein. Claude öffnet eine Roamify-Anmeldeseite, auf der Sie Ihr Token einfügen, Produktion oder Entwicklung wählen und festlegen, was Claude tun darf.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Führen Sie dann `/mcp` in Claude Code aus und melden Sie sich an, wenn Sie dazu aufgefordert werden.
+
+### Cursor, VS Code und andere Clients mit OAuth [#cursor-vs-code-and-other-clients-with-oauth]
+
+Fügen Sie `https://mcp.roamify.io/mcp` als HTTP-MCP-Server hinzu. Der Client öffnet dieselbe Anmeldeseite.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Clients ohne OAuth, Skripte und CI [#clients-without-oauth-scripts-and-ci]
+
+Senden Sie Ihr Token im Header und überspringen Sie die Anmeldung:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Mit einem Header-Token wählen Sie Entwicklung über `https://mcp.roamify.io/mcp/dev`, den Header `X-Roamify-Environment: development` oder `?environment=development`. Begrenzen Sie, was der Client tun darf, mit `X-Roamify-Scopes: roamify:read roamify:order` (alle Berechtigungen, wenn weggelassen).
+
+## So funktioniert die Anmeldung [#how-sign-in-works]
+
+Der Server ist sein eigener OAuth-2.1-Authorization-Server. Clients registrieren sich selbst und schicken Sie dann zu `/authorize`. Auf dieser Seite fügen Sie Ihr Roamify-Token ein, wählen die Umgebung und setzen die Berechtigungen. Der Server prüft das Token gegen `GET /api/balance`, bevor er etwas ausstellt.
+
+Der Client erhält dann eigene Access- und Refresh-Tokens, nie Ihr Roamify-Token. Ihr Roamify-Token bleibt verschlüsselt mit der Grant. Widerrufen Sie die Grant, indem Sie sich im Client abmelden, oder rotieren Sie den API Key im Partner Portal.
+
+Mit einem Header-Token reicht der Server es bei jedem Aufruf an die Roamify API weiter und speichert nichts.
+
+## Berechtigungen [#scopes]
+
+| Berechtigung | Was sie erlaubt |
+| --- | --- |
+| `roamify:read` | Pakete, Bestellungen, eSIMs, Nutzung, Guthaben, Gutscheine, Rückerstattungen, Versicherungen und Wechselkurse nachschlagen. Immer aktiv. |
+| `roamify:order` | eSIM-, Sofort-, Auflade-, Gutschein- und Versicherungsbestellungen aufgeben. Diese belasten Ihr Roamify-Guthaben. |
+| `roamify:manage` | eSIM- und Versicherungsprofile anwenden, Installationslinks erstellen, Installations-SMS senden und Rückerstattungsanfragen erstellen oder stornieren. |
+| `roamify:destructive` | Gutscheine widerrufen. Das lässt sich nicht rückgängig machen. |
+
+Tools außerhalb der gewährten Berechtigungen sind für den Client ausgeblendet.
+
+## Sicherheit [#safety]
+
+- **Bestätigung zum Zeitpunkt des Aufrufs.** Jedes Tool außerhalb von `roamify:read` nimmt ein Flag `confirm`. Ohne `confirm: true` ändert der Server nichts und gibt eine Zusammenfassung zurück, die der Assistent Ihnen zeigen soll.
+- **Keine doppelten Bestellungen.** Bestelltools verlangen eine `referenceId`. Roamify lehnt eine wiederholte `referenceId` mit `409 Conflict` ab. Die Tool-Beschreibung sagt dem Assistenten, die Bestellung nachzuschlagen statt mit einer neuen ID zu wiederholen. Siehe [Wiederholungen und Idempotenz](/guides/retries-and-idempotency).
+- **Guthabenprüfung.** Bestellzusammenfassungen zeigen Ihr aktuelles Guthaben und bei eSIM- und Aufladebestellungen, ob es die geschätzte Summe deckt.
+
+## Tools [#tools]
+
+49 Tools: eines für jede Operation in der [API-Referenz](/api-reference) plus sieben, die Aufrufe kombinieren. Eingaben, Beschreibungen und Dokumentationslinks der API-Tools stammen aus der OpenAPI-Spezifikation.
+
+Ergebnisse bleiben unter 60.000 Zeichen. Größeres wird gekürzt, indem die längsten Listen getrimmt werden, nie indem das JSON zerschnitten wird, und ein Hinweis `_truncated` sagt, was weggelassen wurde.
+
+### Kombinierte Tools [#combined-tools]
+
+Diese sollten Sie für Produktfragen bevorzugen. `search_docs` funktioniert ohne Token.
+
+| Tool | Berechtigung | Was es tut |
+| --- | --- | --- |
+| `find_esim_plans` | read | Ordnet Tarife für eine Reise: Länder, Tage, Daten, Hotspot, Preisobergrenze. Bei mehreren Ländern nur Tarife, die alle abdecken. |
+| `get_esim_plan` | read | Die vollständigen Details eines Tarifs: Abdeckung und Netze pro Land, APN, Drosselung, Anforderung eines Reisedatums. |
+| `check_device` | read | Ob ein Telefon, Tablet oder eine Uhr auf der eSIM-kompatiblen Liste steht, anhand eines locker geschriebenen Namens wie „galaxy s21+". |
+| `find_top_ups` | read | Die Nutzung einer eSIM und die Aufladungen, die sie annehmen kann, gefiltert und günstigste zuerst. |
+| `check_usage` | read | Datennutzung für bis zu 10 eSIMs in einem Aufruf. |
+| `diagnose_esim` | read | eSIM-Details, letzte Events, Nutzung und Pakethistorie in einem Aufruf, für Supportfragen. |
+| `search_docs` | none | Durchsucht diese Dokumentation und gibt passende Abschnitte mit Links zurück. Kein Token nötig. |
+
+### API-Tools [#api-tools]
+
+In den Tabellen bedeutet „belastet Ihr Guthaben" `roamify:order`, „lässt sich nicht rückgängig machen" beim Widerruf `roamify:destructive`, und jeder andere Schreibzugriff braucht `roamify:manage`.
+
+**Systemstatus und Katalog**
+
+| Tool | API-Aufruf | Hinweise |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | öffentlich |
+| `get_esim_countries` | `GET /api/esim/countries` | öffentlich |
+| `get_esim_packages` | `GET /api/esim/packages` | kompakte Ansicht standardmäßig; `view: full` für die Rohantwort |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Bestellungen und eSIMs**
+
+| Tool | API-Aufruf | Hinweise |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | belastet Ihr Guthaben |
+| `create_top_up_order` | `POST /api/esim/order/topup` | belastet Ihr Guthaben |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | belastet Ihr Guthaben |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | lässt sich nicht rückgängig machen |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | lässt sich nicht rückgängig machen |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Guthaben, Gutscheine und Rückerstattungen**
+
+| Tool | API-Aufruf | Hinweise |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | belastet Ihr Guthaben |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | lässt sich nicht rückgängig machen |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Versicherung, Kurse und Affiliate**
+
+| Tool | API-Aufruf | Hinweise |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | öffentlich |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | belastet Ihr Guthaben |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | lässt sich nicht rückgängig machen |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Nächste Schritte [#next-steps]
+
+- Verwenden Sie ein [SDK](/sdks/overview) in Ihrem Produktcode für dieselben 42 Operationen.
+- Verweisen Sie den Assistenten auf [eSIMs in Ihrer App verkaufen](/guides/sell-esims-in-your-app) für den Ablauf Bestellen-dann-Anwenden.

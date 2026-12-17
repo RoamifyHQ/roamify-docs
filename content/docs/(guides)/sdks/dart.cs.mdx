@@ -1,0 +1,100 @@
+---
+title: "Dart SDK"
+sidebarTitle: "Dart"
+description: "Nainstalujte balíček pub roamify, vytvořte klienta Roamify, zadejte objednávku eSIM, zachyťte pojmenované výjimky a ověřte podpisy webhooků v Dart 3 a Flutteru."
+---
+
+Klientská knihovna partnerského API Roamify. Balíček pub [`roamify`](https://pub.dev/packages/roamify), Dart 3. Běží na Dart VM a ve Flutteru (Android, iOS, desktop). Zdroj: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+Vygenerované modely importují `dart:io`, proto toto SDK zatím neběží na webu. Voláte API ze svého serveru, nebo použijte SDK jiného jazyka na backendu.
+</Callout>
+
+Názvy metod jsou camelCase (`roamify.esims.listPackages`). Query parametry jsou pojmenované argumenty s názvy API. Úplný seznam metod je na [přehledu SDK](/sdks/overview#calls). Znovu používejte jednoho klienta a na konci volejte `close()`.
+
+## Instalace [#install]
+
+```bash
+dart pub add roamify
+```
+
+Nebo v `pubspec.yaml`:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## Klient [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+Parametr cesty je první argument. Tělo požadavku je vygenerovaný model nebo prostý `Map`. Nenastavená (null) pole modelu se do JSON nedostanou, protože API `null` u volitelných polí odmítá. Každá metoda také bere `timeout:` pro dané volání.
+
+## Rychlý start [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+Viz [Prodej eSIM ve vaší aplikaci](/guides/sell-esims-in-your-app).
+
+## Chyby [#errors]
+
+Selhání vyvolají `RoamifyException` (`status`, `message`, `code`, `body`, `headers`). Pojmenované podtřídy: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Viz [Chyby SDK](/sdks/overview#errors).
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhooky [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+Surové tělo může být `String` nebo bajty. Viz [Ověření webhooků](/webhooks/verification).

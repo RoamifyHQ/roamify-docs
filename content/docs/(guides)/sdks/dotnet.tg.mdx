@@ -1,0 +1,97 @@
+---
+title: "SDK-и .NET"
+sidebarTitle: ".NET"
+description: "Бастаи NuGet Roamify-ро насб кунед, RoamifyClient созед, eSIM фармоиш диҳед, истисноҳои номдорро даст гиред ва имзоҳои вебҳукро дар net8.0 тасдиқ кунед."
+---
+
+Китобхонаи муштарӣ барои Roamify partner API. Бастаи NuGet [`Roamify`](https://www.nuget.org/packages/Roamify), фазои ном `Roamify` (моделҳо дар `Roamify.Model`), ҳадаф `net8.0`. Манбаъ: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). Як муштарӣ созед ва дубора истифода баред; он барои риштаҳо бехатар аст.
+
+Манбаъҳо хосиятҳои PascalCase мебошанд; методҳо PascalCase бо `Async` (`roamify.Esims.ListPackagesAsync`). Рӯйхати пурраи методҳо дар [шарҳи умумии SDK](/sdks/overview#calls) аст.
+
+## Насб [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## Муштарӣ [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+Нест кардани муштарӣ `HttpClient`-е, ки ӯ сохтааст, нест мекунад. Handler ё `HttpClient`-е, ки шумо супоред, нест карда намешавад. Параметри роҳ аргументи аввал аст; параметрҳои дархост як объект (`new EsimsListPackagesQuery { CountryCode = "JP" }`); хосиятҳои насбнашуда фиристода намешаванд. Вариантҳои даъват дар охир.
+
+## Оғози тез [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+Нигаред ба [eSIM-ҳоро дар барномаи худ фурӯшед](/guides/sell-esims-in-your-app).
+
+## Хатоҳо [#errors]
+
+Нокомӣ `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`) партофта мекунад. Зерсинфҳои номдор: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Бекор кардан бо `CancellationToken`-и худ ҳамчунон `OperationCanceledException` партофта мекунад. Нигаред ба [хатоҳои SDK](/sdks/overview#errors).
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Вебҳукҳо [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+Бадани хомро пеш аз таҳлили JSON хонед. Нигаред ба [Тасдиқи вебҳукҳо](/webhooks/verification).

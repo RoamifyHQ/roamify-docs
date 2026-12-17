@@ -1,0 +1,178 @@
+---
+title: "MCP server"
+sidebarTitle: "MCP"
+description: "Ühendage Claude, Cursor või VS Code Roamify MCP serveriga: OAuth või Bearer-luba, skoobid, kinnitus ja 49 tööriista partneri API-le."
+---
+
+[Model Context Protocol](https://modelcontextprotocol.io) server Roamify partneri API-le. See võimaldab tehisintellekti assistentidel nagu Claude, Cursor ja VS Code sirvida eSIM-pakette, esitada ja hallata tellimusi, kontrollida kasutust, otsida vahetuskursse ning käsitleda vautšereid, tagasimakseid ja reisikindlustust teie juurdepääsuloaga.
+
+Majutatud server on **`https://mcp.roamify.io/mcp`**. See kasutab Streamable HTTP transporti ega hoia seansi olekut. Allikas: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+See ei ole [docs MCP](/api-reference#use-the-docs-from-your-ai-tools) aadressil `https://docs.getroamify.com/api/mcp/`. Docs MCP ainult otsib ja loeb neid lehti. Selle lehe server **kutsub Roamify API-d** teie nimel.
+
+<Callout type="warn">
+Tellimuse, vautšeri ja kindlustuse tööriistad võtavad partneri saldost. Ühendage esmalt Development loaga (`https://mcp.roamify.io/mcp/dev` või valige sisselogimislehel Development).
+</Callout>
+
+## 1. Ühendamine [#1-connect]
+
+Kopeerige juurdepääsuluba **API Keys** alt [Partner Portalis](https://partner.getroamify.com/sign-in). Partner Portal nimetab seda API Key.
+
+### Claude (claude.ai ja Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Avage **Settings**, **Connectors**, **Add custom connector** ja kleepige `https://mcp.roamify.io/mcp`. Claude avab Roamify sisselogimislehe, kuhu kleebite loa, valite Production või Development ja märkite, mida Claude tohib teha.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Seejärel käivitage Claude Code'is `/mcp` ja logige sisse, kui küsitakse.
+
+### Cursor, VS Code ja teised OAuthiga kliendid [#cursor-vs-code-and-other-clients-with-oauth]
+
+Lisage `https://mcp.roamify.io/mcp` HTTP MCP serverina. Klient avab sama sisselogimislehe.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Kliendid ilma OAuthita, skriptid ja CI [#clients-without-oauth-scripts-and-ci]
+
+Saatke luba päises ja jätke sisselogimine vahele:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Päise loaga valige Development aadressiga `https://mcp.roamify.io/mcp/dev`, päisega `X-Roamify-Environment: development` või `?environment=development`. Piirake, mida klient tohib teha, päisega `X-Roamify-Scopes: roamify:read roamify:order` (kõik skoobid, kui jäetakse tühjaks).
+
+## Kuidas sisselogimine töötab [#how-sign-in-works]
+
+Server on oma OAuth 2.1 autoriseerimisserver. Kliendid registreerivad end ise, seejärel saadavad teid `/authorize`. Seal kleebite Roamify loa, valite keskkonna ja märgite skoobid. Server kontrollib luba `GET /api/balance` vastu enne millegi väljastamist.
+
+Seejärel saab klient oma juurdepääsu- ja värskendusload, mitte teie Roamify loa. Teie Roamify luba hoitakse krüpteerituna grantiga. Tühistage grant, logides kliendis välja, või pöörake API-võti Partner Portalis.
+
+Päise loaga edastab server selle iga kutse korral Roamify API-le ega salvesta midagi.
+
+## Skoobid [#scopes]
+
+| Skoop | Mida lubab |
+| --- | --- |
+| `roamify:read` | Otsida pakette, tellimusi, eSIM-e, kasutust, saldot, vautšereid, tagasimakseid, kindlustust ja vahetuskursse. Alati sees. |
+| `roamify:order` | Esitada eSIM, kohe-, juurdeostu-, vautšeri- ja kindlustustellimusi. Need võtavad Roamify saldost. |
+| `roamify:manage` | Rakendada eSIM- ja kindlustusprofiile, luua paigalduslinke, saata paigaldus-SMS-e ning luua või tühistada tagasimaksetaotlusi. |
+| `roamify:destructive` | Tühistada vautšereid. Seda ei saa tagasi võtta. |
+
+Antud skoopidest väljas tööriistad on kliendi eest peidetud.
+
+## Ohutus [#safety]
+
+- **Kinnitus kutse hetkel.** Iga tööriist väljaspool `roamify:read` võtab `confirm` lipu. Ilma `confirm: true` ei muuda server midagi ja tagastab kokkuvõtte assistendile teile näitamiseks.
+- **Topelttellimusi pole.** Tellimistööriistad nõuavad `referenceId`. Roamify lükkab korduva `referenceId` tagasi `409 Conflict` abil. Tööriista kirjeldus ütleb assistendile tellimus üles otsida, mitte uut ID-d kasutades uuesti proovida. Vt [Korduskatsed ja idempotentsus](/guides/retries-and-idempotency).
+- **Saldo kontroll.** Tellimuse kokkuvõtted näitavad praegust saldot ja eSIM- ning juurdeostutellimuste puhul, kas see katab hinnangulise summa.
+
+## Tööriistad [#tools]
+
+49 tööriista: üks iga toimingu kohta [API viites](/api-reference) pluss seitse, mis ühendavad kutseid. API tööriistade sisendid, kirjeldused ja dokumendilingid tulevad OpenAPI spetsifikatsioonist.
+
+Tulemused jäävad alla 60 000 tähemärgi. Suuremat lühendatakse pikimaid loendeid kärpides, mitte JSON-i lõigates, ja `_truncated` märkus ütleb, mis jäi välja.
+
+### Ühendatud tööriistad [#combined-tools]
+
+Neid eelistage tooteküsimuste jaoks. `search_docs` töötab ilma loata.
+
+| Tööriist | Skoop | Mida teeb |
+| --- | --- | --- |
+| `find_esim_plans` | read | Järjestab plaane reisi jaoks: riigid, päevad, andmed, hotspot, hinnalagi. Mitme riigi korral ainult plaanid, mis katavad kõik. |
+| `get_esim_plan` | read | Ühe plaani täielikud üksikasjad: katvus ja võrgud riigi kaupa, APN, piiramine, reisi kuupäeva nõue. |
+| `check_device` | read | Kas telefon, tahvel või kell on eSIM-ühilduvas loendis, lõdvalt kirjutatud nimest nagu „galaxy s21+“. |
+| `find_top_ups` | read | eSIM-i kasutus ja juurdeostud, mida see saab võtta, filtreeritud ja odavaimad ees. |
+| `check_usage` | read | Andmekasutus kuni 10 eSIM-ile ühe kutsega. |
+| `diagnose_esim` | read | eSIM-i üksikasjad, hiljutised sündmused, kasutus ja pakettide ajalugu ühe kutsega tugiküsimuste jaoks. |
+| `search_docs` | none | Otsib neid dokumente ja tagastab vastavad jaotised linkidega. Luba pole vaja. |
+
+### API tööriistad [#api-tools]
+
+Tabelites tähendab „võtab saldost“ `roamify:order`, tühistamise „ei saa tagasi võtta“ `roamify:destructive` ja iga muu kirjutamine vajab `roamify:manage`.
+
+**Seisund ja kataloog**
+
+| Tööriist | API kutse | Märkused |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | avalik |
+| `get_esim_countries` | `GET /api/esim/countries` | avalik |
+| `get_esim_packages` | `GET /api/esim/packages` | vaikimisi kompaktne vaade; `view: full` toore vastuse jaoks |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Tellimused ja eSIM-id**
+
+| Tööriist | API kutse | Märkused |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | võtab saldost |
+| `create_top_up_order` | `POST /api/esim/order/topup` | võtab saldost |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | võtab saldost |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | ei saa tagasi võtta |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | ei saa tagasi võtta |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Saldo, vautšerid ja tagasimaksed**
+
+| Tööriist | API kutse | Märkused |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | võtab saldost |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | ei saa tagasi võtta |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Kindlustus, kursid ja sidusturundus**
+
+| Tööriist | API kutse | Märkused |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | avalik |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | võtab saldost |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | ei saa tagasi võtta |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Järgmised sammud [#next-steps]
+
+- Kasutage [SDK-d](/sdks/overview) tootekoodis samade 42 toimingu jaoks.
+- Suunake assistent [eSIM-ide müümine oma rakenduses](/guides/sell-esims-in-your-app) telli-siis-rakenda voo jaoks.

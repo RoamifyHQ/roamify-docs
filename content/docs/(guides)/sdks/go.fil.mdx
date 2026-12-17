@@ -1,0 +1,91 @@
+---
+title: "SDK ng Go"
+sidebarTitle: "Go"
+description: "I-install ang Roamify Go module, gawin ang client, mag-order ng eSIM, itugma ang mga named error at i-verify ang webhook signature. Go 1.21+, standard library lang."
+---
+
+Go client para sa Roamify partner API. Go 1.21 o mas bago, walang dependency sa labas ng standard library. Ligtas para sa sabay-sabay na paggamit: gumawa ng isang client at ibahagi ito. Module: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Source: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+PascalCase ang resource at method (`client.Esims.ListPackages`). Nasa [pangkalahatang-ideya ng SDK](/sdks/overview#calls) ang buong listahan ng method. Nasa subfolder ng roamify-sdks ang module, kaya `sdks/go/vX.Y.Z` ang tag ng release.
+
+## I-install [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## Client [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+Ang unang argument ng bawat tawag ay `context.Context`. Ang mga query parameter ay isang struct na gaya ng `*EsimsListPackagesParams`; hindi ipinapadala ang nil field. Gamitin ang `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` at `roamify.PtrBool` para mag-set ng isa. Nasa dulo ang per-call option: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Mabilisang simula [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+Tingnan ang [Magbenta ng eSIM sa iyong app](/guides/sell-esims-in-your-app).
+
+## Mga error [#errors]
+
+Ibinabalik ng nabigong tawag ang `*roamify.Error`. Walang subclass ang Go: subukan gamit ang `errors.Is` at named error (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). Tugma rin ang timeout sa `ErrConnection`. Tingnan ang [Mga error ng SDK](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, voucherID)
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Mga webhook [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+I-verify ang hilaw na byte bago i-parse ang JSON. Tingnan ang [Pag-verify ng webhook](/webhooks/verification).

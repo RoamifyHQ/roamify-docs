@@ -1,0 +1,82 @@
+---
+title: "Ruby SDK"
+sidebarTitle: "Ruby"
+description: "Установіть гем roamify, створіть Roamify::Client, оформіть замовлення eSIM, перехопіть іменовані помилки та перевірте підписи вебхуків у Ruby 3.0+."
+---
+
+Ruby-клієнт партнерського API Roamify. Ruby 3.0 або новіший, без залежностей під час виконання (запити йдуть через `Net::HTTP`). Гем: [`roamify`](https://rubygems.org/gems/roamify). Вихідний код: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+Точка входу — `Roamify::Client` (Ruby уже використовує `Roamify` як модуль). Імена методів і параметрів запиту — snake_case (`list_packages`, `country_code:` надсилається як `countryCode`). Хеші тіла запиту зберігають імена полів API, або можна передати згенеровану модель. Повний список методів — на сторінці [огляду SDK](/sdks/overview#calls).
+
+## Встановлення [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+Або `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## Клієнт [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+Без `api_key:` клієнт читає `ROAMIFY_API_KEY` і викидає `ArgumentError`, якщо він не заданий. Параметр шляху — перший позиційний аргумент. Параметри запиту — іменовані аргументи в snake_case; імена API теж приймаються. Параметри виклику: `request_options: { timeout: 120 }`. Атрибути моделі — snake_case (`package_id`); `to_hash` повертає JSON API.
+
+## Швидкий старт [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+usage = client.esims.get_usage(iccid: "8988000000000000001")
+puts order.data.id, usage.data.remaining_data
+```
+
+Див. [Продаж eSIM у вашому застосунку](/guides/sell-esims-in-your-app).
+
+## Помилки [#errors]
+
+Невдалі виклики викидають `Roamify::Error` (`status`, `message`, `code`, `body`, `headers`). Іменовані підкласи: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError`. Неприпустимі аргументи викидають `ArgumentError` до надсилання запиту. Див. [Помилки SDK](/sdks/overview#errors).
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Вебхуки [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+Перевіряйте сире тіло до розбору. Див. [Перевірка вебхуків](/webhooks/verification).

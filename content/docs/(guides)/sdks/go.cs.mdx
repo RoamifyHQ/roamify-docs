@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Nainstalujte modul Roamify pro Go, vytvořte klienta, zadejte objednávku eSIM, porovnejte pojmenované chyby a ověřte podpisy webhooků. Go 1.21+, pouze standardní knihovna."
+---
+
+Klient Go pro partnerské API Roamify. Go 1.21 nebo novější, bez závislostí mimo standardní knihovnu. Bezpečný pro souběžné použití: vytvořte jednoho klienta a sdílejte ho. Modul: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Zdroj: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+Zdroje a metody jsou PascalCase (`client.Esims.ListPackages`). Úplný seznam metod je na [přehledu SDK](/sdks/overview#calls). Modul žije v podadresáři roamify-sdks, proto jsou vydání označená `sdks/go/vX.Y.Z`.
+
+## Instalace [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## Klient [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+První argument každého volání je `context.Context`. Query parametry jsou jedna struktura ve stylu `*EsimsListPackagesParams`; nil pole se neodesílá. K nastavení použijte `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` a `roamify.PtrBool`. Volby volání jsou na konci: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Rychlý start [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+Viz [Prodej eSIM ve vaší aplikaci](/guides/sell-esims-in-your-app).
+
+## Chyby [#errors]
+
+Neúspěšná volání vrací `*roamify.Error`. Go nemá podtřídy: testujte pomocí `errors.Is` a pojmenované chyby (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). Timeout také odpovídá `ErrConnection`. Viz [Chyby SDK](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, voucherID)
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhooky [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+Ověřujte surové bajty před parsováním JSON. Viz [Ověření webhooků](/webhooks/verification).

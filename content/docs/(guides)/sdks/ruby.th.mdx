@@ -1,0 +1,82 @@
+---
+title: "SDK Ruby"
+sidebarTitle: "Ruby"
+description: "ติดตั้ง gem roamify สร้าง Roamify::Client สั่งซื้อ eSIM จัดการข้อผิดพลาดตามชื่อด้วย rescue และตรวจสอบลายเซ็น webhook ใน Ruby 3.0+"
+---
+
+ไคลเอนต์ Ruby สำหรับ Roamify partner API Ruby 3.0 ขึ้นไป ไม่มี dependency ตอนรัน (คำขอผ่าน `Net::HTTP`) Gem: [`roamify`](https://rubygems.org/gems/roamify) ซอร์ส: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+จุดเข้าคือ `Roamify::Client` (Ruby ใช้ `Roamify` เป็นโมดูลอยู่แล้ว) ชื่อเมธอดและ query เป็น snake_case (`list_packages`, `country_code:` ส่งเป็น `countryCode`) แฮชของ request body คงชื่อฟิลด์ของ API หรือส่งโมเดลที่สร้างให้ก็ได้ รายการเมธอดเต็มอยู่บน [ภาพรวม SDK](/sdks/overview#calls)
+
+## ติดตั้ง [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+หรือ `gem install roamify`
+
+```ruby
+require "roamify"
+```
+
+## ไคลเอนต์ [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+ถ้าไม่มี `api_key:` ไคลเอนต์อ่าน `ROAMIFY_API_KEY` และโยน `ArgumentError` เมื่อไม่ได้ตั้ง พารามิเตอร์ path เป็นอาร์กิวเมนต์ตำแหน่งแรก พารามิเตอร์ query เป็น keyword argument แบบ snake_case; ชื่อของ API เองก็รับได้ ตัวเลือกต่อการเรียก: `request_options: { timeout: 120 }` แอตทริบิวต์โมเดลเป็น snake_case (`package_id`); `to_hash` คืน JSON ของ API
+
+## เริ่มต้นอย่างรวดเร็ว [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+usage = client.esims.get_usage(iccid: "8988000000000000001")
+puts order.data.id, usage.data.remaining_data
+```
+
+ดู [ขาย eSIM ในแอปของคุณ](/guides/sell-esims-in-your-app)
+
+## ข้อผิดพลาด [#errors]
+
+การเรียกที่ล้มเหลวโยน `Roamify::Error` (`status`, `message`, `code`, `body`, `headers`) subclass ตามชื่อ: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError` อาร์กิวเมนต์ที่ไม่ถูกต้องโยน `ArgumentError` ก่อนส่งคำขอ ดู [ข้อผิดพลาด SDK](/sdks/overview#errors)
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhook [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+ตรวจสอบเนื้อหาดิบก่อนถอดรหัส ดู [การตรวจสอบ webhook](/webhooks/verification)

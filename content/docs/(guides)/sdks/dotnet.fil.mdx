@@ -1,0 +1,97 @@
+---
+title: "SDK ng .NET"
+sidebarTitle: ".NET"
+description: "I-install ang Roamify NuGet package, gawin ang RoamifyClient, mag-order ng eSIM, hulihin ang mga named exception at i-verify ang webhook signature sa net8.0."
+---
+
+Client library para sa Roamify partner API. NuGet package [`Roamify`](https://www.nuget.org/packages/Roamify), namespace `Roamify` (mga model sa `Roamify.Model`), target `net8.0`. Source: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). Gumawa ng isang client at muling gamitin ito; thread-safe ito.
+
+PascalCase property ang resource; PascalCase na may `Async` ang method (`roamify.Esims.ListPackagesAsync`). Nasa [pangkalahatang-ideya ng SDK](/sdks/overview#calls) ang buong listahan ng method.
+
+## I-install [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## Client [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+Nagre-release ang pag-dispose ng client ng `HttpClient` na ginawa nito. Hindi dine-dispose ang handler o `HttpClient` na ibinigay mo. Ang path parameter ang unang argument; ang query parameter ay isang object (`new EsimsListPackagesQuery { CountryCode = "JP" }`); hindi ipinapadala ang property na hindi naka-set. Nasa dulo ang per-call option.
+
+## Mabilisang simula [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+Tingnan ang [Magbenta ng eSIM sa iyong app](/guides/sell-esims-in-your-app).
+
+## Mga error [#errors]
+
+Nagha-throw ang mga pagkabigo ng `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`). Mga named subclass: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Nagha-throw pa rin ng `OperationCanceledException` ang pag-cancel sa `CancellationToken` mo. Tingnan ang [Mga error ng SDK](/sdks/overview#errors).
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Mga webhook [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+Basahin ang hilaw na body bago i-parse ang JSON. Tingnan ang [Pag-verify ng webhook](/webhooks/verification).

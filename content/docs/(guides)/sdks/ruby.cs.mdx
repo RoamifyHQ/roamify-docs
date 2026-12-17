@@ -1,0 +1,82 @@
+---
+title: "Ruby SDK"
+sidebarTitle: "Ruby"
+description: "Nainstalujte gem roamify, vytvořte Roamify::Client, zadejte objednávku eSIM, zachyťte pojmenované chyby a ověřte podpisy webhooků v Ruby 3.0+."
+---
+
+Ruby klient partnerského API Roamify. Ruby 3.0 nebo novější, bez runtime závislostí (požadavky jdou přes `Net::HTTP`). Gem: [`roamify`](https://rubygems.org/gems/roamify). Zdroj: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+Vstupní bod je `Roamify::Client` (Ruby už používá `Roamify` jako modul). Názvy metod a query parametrů jsou snake_case (`list_packages`, `country_code:` se posílá jako `countryCode`). Hashe těla požadavku zachovávají názvy polí API, nebo můžete předat vygenerovaný model. Úplný seznam metod je na [přehledu SDK](/sdks/overview#calls).
+
+## Instalace [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+Nebo `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## Klient [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+Bez `api_key:` klient čte `ROAMIFY_API_KEY` a vyvolá `ArgumentError`, když není nastaven. Parametr cesty je první poziční argument. Query parametry jsou klíčová slova ve snake_case; názvy API se také přijímají. Volby volání: `request_options: { timeout: 120 }`. Atributy modelu jsou snake_case (`package_id`); `to_hash` vrací JSON API.
+
+## Rychlý start [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+usage = client.esims.get_usage(iccid: "8988000000000000001")
+puts order.data.id, usage.data.remaining_data
+```
+
+Viz [Prodej eSIM ve vaší aplikaci](/guides/sell-esims-in-your-app).
+
+## Chyby [#errors]
+
+Neúspěšná volání vyvolají `Roamify::Error` (`status`, `message`, `code`, `body`, `headers`). Pojmenované podtřídy: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError`. Neplatné argumenty vyvolají `ArgumentError` před odesláním požadavku. Viz [Chyby SDK](/sdks/overview#errors).
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhooky [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+Ověřujte surové tělo před parsováním. Viz [Ověření webhooků](/webhooks/verification).

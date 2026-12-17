@@ -1,0 +1,82 @@
+---
+title: "Ruby SDK"
+sidebarTitle: "Ruby"
+description: "安裝 roamify gem，建構 Roamify::Client，下 eSIM 訂單，捕捉具名錯誤，並在 Ruby 3.0+ 中驗證 Webhook 簽章。"
+---
+
+Roamify 合作夥伴 API 的 Ruby 用戶端。Ruby 3.0 以上，無執行階段相依套件（請求透過 `Net::HTTP`）。Gem：[`roamify`](https://rubygems.org/gems/roamify)。原始碼：[sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby)。
+
+進入點是 `Roamify::Client`（Ruby 已將 `Roamify` 用作模組）。方法和查詢名稱使用 snake_case（`list_packages`，`country_code:` 會作為 `countryCode` 傳送）。請求主體的雜湊保留 API 的欄位名稱，也可以傳入產生的模型。完整方法清單見 [SDK 概覽](/sdks/overview#calls)。
+
+## 安裝 [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+或 `gem install roamify`。
+
+```ruby
+require "roamify"
+```
+
+## 用戶端 [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+未提供 `api_key:` 時，用戶端會讀取 `ROAMIFY_API_KEY`，未設定則擲出 `ArgumentError`。路徑參數是第一個位置參數。查詢參數是 snake_case 關鍵字參數；也接受 API 本身的名稱。每次呼叫的選項：`request_options: { timeout: 120 }`。模型屬性使用 snake_case（`package_id`）；`to_hash` 會傳回 API 的 JSON。
+
+## 快速入門 [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+usage = client.esims.get_usage(iccid: "8988000000000000001")
+puts order.data.id, usage.data.remaining_data
+```
+
+請參閱[在您的 App 中銷售 eSIM](/guides/sell-esims-in-your-app)。
+
+## 錯誤 [#errors]
+
+失敗的呼叫會擲出 `Roamify::Error`（`status`、`message`、`code`、`body`、`headers`）。具名子類別：`Roamify::BadRequestError`、`Roamify::AuthenticationError`、`Roamify::PermissionDeniedError`、`Roamify::NotFoundError`、`Roamify::ConflictError`、`Roamify::UnprocessableEntityError`、`Roamify::RateLimitError`、`Roamify::InternalServerError`、`Roamify::APIConnectionError`、`Roamify::APITimeoutError`。無效參數會在傳送任何請求之前擲出 `ArgumentError`。請參閱 [SDK 錯誤](/sdks/overview#errors)。
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhook [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+請在剖析之前驗證原始主體。請參閱 [Webhook 驗證](/webhooks/verification)。

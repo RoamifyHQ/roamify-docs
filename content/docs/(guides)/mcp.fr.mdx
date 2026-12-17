@@ -1,0 +1,178 @@
+---
+title: "Serveur MCP"
+sidebarTitle: "MCP"
+description: "Connectez Claude, Cursor ou VS Code au serveur MCP Roamify : OAuth ou un jeton Bearer, portées, confirmation, et les 49 outils de l'API partenaire."
+---
+
+Un serveur [Model Context Protocol](https://modelcontextprotocol.io) pour l'API partenaire Roamify. Il permet aux assistants IA tels que Claude, Cursor et VS Code de parcourir les forfaits eSIM, de passer et gérer des commandes, de consulter la consommation, de rechercher des taux de change et de traiter les bons, remboursements et assurances voyage, avec votre propre jeton d'accès.
+
+Le serveur hébergé est **`https://mcp.roamify.io/mcp`**. Il utilise le transport Streamable HTTP et ne conserve aucun état de session. Source : [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Ce n'est pas le [MCP de la documentation](/api-reference#use-the-docs-from-your-ai-tools) à `https://docs.getroamify.com/api/mcp/`. Le MCP de la documentation ne fait que rechercher et lire ces pages. Le serveur de cette page **appelle l'API Roamify** en votre nom.
+
+<Callout type="warn">
+Les outils de commande, de bons et d'assurance débitent votre solde partenaire. Connectez-vous d'abord avec un jeton Développement (`https://mcp.roamify.io/mcp/dev`, ou choisissez Développement sur la page de connexion).
+</Callout>
+
+## 1. Connecter [#1-connect]
+
+Copiez votre jeton d'accès depuis **API Keys** dans le [Partner Portal](https://partner.getroamify.com/sign-in). Le Partner Portal l'appelle une API Key.
+
+### Claude (claude.ai et Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Ouvrez **Settings**, **Connectors**, **Add custom connector**, et collez `https://mcp.roamify.io/mcp`. Claude ouvre une page de connexion Roamify où vous collez votre jeton, choisissez Production ou Développement, et décidez ce que Claude peut faire.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Puis exécutez `/mcp` dans Claude Code et connectez-vous lorsqu'il le demande.
+
+### Cursor, VS Code et autres clients avec OAuth [#cursor-vs-code-and-other-clients-with-oauth]
+
+Ajoutez `https://mcp.roamify.io/mcp` comme serveur MCP HTTP. Le client ouvre la même page de connexion.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Clients sans OAuth, scripts et CI [#clients-without-oauth-scripts-and-ci]
+
+Envoyez votre jeton dans l'en-tête et ignorez la connexion :
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Avec un jeton en en-tête, choisissez Développement avec `https://mcp.roamify.io/mcp/dev`, l'en-tête `X-Roamify-Environment: development`, ou `?environment=development`. Limitez ce que le client peut faire avec `X-Roamify-Scopes: roamify:read roamify:order` (toutes les portées si omis).
+
+## Fonctionnement de la connexion [#how-sign-in-works]
+
+Le serveur est son propre serveur d'autorisation OAuth 2.1. Les clients s'enregistrent eux-mêmes, puis vous envoient vers `/authorize`. Sur cette page vous collez votre jeton Roamify, choisissez l'environnement et cochez les portées. Le serveur vérifie le jeton contre `GET /api/balance` avant d'émettre quoi que ce soit.
+
+Le client obtient ensuite ses propres jetons d'accès et de rafraîchissement, jamais votre jeton Roamify. Votre jeton Roamify est conservé chiffré avec l'octroi. Révoquez l'octroi en vous déconnectant dans le client, ou faites tourner l'API Key dans le Partner Portal.
+
+Avec un jeton en en-tête, le serveur le transmet à l'API Roamify à chaque appel et ne stocke rien.
+
+## Portées [#scopes]
+
+| Portée | Ce qu'elle autorise |
+| --- | --- |
+| `roamify:read` | Consulter forfaits, commandes, eSIM, consommation, solde, bons, remboursements, assurances et taux de change. Toujours active. |
+| `roamify:order` | Passer des commandes eSIM, instantanées, de recharge, de bons et d'assurance. Elles débitent votre solde Roamify. |
+| `roamify:manage` | Appliquer des profils eSIM et d'assurance, créer des liens d'installation, envoyer des SMS d'installation, et créer ou annuler des demandes de remboursement. |
+| `roamify:destructive` | Révoquer des bons. Cette action est irréversible. |
+
+Les outils hors des portées accordées sont masqués pour le client.
+
+## Sécurité [#safety]
+
+- **Confirmation au moment de l'appel.** Chaque outil hors de `roamify:read` prend un indicateur `confirm`. Sans `confirm: true` le serveur ne change rien et renvoie un résumé à l'assistant pour qu'il vous le montre.
+- **Pas de commandes en double.** Les outils de commande exigent un `referenceId`. Roamify refuse un `referenceId` répété avec `409 Conflict`. La description de l'outil dit à l'assistant de rechercher la commande plutôt que de réessayer avec un nouvel ID. Consultez [Nouvelles tentatives et idempotence](/guides/retries-and-idempotency).
+- **Vérification du solde.** Les résumés de commande montrent votre solde actuel et, pour les commandes eSIM et de recharge, s'il couvre le total estimé.
+
+## Outils [#tools]
+
+49 outils : un pour chaque opération de la [référence de l'API](/api-reference), plus sept qui combinent des appels. Les entrées, descriptions et liens de documentation des outils API proviennent de la spécification OpenAPI.
+
+Les résultats restent sous 60 000 caractères. Tout ce qui est plus grand est raccourci en rognant ses listes les plus longues, jamais en coupant le JSON, et une note `_truncated` indique ce qui a été omis.
+
+### Outils combinés [#combined-tools]
+
+Ce sont ceux à privilégier pour les questions produit. `search_docs` fonctionne sans jeton.
+
+| Outil | Portée | Ce qu'il fait |
+| --- | --- | --- |
+| `find_esim_plans` | read | Classe des forfaits pour un voyage : pays, jours, data, hotspot, plafond de prix. Avec plusieurs pays, uniquement les forfaits qui les couvrent tous. |
+| `get_esim_plan` | read | Les détails complets d'un forfait : couverture et réseaux par pays, APN, bridage, exigence de date de voyage. |
+| `check_device` | read | Si un téléphone, une tablette ou une montre figure sur la liste compatible eSIM, à partir d'un nom écrit approximativement comme « galaxy s21+ ». |
+| `find_top_ups` | read | La consommation d'une eSIM et les recharges qu'elle peut accepter, filtrées et les moins chères d'abord. |
+| `check_usage` | read | Consommation de data pour jusqu'à 10 eSIM en un appel. |
+| `diagnose_esim` | read | Détails eSIM, événements récents, consommation et historique des forfaits en un appel, pour les questions de support. |
+| `search_docs` | none | Recherche dans cette documentation et renvoie les sections correspondantes avec des liens. Aucun jeton nécessaire. |
+
+### Outils API [#api-tools]
+
+Dans les tableaux, « débite votre solde » signifie `roamify:order`, « irréversible » pour une révocation signifie `roamify:destructive`, et toute autre écriture nécessite `roamify:manage`.
+
+**État et catalogue**
+
+| Outil | Appel API | Notes |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | public |
+| `get_esim_countries` | `GET /api/esim/countries` | public |
+| `get_esim_packages` | `GET /api/esim/packages` | vue compacte par défaut ; `view: full` pour la réponse brute |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Commandes et eSIM**
+
+| Outil | Appel API | Notes |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | débite votre solde |
+| `create_top_up_order` | `POST /api/esim/order/topup` | débite votre solde |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | débite votre solde |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | irréversible |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | irréversible |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Solde, bons et remboursements**
+
+| Outil | Appel API | Notes |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | débite votre solde |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | irréversible |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Assurance, taux et affiliation**
+
+| Outil | Appel API | Notes |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | public |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | débite votre solde |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | irréversible |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Étapes suivantes [#next-steps]
+
+- Utilisez un [SDK](/sdks/overview) dans le code de votre produit pour les mêmes 42 opérations.
+- Orientez l'assistant vers [Vendre des eSIM dans votre application](/guides/sell-esims-in-your-app) pour le flux commander-puis-appliquer.

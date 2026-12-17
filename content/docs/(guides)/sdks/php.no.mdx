@@ -1,0 +1,91 @@
+---
+title: "PHP-SDK"
+sidebarTitle: "PHP"
+description: "Installer roamify/sdk med Composer, opprett en Roamify-klient, legg inn en eSIM-bestilling, fang navngitte unntak og verifiser webhook-signaturer i PHP 8.1+."
+---
+
+Offisiell PHP-klient for Roamify partner-API. PHP 8.1+, Guzzle 7, navnerom `Roamify`. Pakke: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Pakken publiseres fra det delte repoet [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); åpne issues i [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Kilde: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Metodenavn er camelCase (`$roamify->esims->listPackages`). Den fulle listen står i [SDK-oversikten](/sdks/overview#calls).
+
+## Installer [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Klient [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+En stiparameter er det første argumentet, query-parametere er ett array med API-ets navn, og en request-body er en generert modell eller et vanlig array. Alternativer per kall (`['timeout' => 120]`) kommer sist.
+
+## Hurtigstart [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Se [Slik selger du eSIM-er i appen din](/guides/sell-esims-in-your-app).
+
+## Feil [#errors]
+
+Feil kaster `Roamify\RoamifyException`. Les `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` og `getHeaders()`. Navngitte underklasser: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Se [SDK-feil](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Ugyldige argumenter (en manglende nøkkel, et ukjent alternativ) kaster `InvalidArgumentException`.
+
+## Webhooks [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Verifiser den rå bodyen før du dekoder den. Se [Verifisering av webhooks](/webhooks/verification).

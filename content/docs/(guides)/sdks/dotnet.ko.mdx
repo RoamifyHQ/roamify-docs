@@ -1,0 +1,97 @@
+---
+title: ".NET SDK"
+sidebarTitle: ".NET"
+description: "Roamify NuGet 패키지를 설치하고, RoamifyClient를 만들고, eSIM을 주문하고, 이름 있는 예외를 잡고, net8.0에서 웹훅 서명을 검증합니다."
+---
+
+Roamify 파트너 API의 클라이언트 라이브러리입니다. NuGet 패키지 [`Roamify`](https://www.nuget.org/packages/Roamify), 네임스페이스 `Roamify`(모델은 `Roamify.Model`), 대상은 `net8.0`. 소스: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). 클라이언트를 하나 만들어 재사용하세요. 스레드 안전합니다.
+
+리소스는 PascalCase 속성, 메서드는 `Async`가 붙은 PascalCase입니다(`roamify.Esims.ListPackagesAsync`). 전체 메서드 목록은 [SDK 개요](/sdks/overview#calls)에 있습니다.
+
+## 설치 [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## 클라이언트 [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+클라이언트를 해제하면 그것이 만든 `HttpClient`가 해제됩니다. 넘긴 핸들러나 `HttpClient`는 해제되지 않습니다. 경로 매개변수는 첫 번째 인자, 쿼리 매개변수는 객체 하나입니다(`new EsimsListPackagesQuery { CountryCode = "JP" }`). 설정하지 않은 속성은 전송되지 않습니다. 호출별 옵션은 마지막에 둡니다.
+
+## 빠른 시작 [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+[앱에서 eSIM 판매하기](/guides/sell-esims-in-your-app)를 참고하세요.
+
+## 오류 [#errors]
+
+실패는 `RoamifyException`(`Status`, `Message`, `ErrorCode`, `Body`, `Headers`)을 던집니다. 이름 있는 서브클래스: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. 직접 만든 `CancellationToken`으로 취소하면 여전히 `OperationCanceledException`이 던져집니다. [SDK 오류](/sdks/overview#errors)를 참고하세요.
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## 웹훅 [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+JSON을 파싱하기 전에 원본 본문을 읽으세요. [웹훅 검증](/webhooks/verification)을 참고하세요.

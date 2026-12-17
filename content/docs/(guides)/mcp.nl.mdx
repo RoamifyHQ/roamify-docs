@@ -1,0 +1,178 @@
+---
+title: "MCP-server"
+sidebarTitle: "MCP"
+description: "Verbind Claude, Cursor of VS Code met de Roamify MCP-server: OAuth of een Bearer-token, scopes, bevestiging en de 49 tools voor de partner-API."
+---
+
+Een [Model Context Protocol](https://modelcontextprotocol.io)-server voor de Roamify-partner-API. Hij laat AI-assistenten zoals Claude, Cursor en VS Code eSIM-pakketten doorzoeken, bestellingen plaatsen en beheren, verbruik controleren, wisselkoersen opzoeken en vouchers, terugbetalingen en reisverzekeringen afhandelen — met uw eigen toegangstoken.
+
+De gehoste server is **`https://mcp.roamify.io/mcp`**. Hij gebruikt het Streamable HTTP-transport en houdt geen sessiestatus bij. Bron: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Dit is niet de [docs-MCP](/api-reference#use-the-docs-from-your-ai-tools) op `https://docs.getroamify.com/api/mcp/`. De docs-MCP doorzoekt en leest alleen deze pagina's. De server op deze pagina **roept de Roamify API** namens u aan.
+
+<Callout type="warn">
+Bestel-, voucher- en verzekeringstools belasten uw partnersaldo. Verbind eerst met een Development-token (`https://mcp.roamify.io/mcp/dev`, of kies Development op de aanmeldpagina).
+</Callout>
+
+## 1. Verbinden [#1-connect]
+
+Kopieer uw toegangstoken via **API Keys** in de [Partner Portal](https://partner.getroamify.com/sign-in). In de Partner Portal heet dit een API Key.
+
+### Claude (claude.ai en Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Open **Settings**, **Connectors**, **Add custom connector** en plak `https://mcp.roamify.io/mcp`. Claude opent een Roamify-aanmeldpagina waarop u uw token plakt, Production of Development kiest en vastlegt wat Claude mag doen.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Voer daarna `/mcp` uit in Claude Code en meld u aan wanneer daarom wordt gevraagd.
+
+### Cursor, VS Code en andere clients met OAuth [#cursor-vs-code-and-other-clients-with-oauth]
+
+Voeg `https://mcp.roamify.io/mcp` toe als HTTP-MCP-server. De client opent dezelfde aanmeldpagina.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Clients zonder OAuth, scripts en CI [#clients-without-oauth-scripts-and-ci]
+
+Stuur uw token in de header en sla de aanmelding over:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Met een header-token kiest u Development via `https://mcp.roamify.io/mcp/dev`, de header `X-Roamify-Environment: development` of `?environment=development`. Beperk wat de client mag doen met `X-Roamify-Scopes: roamify:read roamify:order` (alle scopes wanneer weggelaten).
+
+## Hoe aanmelden werkt [#how-sign-in-works]
+
+De server is zijn eigen OAuth 2.1-authorization server. Clients registreren zichzelf en sturen u vervolgens naar `/authorize`. Op die pagina plakt u uw Roamify-token, kiest u de omgeving en vinkt u de scopes aan. De server controleert het token tegen `GET /api/balance` voordat hij iets uitgeeft.
+
+De client krijgt daarna eigen access- en refresh-tokens, nooit uw Roamify-token. Uw Roamify-token blijft versleuteld bij de grant. Trek de grant in door u in de client af te melden, of roteer de API Key in de Partner Portal.
+
+Met een header-token geeft de server het bij elke aanroep door aan de Roamify API en slaat niets op.
+
+## Scopes [#scopes]
+
+| Scope | Wat hij toestaat |
+| --- | --- |
+| `roamify:read` | Pakketten, bestellingen, eSIM's, verbruik, saldo, vouchers, terugbetalingen, verzekeringen en wisselkoersen opzoeken. Altijd aan. |
+| `roamify:order` | eSIM-, instant-, top-up-, voucher- en verzekeringsbestellingen plaatsen. Deze belasten uw Roamify-saldo. |
+| `roamify:manage` | eSIM- en verzekeringsprofielen toepassen, installatielinks aanmaken, installatie-sms versturen en terugbetalingsverzoeken aanmaken of annuleren. |
+| `roamify:destructive` | Vouchers intrekken. Dit kan niet ongedaan worden gemaakt. |
+
+Tools buiten de verleende scopes zijn voor de client verborgen.
+
+## Veiligheid [#safety]
+
+- **Bevestiging op het moment van de aanroep.** Elke tool buiten `roamify:read` neemt een flag `confirm`. Zonder `confirm: true` wijzigt de server niets en geeft hij een samenvatting terug die de assistent u moet tonen.
+- **Geen dubbele bestellingen.** Besteltools vereisen een `referenceId`. Roamify wijst een herhaalde `referenceId` af met `409 Conflict`. De toolbeschrijving zegt de assistent de bestelling op te zoeken in plaats van te herhalen met een nieuw ID. Zie [Nieuwe pogingen en idempotentie](/guides/retries-and-idempotency).
+- **Saldocontrole.** Bestelsamenvattingen tonen uw huidige saldo en, bij eSIM- en top-upbestellingen, of het het geschatte totaal dekt.
+
+## Tools [#tools]
+
+49 tools: één voor elke bewerking in de [API-referentie](/api-reference), plus zeven die aanroepen combineren. Invoer, beschrijvingen en documentatielinks van de API-tools komen uit de OpenAPI-specificatie.
+
+Resultaten blijven onder 60.000 tekens. Grotere resultaten worden ingekort door de langste lijsten te trimmen, nooit door de JSON door te knippen, en een notitie `_truncated` zegt wat is weggelaten.
+
+### Gecombineerde tools [#combined-tools]
+
+Deze moet u voor productvragen prefereren. `search_docs` werkt zonder token.
+
+| Tool | Scope | Wat hij doet |
+| --- | --- | --- |
+| `find_esim_plans` | read | Rangschikt tarieven voor een reis: landen, dagen, data, hotspot, prijsplafond. Bij meerdere landen alleen tarieven die ze allemaal dekken. |
+| `get_esim_plan` | read | De volledige details van één tarief: dekking en netwerken per land, APN, throttling, vereiste van een reisdatum. |
+| `check_device` | read | Of een telefoon, tablet of horloge op de eSIM-compatibele lijst staat, aan de hand van een los geschreven naam zoals "galaxy s21+". |
+| `find_top_ups` | read | Het verbruik van een eSIM en de top-ups die hij kan aannemen, gefilterd en de goedkoopste eerst. |
+| `check_usage` | read | Dataverbruik voor tot 10 eSIM's in één aanroep. |
+| `diagnose_esim` | read | eSIM-details, recente events, verbruik en pakketgeschiedenis in één aanroep, voor supportvragen. |
+| `search_docs` | none | Doorzoekt deze documentatie en geeft bijpassende secties met links terug. Geen token nodig. |
+
+### API-tools [#api-tools]
+
+In de tabellen betekent "belast uw saldo" `roamify:order`, "kan niet ongedaan worden gemaakt" bij intrekken `roamify:destructive`, en elke andere schrijfactie heeft `roamify:manage` nodig.
+
+**Status en catalogus**
+
+| Tool | API-aanroep | Opmerkingen |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | publiek |
+| `get_esim_countries` | `GET /api/esim/countries` | publiek |
+| `get_esim_packages` | `GET /api/esim/packages` | compacte weergave standaard; `view: full` voor het ruwe antwoord |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Bestellingen en eSIM's**
+
+| Tool | API-aanroep | Opmerkingen |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | belast uw saldo |
+| `create_top_up_order` | `POST /api/esim/order/topup` | belast uw saldo |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | belast uw saldo |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | kan niet ongedaan worden gemaakt |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | kan niet ongedaan worden gemaakt |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Saldo, vouchers en terugbetalingen**
+
+| Tool | API-aanroep | Opmerkingen |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | belast uw saldo |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | kan niet ongedaan worden gemaakt |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Verzekering, koersen en affiliate**
+
+| Tool | API-aanroep | Opmerkingen |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | publiek |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | belast uw saldo |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | kan niet ongedaan worden gemaakt |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Volgende stappen [#next-steps]
+
+- Gebruik een [SDK](/sdks/overview) in uw productcode voor dezelfde 42 bewerkingen.
+- Verwijs de assistent naar [eSIM's verkopen in uw app](/guides/sell-esims-in-your-app) voor de flow bestellen-dan-toepassen.

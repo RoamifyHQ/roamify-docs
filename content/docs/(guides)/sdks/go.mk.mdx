@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Инсталирајте го Go модулот на Roamify, конструирајте клиент, направете нарачка за eSIM, споредете именувани грешки и верификувајте потписи на webhook. Go 1.21+, само стандардна библиотека."
+---
+
+Go клиент за партнерскиот API на Roamify. Go 1.21 или понов, без зависности надвор од стандардната библиотека. Безбеден за истовремена употреба: направете еден клиент и споделете го. Модул: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Извор: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+Ресурсите и методите се PascalCase (`client.Esims.ListPackages`). Целиот список методи е на [прегледот на SDK](/sdks/overview#calls). Модулот живее во подпапка на roamify-sdks, па изданијата се означени `sdks/go/vX.Y.Z`.
+
+## Инсталација [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## Клиент [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+Првиот аргумент на секој повик е `context.Context`. Параметрите на барањето се една структура во стил `*EsimsListPackagesParams`; nil поле не се испраќа. Користете `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` и `roamify.PtrBool` за да поставите едно. Опциите по повик доаѓаат на крај: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Брз почеток [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+Видете [Продавајте eSIM во вашата апликација](/guides/sell-esims-in-your-app).
+
+## Грешки [#errors]
+
+Неуспешните повици враќаат `*roamify.Error`. Go нема подкласи: тестирајте со `errors.Is` и именувана грешка (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). Timeout исто така одговара на `ErrConnection`. Видете [Грешки на SDK](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, voucherID)
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhooks [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+Верификувајте ги суровите бајти пред парсирање на JSON. Видете [Верификација на webhook](/webhooks/verification).

@@ -1,0 +1,82 @@
+---
+title: "Ruby SDK"
+sidebarTitle: "Ruby"
+description: "Cài đặt gem roamify, khởi tạo Roamify::Client, đặt đơn eSIM, rescue lỗi có tên và xác minh chữ ký webhook trong Ruby 3.0+."
+---
+
+Client Ruby cho Roamify partner API. Ruby 3.0 trở lên, không phụ thuộc runtime (request đi qua `Net::HTTP`). Gem: [`roamify`](https://rubygems.org/gems/roamify). Nguồn: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+Điểm vào là `Roamify::Client` (Ruby đã dùng `Roamify` làm module). Tên phương thức và query là snake_case (`list_packages`, `country_code:` được gửi thành `countryCode`). Hash thân request giữ tên trường của API, hoặc bạn có thể truyền model được sinh ra. Danh sách phương thức đầy đủ nằm trên [Tổng quan SDK](/sdks/overview#calls).
+
+## Cài đặt [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+Hoặc `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## Client [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+Không có `api_key:` thì client đọc `ROAMIFY_API_KEY` và ném `ArgumentError` khi chưa đặt. Path parameter là đối số vị trí đầu. Query parameter là keyword argument snake_case; tên của API cũng được chấp nhận. Options mỗi lời gọi: `request_options: { timeout: 120 }`. Thuộc tính model là snake_case (`package_id`); `to_hash` trả JSON của API.
+
+## Bắt đầu nhanh [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+usage = client.esims.get_usage(iccid: "8988000000000000001")
+puts order.data.id, usage.data.remaining_data
+```
+
+Xem [Bán eSIM trong ứng dụng của bạn](/guides/sell-esims-in-your-app).
+
+## Lỗi [#errors]
+
+Lời gọi thất bại ném `Roamify::Error` (`status`, `message`, `code`, `body`, `headers`). Subclass có tên: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError`. Đối số không hợp lệ ném `ArgumentError` trước khi gửi request. Xem [Lỗi SDK](/sdks/overview#errors).
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhook [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+Xác minh thân thô trước khi phân tích. Xem [Xác minh webhook](/webhooks/verification).

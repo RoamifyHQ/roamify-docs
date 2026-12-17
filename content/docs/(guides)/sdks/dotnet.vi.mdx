@@ -1,0 +1,97 @@
+---
+title: ".NET SDK"
+sidebarTitle: ".NET"
+description: "Cài đặt gói NuGet Roamify, khởi tạo RoamifyClient, đặt đơn eSIM, bắt exception có tên và xác minh chữ ký webhook trên net8.0."
+---
+
+Thư viện client cho Roamify partner API. Gói NuGet [`Roamify`](https://www.nuget.org/packages/Roamify), namespace `Roamify` (model trong `Roamify.Model`), nhắm `net8.0`. Nguồn: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). Tạo một client và tái sử dụng; nó an toàn cho luồng.
+
+Resource là thuộc tính PascalCase; phương thức là PascalCase với `Async` (`roamify.Esims.ListPackagesAsync`). Danh sách phương thức đầy đủ nằm trên [Tổng quan SDK](/sdks/overview#calls).
+
+## Cài đặt [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## Client [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+Hủy client giải phóng `HttpClient` mà nó tạo. Handler hoặc `HttpClient` bạn truyền vào không bị hủy. Path parameter là đối số đầu; query parameter là một object (`new EsimsListPackagesQuery { CountryCode = "JP" }`); thuộc tính chưa gán không được gửi. Options mỗi lời gọi ở cuối.
+
+## Bắt đầu nhanh [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+Xem [Bán eSIM trong ứng dụng của bạn](/guides/sell-esims-in-your-app).
+
+## Lỗi [#errors]
+
+Thất bại ném `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`). Subclass có tên: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Hủy qua `CancellationToken` của bạn vẫn ném `OperationCanceledException`. Xem [Lỗi SDK](/sdks/overview#errors).
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhook [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+Đọc thân thô trước khi phân tích JSON. Xem [Xác minh webhook](/webhooks/verification).

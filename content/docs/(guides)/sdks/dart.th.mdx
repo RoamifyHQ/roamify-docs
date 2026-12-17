@@ -1,0 +1,100 @@
+---
+title: "SDK Dart"
+sidebarTitle: "Dart"
+description: "ติดตั้งแพ็กเกจ pub roamify สร้างไคลเอนต์ Roamify สั่งซื้อ eSIM จับ exception ตามชื่อ และตรวจสอบลายเซ็น webhook ใน Dart 3 และ Flutter"
+---
+
+ไลบรารีไคลเอนต์สำหรับ Roamify partner API แพ็กเกจ pub [`roamify`](https://pub.dev/packages/roamify), Dart 3 รันบน Dart VM และ Flutter (Android, iOS, เดสก์ท็อป) ซอร์ส: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart)
+
+<Callout type="info">
+โมเดลที่สร้างให้นำเข้า `dart:io` ดังนั้น SDK นี้ยังไม่รันบนเว็บ เรียก API จากเซิร์ฟเวอร์ของคุณ หรือใช้ SDK ภาษาอื่นที่แบ็กเอนด์
+</Callout>
+
+ชื่อเมธอดเป็น camelCase (`roamify.esims.listPackages`) พารามิเตอร์ query เป็น named argument ตามชื่อของ API รายการเมธอดเต็มอยู่บน [ภาพรวม SDK](/sdks/overview#calls) ใช้ไคลเอนต์เดียวซ้ำ และเรียก `close()` เมื่อเสร็จ
+
+## ติดตั้ง [#install]
+
+```bash
+dart pub add roamify
+```
+
+หรือใน `pubspec.yaml`:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## ไคลเอนต์ [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+พารามิเตอร์ path เป็นอาร์กิวเมนต์แรก เนื้อหาคำขอเป็นโมเดลที่สร้างให้หรือ `Map` ธรรมดา ฟิลด์ที่ไม่ได้ตั้ง (null) ของโมเดลจะถูกตัดออกจาก JSON เพราะ API ปฏิเสธ `null` สำหรับฟิลด์ทางเลือก ทุกเมธอดยังรับ `timeout:` สำหรับการเรียกนั้น
+
+## เริ่มต้นอย่างรวดเร็ว [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+ดู [ขาย eSIM ในแอปของคุณ](/guides/sell-esims-in-your-app)
+
+## ข้อผิดพลาด [#errors]
+
+ความล้มเหลวโยน `RoamifyException` (`status`, `message`, `code`, `body`, `headers`) subclass ตามชื่อ: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException` ดู [ข้อผิดพลาด SDK](/sdks/overview#errors)
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhook [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+เนื้อหาดิบเป็น `String` หรือไบต์ก็ได้ ดู [การตรวจสอบ webhook](/webhooks/verification)

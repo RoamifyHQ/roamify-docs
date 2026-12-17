@@ -1,0 +1,178 @@
+---
+title: "Máy chủ MCP"
+sidebarTitle: "MCP"
+description: "Kết nối Claude, Cursor hoặc VS Code với máy chủ MCP của Roamify: OAuth hoặc Bearer token, phạm vi, xác nhận, và 49 công cụ cho partner API."
+---
+
+Máy chủ [Model Context Protocol](https://modelcontextprotocol.io) cho Roamify partner API. Máy chủ này cho phép trợ lý AI như Claude, Cursor và VS Code duyệt gói eSIM, đặt và quản lý đơn hàng, kiểm tra mức sử dụng, tra cứu tỷ giá, và xử lý voucher, hoàn tiền cùng bảo hiểm du lịch, bằng access token của chính bạn.
+
+Máy chủ được lưu trữ là **`https://mcp.roamify.io/mcp`**. Máy chủ dùng Streamable HTTP transport và không giữ trạng thái phiên. Nguồn: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Đây không phải [MCP tài liệu](/api-reference#use-the-docs-from-your-ai-tools) tại `https://docs.getroamify.com/api/mcp/`. MCP tài liệu chỉ tìm kiếm và đọc các trang này. Máy chủ trên trang này **gọi Roamify API** thay bạn.
+
+<Callout type="warn">
+Công cụ đơn hàng, voucher và bảo hiểm trừ số dư đối tác của bạn. Hãy kết nối bằng token Development trước (`https://mcp.roamify.io/mcp/dev`, hoặc chọn Development trên trang đăng nhập).
+</Callout>
+
+## 1. Kết nối [#1-connect]
+
+Sao chép access token từ **API Keys** trong [Partner Portal](https://partner.getroamify.com/sign-in). Partner Portal gọi token này là API Key.
+
+### Claude (claude.ai và Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Mở **Settings**, **Connectors**, **Add custom connector**, rồi dán `https://mcp.roamify.io/mcp`. Claude mở trang đăng nhập Roamify, nơi bạn dán token, chọn Production hoặc Development, và chọn những gì Claude được phép làm.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Sau đó chạy `/mcp` trong Claude Code và đăng nhập khi được yêu cầu.
+
+### Cursor, VS Code và các client khác có OAuth [#cursor-vs-code-and-other-clients-with-oauth]
+
+Thêm `https://mcp.roamify.io/mcp` làm máy chủ MCP HTTP. Client mở cùng trang đăng nhập.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Client không có OAuth, script và CI [#clients-without-oauth-scripts-and-ci]
+
+Gửi token trong header và bỏ qua đăng nhập:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Khi dùng token trong header, chọn Development bằng `https://mcp.roamify.io/mcp/dev`, header `X-Roamify-Environment: development`, hoặc `?environment=development`. Giới hạn những gì client được phép làm bằng `X-Roamify-Scopes: roamify:read roamify:order` (mọi phạm vi nếu bỏ trống).
+
+## Cách đăng nhập hoạt động [#how-sign-in-works]
+
+Máy chủ này đồng thời là máy chủ ủy quyền OAuth 2.1. Client tự đăng ký, rồi đưa bạn tới `/authorize`. Trên trang đó bạn dán token Roamify, chọn môi trường và đánh dấu các phạm vi. Máy chủ kiểm tra token bằng `GET /api/balance` trước khi cấp bất kỳ thứ gì.
+
+Sau đó client nhận access token và refresh token riêng, không bao giờ nhận token Roamify của bạn. Token Roamify được mã hóa cùng grant. Thu hồi grant bằng cách đăng xuất trong client, hoặc xoay vòng API key trong Partner Portal.
+
+Khi dùng token trong header, máy chủ chuyển token đó tới Roamify API cho mỗi lời gọi và không lưu gì.
+
+## Phạm vi [#scopes]
+
+| Phạm vi | Được phép làm |
+| --- | --- |
+| `roamify:read` | Tra cứu gói, đơn hàng, eSIM, mức sử dụng, số dư, voucher, hoàn tiền, bảo hiểm và tỷ giá. Luôn bật. |
+| `roamify:order` | Đặt đơn eSIM, tức thì, nạp thêm, voucher và bảo hiểm. Các thao tác này trừ số dư Roamify của bạn. |
+| `roamify:manage` | Áp dụng hồ sơ eSIM và bảo hiểm, tạo liên kết cài đặt, gửi SMS cài đặt, và tạo hoặc hủy yêu cầu hoàn tiền. |
+| `roamify:destructive` | Thu hồi voucher. Không thể hoàn tác. |
+
+Công cụ ngoài phạm vi đã cấp bị ẩn khỏi client.
+
+## An toàn [#safety]
+
+- **Xác nhận lúc gọi.** Mọi công cụ ngoài `roamify:read` nhận cờ `confirm`. Không có `confirm: true` thì máy chủ không thay đổi gì và trả về tóm tắt để trợ lý hiển thị cho bạn.
+- **Không đặt đơn trùng.** Công cụ đặt đơn yêu cầu `referenceId`. Roamify từ chối `referenceId` lặp lại bằng `409 Conflict`. Mô tả công cụ bảo trợ lý tra cứu đơn thay vì thử lại với ID mới. Xem [Thử lại và tính idempotent](/guides/retries-and-idempotency).
+- **Kiểm tra số dư.** Tóm tắt đơn hàng hiện số dư hiện tại và, với đơn eSIM và nạp thêm, liệu số dư có đủ cho tổng ước tính hay không.
+
+## Công cụ [#tools]
+
+49 công cụ: một cho mỗi thao tác trong [Tham chiếu API](/api-reference), cộng bảy công cụ gộp các lời gọi. Đầu vào, mô tả và liên kết tài liệu trên công cụ API đến từ bản mô tả OpenAPI.
+
+Kết quả được giữ dưới 60.000 ký tự. Phần lớn hơn được rút ngắn bằng cách cắt danh sách dài nhất, không cắt JSON, và ghi chú `_truncated` nói những gì bị bỏ.
+
+### Công cụ gộp [#combined-tools]
+
+Hãy ưu tiên các công cụ này cho câu hỏi về sản phẩm. `search_docs` hoạt động không cần token.
+
+| Công cụ | Phạm vi | Việc làm |
+| --- | --- | --- |
+| `find_esim_plans` | read | Xếp hạng gói cho chuyến đi: quốc gia, số ngày, dữ liệu, hotspot, trần giá. Nhiều quốc gia thì chỉ gói phủ tất cả. |
+| `get_esim_plan` | read | Chi tiết đầy đủ của một gói: phủ sóng và mạng theo quốc gia, APN, throttling, yêu cầu ngày đi. |
+| `check_device` | read | Điện thoại, máy tính bảng hoặc đồng hồ có nằm trong danh sách tương thích eSIM hay không, từ tên viết lỏng như "galaxy s21+". |
+| `find_top_ups` | read | Mức sử dụng của eSIM và các gói nạp thêm có thể dùng, đã lọc và rẻ nhất trước. |
+| `check_usage` | read | Mức sử dụng dữ liệu cho tối đa 10 eSIM trong một lời gọi. |
+| `diagnose_esim` | read | Chi tiết eSIM, sự kiện gần đây, mức sử dụng và lịch sử gói trong một lời gọi, dành cho câu hỏi hỗ trợ. |
+| `search_docs` | none | Tìm trong tài liệu này và trả về các mục khớp kèm liên kết. Không cần token. |
+
+### Công cụ API [#api-tools]
+
+Trong bảng, "trừ số dư của bạn" nghĩa là `roamify:order`, "không thể hoàn tác" khi thu hồi nghĩa là `roamify:destructive`, và mọi thao tác ghi khác cần `roamify:manage`.
+
+**Tình trạng và danh mục**
+
+| Công cụ | Lời gọi API | Ghi chú |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | công khai |
+| `get_esim_countries` | `GET /api/esim/countries` | công khai |
+| `get_esim_packages` | `GET /api/esim/packages` | mặc định là chế độ gọn; `view: full` cho phản hồi thô |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Đơn hàng và eSIM**
+
+| Công cụ | Lời gọi API | Ghi chú |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | trừ số dư của bạn |
+| `create_top_up_order` | `POST /api/esim/order/topup` | trừ số dư của bạn |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | trừ số dư của bạn |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | không thể hoàn tác |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | không thể hoàn tác |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Số dư, voucher và hoàn tiền**
+
+| Công cụ | Lời gọi API | Ghi chú |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | trừ số dư của bạn |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | không thể hoàn tác |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Bảo hiểm, tỷ giá và affiliate**
+
+| Công cụ | Lời gọi API | Ghi chú |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | công khai |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | trừ số dư của bạn |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | không thể hoàn tác |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Bước tiếp theo [#next-steps]
+
+- Dùng [SDK](/sdks/overview) trong code sản phẩm cho cùng 42 thao tác.
+- Chỉ trợ lý tới [Bán eSIM trong ứng dụng của bạn](/guides/sell-esims-in-your-app) cho luồng đặt đơn rồi áp dụng.

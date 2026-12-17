@@ -1,0 +1,102 @@
+---
+title: "حزمة SDK لـ Java"
+sidebarTitle: "Java"
+description: "ابنِ com.getroamify:roamify-sdk، وأنشئ عميل Roamify، وقدّم طلب eSIM، والتقط الاستثناءات المسماة، وتحقق من توقيعات خطافات الويب في Java 11+."
+---
+
+عميل Java رسمي لـ Roamify partner API. Java 11+ و`java.net.http` وJackson، الحزمة `com.getroamify.sdk`. الأداة: `com.getroamify:roamify-sdk`. المصدر: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java). العميل آمن للخيوط؛ شارك نسخة واحدة.
+
+أسماء التوابع camelCase (`roamify.esims().listPackages`). معاملات الاستعلام كائن معاملات صغير لكل استدعاء (`EsimsListPackagesParams`). قائمة التوابع الكاملة في [نظرة عامة على حزم SDK](/sdks/overview#calls).
+
+<Callout type="warn">
+الأداة ليست على Maven Central بعد. حتى تصبح كذلك، ابنِها من [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) وثبّتها في مستودع Maven المحلي.
+</Callout>
+
+## التثبيت [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## العميل [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+معامل المسار هو الوسيط الأول. جسم الطلب نموذج مولَّد أو `Map`. `RequestOptions` في النهاية (`new RequestOptions().timeout(Duration.ofSeconds(120))`).
+
+## بداية سريعة [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+راجع [بيع شرائح eSIM في تطبيقك](/guides/sell-esims-in-your-app).
+
+## الأخطاء [#errors]
+
+تطرح الإخفاقات `com.getroamify.sdk.RoamifyException`. اقرأ `getStatus()` و`getMessage()` و`getErrorCode()` و`getBody()` و`getHeaders()`. الفئات الفرعية المسماة: `BadRequestException` و`AuthenticationException` و`PermissionDeniedException` و`NotFoundException` و`ConflictException` و`UnprocessableEntityException` و`RateLimitException` و`InternalServerException` و`ApiConnectionException` و`ApiTimeoutException`. راجع [أخطاء حزم SDK](/sdks/overview#errors).
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+تطرح الوسائط غير الصالحة `IllegalArgumentException`.
+
+## خطافات الويب [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+قد يكون `rawBody` من نوع `String` أو `byte[]`. تحقق منه قبل فك ترميز JSON. راجع [التحقق من خطافات الويب](/webhooks/verification).

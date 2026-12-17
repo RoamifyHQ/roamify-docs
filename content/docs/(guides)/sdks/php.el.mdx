@@ -1,0 +1,91 @@
+---
+title: "SDK PHP"
+sidebarTitle: "PHP"
+description: "Εγκαταστήστε το roamify/sdk με Composer, κατασκευάστε έναν πελάτη Roamify, κάντε παραγγελία eSIM, πιάστε ονομασμένες εξαιρέσεις και επαληθεύστε υπογραφές webhook στην PHP 8.1+."
+---
+
+Επίσημος πελάτης PHP για το Roamify partner API. PHP 8.1+, Guzzle 7, namespace `Roamify`. Πακέτο: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Το πακέτο δημοσιεύεται από το διαχωρισμένο αποθετήριο [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php)· ανοίξτε issues στο [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Πηγή: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Τα ονόματα μεθόδων είναι camelCase (`$roamify->esims->listPackages`). Η πλήρης λίστα είναι στην [επισκόπηση SDK](/sdks/overview#calls).
+
+## Εγκατάσταση [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Πελάτης [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Μια παράμετρος διαδρομής είναι το πρώτο όρισμα, οι παράμετροι ερωτήματος είναι ένας πίνακας με τα ονόματα του API και το σώμα αιτήματος είναι ένα παραγόμενο μοντέλο ή ένας απλός πίνακας. Οι επιλογές ανά κλήση (`['timeout' => 120]`) έρχονται τελευταίες.
+
+## Γρήγορη εκκίνηση [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Δείτε [Πώς να πωλείτε eSIM στην εφαρμογή σας](/guides/sell-esims-in-your-app).
+
+## Σφάλματα [#errors]
+
+Οι αποτυχίες ρίχνουν `Roamify\RoamifyException`. Διαβάστε `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` και `getHeaders()`. Ονομασμένες υποκλάσεις: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Δείτε [Σφάλματα SDK](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Τα μη έγκυρα ορίσματα (ένα κλειδί που λείπει, μια άγνωστη επιλογή) ρίχνουν `InvalidArgumentException`.
+
+## Webhooks [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Επαληθεύστε το ακατέργαστο σώμα πριν την αποκωδικοποίηση. Δείτε [Επαλήθευση webhook](/webhooks/verification).

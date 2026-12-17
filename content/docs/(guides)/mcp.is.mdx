@@ -1,0 +1,178 @@
+---
+title: "MCP-þjónn"
+sidebarTitle: "MCP"
+description: "Tengdu Claude, Cursor eða VS Code við Roamify MCP-þjóninn: OAuth eða Bearer-lykill, gildissvið, staðfesting og 49 tól fyrir samstarfs-API."
+---
+
+[Model Context Protocol](https://modelcontextprotocol.io) þjónn fyrir Roamify samstarfs-API. Hann leyfir gervigreindaraðstoðarmönnum eins og Claude, Cursor og VS Code að skoða eSIM-pakka, setja og stjórna pöntunum, athuga notkun, fletta gengi og meðhöndla inneignarkort, endurgreiðslur og ferðatryggingar með þínum aðgangslykli.
+
+Hýsti þjónninn er **`https://mcp.roamify.io/mcp`**. Hann notar Streamable HTTP flutning og geymir ekkert lotuástand. Uppruni: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Þetta er ekki [docs MCP](/api-reference#use-the-docs-from-your-ai-tools) á `https://docs.getroamify.com/api/mcp/`. Docs MCP leitar aðeins og les þessar síður. Þjónninn á þessari síðu **kallar á Roamify API** fyrir þína hönd.
+
+<Callout type="warn">
+Pöntunar-, inneignarkorta- og tryggingartól rukka af inneign samstarfsaðila. Tengstu fyrst með Development-lykli (`https://mcp.roamify.io/mcp/dev` eða veldu Development á innskráningarsíðunni).
+</Callout>
+
+## 1. Tengja [#1-connect]
+
+Afritaðu aðgangslykilinn úr **API Keys** í [Partner Portal](https://partner.getroamify.com/sign-in). Partner Portal kallar hann API Key.
+
+### Claude (claude.ai og Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Opnaðu **Settings**, **Connectors**, **Add custom connector** og límdu `https://mcp.roamify.io/mcp`. Claude opnar Roamify-innskráningarsíðu þar sem þú límir lykilinn, velur Production eða Development og merkir hvað Claude má gera.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Keyrðu síðan `/mcp` í Claude Code og skráðu þig inn þegar beðið er.
+
+### Cursor, VS Code og aðrir biðlarar með OAuth [#cursor-vs-code-and-other-clients-with-oauth]
+
+Bættu `https://mcp.roamify.io/mcp` við sem HTTP MCP-þjón. Biðlarinn opnar sömu innskráningarsíðu.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Biðlarar án OAuth, skriftur og CI [#clients-without-oauth-scripts-and-ci]
+
+Sendu lykilinn í hausnum og slepptu innskráningu:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Með hauslykli skaltu velja Development með `https://mcp.roamify.io/mcp/dev`, hausnum `X-Roamify-Environment: development` eða `?environment=development`. Takmarkaðu hvað biðlarinn má gera með `X-Roamify-Scopes: roamify:read roamify:order` (öll gildissvið ef sleppt).
+
+## Hvernig innskráning virkar [#how-sign-in-works]
+
+Þjónninn er sinn eigin OAuth 2.1 heimildarþjónn. Biðlarar skrá sig sjálfir, senda þig svo á `/authorize`. Þar límir þú Roamify-lykilinn, velur umhverfi og merkir gildissvið. Þjónninn athugar lykilinn á móti `GET /api/balance` áður en hann gefur út neitt.
+
+Biðlarinn fær síðan sína eigin aðgangs- og endurnýjunarlykla, aldrei Roamify-lykilinn þinn. Roamify-lykillinn þinn er geymdur dulkóðaður með veitingunni. Afturkallaðu veitinguna með því að skrá þig út í biðlaranum eða snúðu API-lyklinum í Partner Portal.
+
+Með hauslykli sendir þjónninn hann til Roamify API við hvert kall og geymir ekkert.
+
+## Gildissvið [#scopes]
+
+| Gildissvið | Hvað það leyfir |
+| --- | --- |
+| `roamify:read` | Leita pakka, pantana, eSIM, notkunar, inneignar, inneignarkorta, endurgreiðslna, trygginga og gengis. Alltaf kveikt. |
+| `roamify:order` | Setja eSIM, skyndi-, áfyllingar-, inneignarkorta- og tryggingapantanir. Þær rukka af Roamify-inneigninni þinni. |
+| `roamify:manage` | Beita eSIM- og tryggingaprófílum, búa til uppsetningartengla, senda uppsetningar-SMS og búa til eða hætta við endurgreiðslubeiðnir. |
+| `roamify:destructive` | Afturkalla inneignarkort. Þetta er ekki hægt að afturkalla. |
+
+Tól utan veittra gildissviða eru falin fyrir biðlaranum.
+
+## Öryggi [#safety]
+
+- **Staðfesting við kall.** Sérhvert tól utan `roamify:read` tekur `confirm` fána. Án `confirm: true` breytir þjónninn engu og skilar samantekt fyrir aðstoðarmanninn að sýna þér.
+- **Engar tvöfaldar pantanir.** Pöntunartól krefjast `referenceId`. Roamify hafnar endurteknu `referenceId` með `409 Conflict`. Lýsing tólsins segir aðstoðarmanninum að leita pöntunina í stað þess að reyna aftur með nýju auðkenni. Sjá [Endurtilraunir og idempotency](/guides/retries-and-idempotency).
+- **Inneignarathugun.** Pöntunarsamantektir sýna núverandi inneign og, fyrir eSIM og áfyllingu, hvort hún dugi fyrir áætlaða upphæð.
+
+## Tól [#tools]
+
+49 tól: eitt fyrir hverja aðgerð í [API-tilvísuninni](/api-reference) auk sjö sem sameina köll. Inntak, lýsingar og skjaltenglar á API-tólum koma úr OpenAPI-lýsingunni.
+
+Niðurstöður eru haldið undir 60.000 stöfum. Allt stærra er stytt með því að klippa lengstu listana, aldrei með því að skera JSON, og `_truncated` athugasemd segir hvað var skilið eftir.
+
+### Sameinuð tól [#combined-tools]
+
+Þessi eru æskileg fyrir vöruspurningar. `search_docs` virkar án lykils.
+
+| Tól | Gildissvið | Hvað það gerir |
+| --- | --- | --- |
+| `find_esim_plans` | read | Raðar áætlunum fyrir ferð: lönd, dagar, gögn, hotspot, verðþak. Með nokkrum löndum, aðeins áætlanir sem ná yfir þau öll. |
+| `get_esim_plan` | read | Fullar upplýsingar einnar áætlunar: þekja og net eftir landi, APN, hraðatakmörkun, ferðadagskrafa. |
+| `check_device` | read | Hvort sími, spjaldtölva eða úr er á eSIM-samhæfða listanum, út frá lauslega skrifuðu nafni eins og „galaxy s21+“. |
+| `find_top_ups` | read | Notkun eSIM og áfyllingar sem það getur tekið, síað og ódýrast fyrst. |
+| `check_usage` | read | Gagnanotkun fyrir allt að 10 eSIM í einu kalli. |
+| `diagnose_esim` | read | eSIM-upplýsingar, nýlegir atburðir, notkun og pakkasaga í einu kalli, fyrir stuðningsspurningar. |
+| `search_docs` | none | Leitar í þessum skjölum og skilar samsvarandi köflum með tenglum. Enginn lykill þarf. |
+
+### API-tól [#api-tools]
+
+Í töflunum þýðir „rukkar af inneign“ `roamify:order`, „ekki hægt að afturkalla“ við afturköllun `roamify:destructive` og sérhver önnur skrifaðgerð þarf `roamify:manage`.
+
+**Heilsa og vörulisti**
+
+| Tól | API-kall | Athugasemdir |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | opinbert |
+| `get_esim_countries` | `GET /api/esim/countries` | opinbert |
+| `get_esim_packages` | `GET /api/esim/packages` | þjappað yfirlit sjálfgefið; `view: full` fyrir hrátt svar |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Pantanir og eSIM**
+
+| Tól | API-kall | Athugasemdir |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | rukkar af inneign |
+| `create_top_up_order` | `POST /api/esim/order/topup` | rukkar af inneign |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | rukkar af inneign |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | ekki hægt að afturkalla |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | ekki hægt að afturkalla |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Inneign, inneignarkort og endurgreiðslur**
+
+| Tól | API-kall | Athugasemdir |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | rukkar af inneign |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | ekki hægt að afturkalla |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Tryggingar, gengi og tengdasala**
+
+| Tól | API-kall | Athugasemdir |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | opinbert |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | rukkar af inneign |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | ekki hægt að afturkalla |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Næstu skref [#next-steps]
+
+- Notaðu [SDK](/sdks/overview) í vörukóðanum fyrir sömu 42 aðgerðir.
+- Beindu aðstoðarmanninum á [Seldu eSIM í appinu þínu](/guides/sell-esims-in-your-app) fyrir panta-svo-beita flæðið.

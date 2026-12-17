@@ -1,0 +1,91 @@
+---
+title: "SDK de PHP"
+sidebarTitle: "PHP"
+description: "Instale roamify/sdk con Composer, construya un cliente Roamify, realice un pedido de eSIM, capture excepciones con nombre y verifique firmas de webhook en PHP 8.1+."
+---
+
+Cliente PHP oficial de la API de partners de Roamify. PHP 8.1+, Guzzle 7, espacio de nombres `Roamify`. Paquete: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). El paquete se publica desde el repositorio separado [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); abra los issues en [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Código fuente: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Los nombres de método son camelCase (`$roamify->esims->listPackages`). La lista completa está en la [descripción general de los SDK](/sdks/overview#calls).
+
+## Instalar [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Cliente [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Un parámetro de ruta es el primer argumento, los parámetros de consulta son un array con los nombres de la API, y un cuerpo de solicitud es un modelo generado o un array sencillo. Las opciones por llamada (`['timeout' => 120]`) van al final.
+
+## Inicio rápido [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Consulte [Vender eSIM en su aplicación](/guides/sell-esims-in-your-app).
+
+## Errores [#errors]
+
+Los fallos lanzan `Roamify\RoamifyException`. Lea `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` y `getHeaders()`. Subclases con nombre: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Consulte [Errores del SDK](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Los argumentos no válidos (una clave ausente, una opción desconocida) lanzan `InvalidArgumentException`.
+
+## Webhooks [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Verifique el cuerpo sin procesar antes de decodificarlo. Consulte [Verificación de webhooks](/webhooks/verification).

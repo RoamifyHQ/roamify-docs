@@ -1,0 +1,91 @@
+---
+title: "PHP SDK"
+sidebarTitle: "PHP"
+description: "Instalirajte roamify/sdk s Composerom, napravite Roamify klijenta, naručite eSIM, uhvatite imenovane izuzetke i verifikujte potpise webhookova u PHP-u 8.1+."
+---
+
+Zvanični PHP klijent za Roamify partnerski API. PHP 8.1+, Guzzle 7, namespace `Roamify`. Paket: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Paket se objavljuje iz odvojenog repozitorija [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); issuee otvarajte u [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Izvor: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Nazivi metoda su camelCase (`$roamify->esims->listPackages`). Cjelovit spisak je na [pregledu SDK-ova](/sdks/overview#calls).
+
+## Instalacija [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Klijent [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Parametar putanje je prvi argument, parametri upita su jedan niz s nazivima API-ja, a tijelo zahtjeva je generirani model ili običan niz. Opcije po pozivu (`['timeout' => 120]`) dolaze na kraju.
+
+## Brzi početak [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Pogledajte [Prodaja eSIM-ova u vašoj aplikaciji](/guides/sell-esims-in-your-app).
+
+## Greške [#errors]
+
+Neuspjeh baca `Roamify\RoamifyException`. Čitajte `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` i `getHeaders()`. Imenovane podklase: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Pogledajte [Greške SDK-a](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Neispravni argumenti (nedostajući ključ, nepoznata opcija) bacaju `InvalidArgumentException`.
+
+## Webhookovi [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Verifikujte sirovo tijelo prije dekodiranja. Pogledajte [Verifikaciju webhookova](/webhooks/verification).

@@ -1,0 +1,178 @@
+---
+title: "Server MCP"
+sidebarTitle: "MCP"
+description: "Conectați Claude, Cursor sau VS Code la serverul MCP Roamify: OAuth sau un token Bearer, permisiuni, confirmare și cele 49 de instrumente pentru partner API."
+---
+
+Un server [Model Context Protocol](https://modelcontextprotocol.io) pentru Roamify partner API. Permite asistenților AI precum Claude, Cursor și VS Code să exploreze pachete eSIM, să plaseze și să gestioneze comenzi, să verifice consumul, să caute cursuri de schimb și să gestioneze vouchere, rambursări și asigurări de călătorie, folosind propriul token de acces.
+
+Serverul găzduit este **`https://mcp.roamify.io/mcp`**. Folosește transportul Streamable HTTP și nu păstrează stare de sesiune. Sursă: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Acesta nu este [MCP-ul documentației](/api-reference#use-the-docs-from-your-ai-tools) de la `https://docs.getroamify.com/api/mcp/`. MCP-ul documentației doar caută și citește aceste pagini. Serverul de pe această pagină **apelează Roamify API** în numele dvs.
+
+<Callout type="warn">
+Instrumentele de comenzi, vouchere și asigurări încarcă soldul de partener. Conectați-vă mai întâi cu un token de dezvoltare (`https://mcp.roamify.io/mcp/dev` sau alegeți Dezvoltare pe pagina de conectare).
+</Callout>
+
+## 1. Conectare [#1-connect]
+
+Copiați tokenul de acces din **API Keys** în [Partner Portal](https://partner.getroamify.com/sign-in). Partner Portal îl numește API Key.
+
+### Claude (claude.ai și Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Deschideți **Settings**, **Connectors**, **Add custom connector** și lipiți `https://mcp.roamify.io/mcp`. Claude deschide o pagină de conectare Roamify unde lipiți tokenul, alegeți Producție sau Dezvoltare și decideți ce poate face Claude.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Apoi rulați `/mcp` în Claude Code și conectați-vă când vi se cere.
+
+### Cursor, VS Code și alți clienți cu OAuth [#cursor-vs-code-and-other-clients-with-oauth]
+
+Adăugați `https://mcp.roamify.io/mcp` ca server MCP HTTP. Clientul deschide aceeași pagină de conectare.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Clienți fără OAuth, scripturi și CI [#clients-without-oauth-scripts-and-ci]
+
+Trimiteți tokenul în header și omiteți conectarea:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Cu un token în header, alegeți Dezvoltare cu `https://mcp.roamify.io/mcp/dev`, headerul `X-Roamify-Environment: development` sau `?environment=development`. Limitați ce poate face clientul cu `X-Roamify-Scopes: roamify:read roamify:order` (toate permisiunile dacă este omis).
+
+## Cum funcționează conectarea [#how-sign-in-works]
+
+Serverul este propriul său server de autorizare OAuth 2.1. Clienții se înregistrează singuri, apoi vă trimit la `/authorize`. Pe acea pagină lipiți tokenul Roamify, alegeți mediul și bifați permisiunile. Serverul verifică tokenul cu `GET /api/balance` înainte de a emite ceva.
+
+Clientul primește apoi propriile tokenuri de acces și reîmprospătare, niciodată tokenul dvs. Roamify. Tokenul Roamify este păstrat criptat împreună cu grantul. Revocați grantul deconectându-vă din client sau rotiți API Key-ul în Partner Portal.
+
+Cu un token în header, serverul îl transmite către Roamify API la fiecare apel și nu stochează nimic.
+
+## Permisiuni [#scopes]
+
+| Permisiune | Ce permite |
+| --- | --- |
+| `roamify:read` | Căutați pachete, comenzi, eSIM-uri, consum, sold, vouchere, rambursări, asigurări și cursuri de schimb. Întotdeauna activ. |
+| `roamify:order` | Plasați comenzi eSIM, instant, reîncărcare, voucher și asigurare. Acestea încarcă soldul Roamify. |
+| `roamify:manage` | Aplicați profiluri eSIM și de asigurare, creați linkuri de instalare, trimiteți SMS de instalare și creați sau anulați cereri de rambursare. |
+| `roamify:destructive` | Revocați vouchere. Aceasta nu poate fi anulată. |
+
+Instrumentele din afara permisiunilor acordate sunt ascunse de client.
+
+## Siguranță [#safety]
+
+- **Confirmare la momentul apelului.** Fiecare instrument din afara `roamify:read` ia un flag `confirm`. Fără `confirm: true` serverul nu schimbă nimic și returnează un rezumat pe care asistentul să vi-l arate.
+- **Fără comenzi duble.** Instrumentele de comandă cer un `referenceId`. Roamify respinge un `referenceId` repetat cu `409 Conflict`. Descrierea instrumentului îi spune asistentului să caute comanda în loc să reîncerce cu un ID nou. Consultați [Reîncercări și idempotență](/guides/retries-and-idempotency).
+- **Verificarea soldului.** Rezumatul comenzilor arată soldul curent și, pentru comenzile eSIM și de reîncărcare, dacă acoperă totalul estimat.
+
+## Instrumente [#tools]
+
+49 de instrumente: unul pentru fiecare operațiune din [referința API](/api-reference), plus șapte care combină apeluri. Intrările, descrierile și linkurile de documentație ale instrumentelor API provin din specificația OpenAPI.
+
+Rezultatele rămân sub 60.000 de caractere. Orice este mai mare este scurtat prin tăierea listelor cele mai lungi, niciodată prin tăierea JSON-ului, iar o notă `_truncated` spune ce a fost omis.
+
+### Instrumente combinate [#combined-tools]
+
+Acestea sunt de preferat pentru întrebări despre produs. `search_docs` funcționează fără token.
+
+| Instrument | Permisiune | Ce face |
+| --- | --- | --- |
+| `find_esim_plans` | read | Clasează planuri pentru o călătorie: țări, zile, date, hotspot, plafon de preț. Cu mai multe țări, doar planurile care le acoperă pe toate. |
+| `get_esim_plan` | read | Detaliile complete ale unui plan: acoperire și rețele per țară, APN, limitare de viteză, cerință de dată de călătorie. |
+| `check_device` | read | Dacă un telefon, tabletă sau ceas este pe lista compatibilă eSIM, dintr-un nume scris liber precum „galaxy s21+". |
+| `find_top_ups` | read | Consumul unui eSIM și reîncărcările pe care le poate accepta, filtrate și cele mai ieftine primele. |
+| `check_usage` | read | Consumul de date pentru până la 10 eSIM-uri într-un apel. |
+| `diagnose_esim` | read | Detalii eSIM, evenimente recente, consum și istoric de pachete într-un apel, pentru întrebări de asistență. |
+| `search_docs` | none | Caută în această documentație și returnează secțiunile potrivite cu linkuri. Nu este nevoie de token. |
+
+### Instrumente API [#api-tools]
+
+În tabele, „încarcă soldul” înseamnă `roamify:order`, „nu poate fi anulată” la revocare înseamnă `roamify:destructive`, iar orice altă scriere are nevoie de `roamify:manage`.
+
+**Stare și catalog**
+
+| Instrument | Apel API | Note |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | public |
+| `get_esim_countries` | `GET /api/esim/countries` | public |
+| `get_esim_packages` | `GET /api/esim/packages` | vedere compactă implicit; `view: full` pentru răspunsul brut |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Comenzi și eSIM-uri**
+
+| Instrument | Apel API | Note |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | încarcă soldul |
+| `create_top_up_order` | `POST /api/esim/order/topup` | încarcă soldul |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | încarcă soldul |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | nu poate fi anulată |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | nu poate fi anulată |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Sold, vouchere și rambursări**
+
+| Instrument | Apel API | Note |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | încarcă soldul |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | nu poate fi anulată |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Asigurări, cursuri și afiliere**
+
+| Instrument | Apel API | Note |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | public |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | încarcă soldul |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | nu poate fi anulată |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Pașii următori [#next-steps]
+
+- Folosiți un [SDK](/sdks/overview) în codul produsului pentru aceleași 42 de operațiuni.
+- Indicați asistentului [Cum vindeți eSIM-uri în aplicația dvs.](/guides/sell-esims-in-your-app) pentru fluxul comandă-apoi-aplicare.

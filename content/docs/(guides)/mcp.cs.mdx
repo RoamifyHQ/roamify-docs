@@ -1,0 +1,178 @@
+---
+title: "MCP server"
+sidebarTitle: "MCP"
+description: "Připojte Claude, Cursor nebo VS Code k MCP serveru Roamify: OAuth nebo Bearer token, oprávnění, potvrzení a 49 nástrojů partnerského API."
+---
+
+Server [Model Context Protocol](https://modelcontextprotocol.io) pro partnerské API Roamify. Umožňuje AI asistentům jako Claude, Cursor a VS Code procházet balíčky eSIM, zadávat a spravovat objednávky, kontrolovat spotřebu, vyhledávat směnné kurzy a zpracovávat vouchery, refundace a cestovní pojištění — s vaším vlastním přístupovým tokenem.
+
+Hostovaný server je **`https://mcp.roamify.io/mcp`**. Používá transport Streamable HTTP a neuchovává stav relace. Zdroj: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Toto není [docs MCP](/api-reference#use-the-docs-from-your-ai-tools) na `https://docs.getroamify.com/api/mcp/`. Docs MCP pouze vyhledává a čte tyto stránky. Server na této stránce **volá Roamify API** vaším jménem.
+
+<Callout type="warn">
+Nástroje objednávek, voucherů a pojištění čerpají partnerský zůstatek. Nejprve se připojte s tokenem vývojového prostředí (`https://mcp.roamify.io/mcp/dev` nebo na přihlašovací stránce zvolte Vývojové).
+</Callout>
+
+## 1. Připojení [#1-connect]
+
+Zkopírujte přístupový token z **API Keys** v [Partner Portalu](https://partner.getroamify.com/sign-in). Partner Portal ho nazývá API Key.
+
+### Claude (claude.ai a Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Otevřete **Settings**, **Connectors**, **Add custom connector** a vložte `https://mcp.roamify.io/mcp`. Claude otevře přihlašovací stránku Roamify, kde vložíte token, zvolíte Produkční nebo Vývojové a určíte, co Claude smí dělat.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Poté v Claude Code spusťte `/mcp` a přihlaste se, až vás k tomu vyzve.
+
+### Cursor, VS Code a další klienti s OAuth [#cursor-vs-code-and-other-clients-with-oauth]
+
+Přidejte `https://mcp.roamify.io/mcp` jako HTTP MCP server. Klient otevře stejnou přihlašovací stránku.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Klienti bez OAuth, skripty a CI [#clients-without-oauth-scripts-and-ci]
+
+Pošlete token v hlavičce a přeskočte přihlášení:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+S tokenem v hlavičce zvolte vývojové prostředí přes `https://mcp.roamify.io/mcp/dev`, hlavičku `X-Roamify-Environment: development` nebo `?environment=development`. Omezte, co klient smí, pomocí `X-Roamify-Scopes: roamify:read roamify:order` (všechna oprávnění, pokud vynecháte).
+
+## Jak funguje přihlášení [#how-sign-in-works]
+
+Server je vlastní autorizační server OAuth 2.1. Klienti se zaregistrují sami a pak vás pošlou na `/authorize`. Na té stránce vložíte token Roamify, zvolíte prostředí a zaškrtnete oprávnění. Server token ověří proti `GET /api/balance`, než cokoli vydá.
+
+Klient pak dostane vlastní access a refresh tokeny, nikdy váš token Roamify. Váš token Roamify zůstává šifrovaný s grantem. Grant odvolejte odhlášením v klientovi, nebo rotujte API klíč v Partner Portalu.
+
+S tokenem v hlavičce ho server předá Roamify API při každém volání a nic neukládá.
+
+## Oprávnění [#scopes]
+
+| Oprávnění | Co povoluje |
+| --- | --- |
+| `roamify:read` | Vyhledávat balíčky, objednávky, eSIM, spotřebu, zůstatek, vouchery, refundace, pojištění a směnné kurzy. Vždy zapnuto. |
+| `roamify:order` | Zadávat objednávky eSIM, okamžité, dobití, voucherů a pojištění. Ty čerpají zůstatek Roamify. |
+| `roamify:manage` | Aplikovat profily eSIM a pojištění, vytvářet instalační odkazy, odesílat instalační SMS a vytvářet nebo rušit žádosti o refundaci.  |
+| `roamify:destructive` | Odvolávat vouchery. To nelze vrátit zpět. |
+
+Nástroje mimo udělená oprávnění jsou před klientem skryté.
+
+## Bezpečnost [#safety]
+
+- **Potvrzení v okamžiku volání.** Každý nástroj mimo `roamify:read` přijímá příznak `confirm`. Bez `confirm: true` server nic nemění a vrací souhrn, který vám má asistent ukázat.
+- **Žádné dvojité objednávky.** Objednávací nástroje vyžadují `referenceId`. Roamify odmítne opakované `referenceId` s `409 Conflict`. Popis nástroje říká asistentovi, aby objednávku vyhledal místo opakování s novým ID. Viz [Opakování požadavků a idempotence](/guides/retries-and-idempotency).
+- **Kontrola zůstatku.** Souhrny objednávek ukazují aktuální zůstatek a u objednávek eSIM a dobití, zda pokryje odhadovanou částku.
+
+## Nástroje [#tools]
+
+49 nástrojů: jeden pro každou operaci v [referenci API](/api-reference) plus sedm, které kombinují volání. Vstupy, popisy a odkazy na dokumentaci u nástrojů API pocházejí ze specifikace OpenAPI.
+
+Výsledky se drží pod 60 000 znaky. Cokoli většího se zkrátí oříznutím nejdelších seznamů, nikdy řezáním JSON, a poznámka `_truncated` řekne, co bylo vynecháno.
+
+### Kombinované nástroje [#combined-tools]
+
+Tyhle použijte přednostně na produktové otázky. `search_docs` funguje bez tokenu.
+
+| Nástroj | Oprávnění | Co dělá |
+| --- | --- | --- |
+| `find_esim_plans` | read | Seřadí tarify na cestu: země, dny, data, hotspot, cenový strop. U více zemí jen tarify, které pokryjí všechny. |
+| `get_esim_plan` | read | Úplné detaily jednoho tarifu: pokrytí a sítě podle zemí, APN, throttling, požadavek data cesty. |
+| `check_device` | read | Zda je telefon, tablet nebo hodinky na seznamu kompatibilních s eSIM, podle volně napsaného názvu jako „galaxy s21+“. |
+| `find_top_ups` | read | Spotřeba eSIM a dobití, která umí přijmout, filtrováno a nejlevnější první. |
+| `check_usage` | read | Spotřeba dat až pro 10 eSIM v jednom volání. |
+| `diagnose_esim` | read | Detaily eSIM, nedávné události, spotřeba a historie balíčků v jednom volání, pro podporu. |
+| `search_docs` | none | Prohledá tuto dokumentaci a vrátí odpovídající oddíly s odkazy. Token není potřeba. |
+
+### Nástroje API [#api-tools]
+
+V tabulkách „čerpá zůstatek“ znamená `roamify:order`, „nelze vrátit zpět“ u odvolání znamená `roamify:destructive` a každý jiný zápis potřebuje `roamify:manage`.
+
+**Stav a katalog**
+
+| Nástroj | Volání API | Poznámky |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | veřejné |
+| `get_esim_countries` | `GET /api/esim/countries` | veřejné |
+| `get_esim_packages` | `GET /api/esim/packages` | výchozí kompaktní pohled; `view: full` pro surovou odpověď |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Objednávky a eSIM**
+
+| Nástroj | Volání API | Poznámky |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | čerpá zůstatek |
+| `create_top_up_order` | `POST /api/esim/order/topup` | čerpá zůstatek |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | čerpá zůstatek |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | nelze vrátit zpět |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | nelze vrátit zpět |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Zůstatek, vouchery a refundace**
+
+| Nástroj | Volání API | Poznámky |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | čerpá zůstatek |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | nelze vrátit zpět |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Pojištění, kurzy a affiliate**
+
+| Nástroj | Volání API | Poznámky |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | veřejné |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | čerpá zůstatek |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | nelze vrátit zpět |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Další kroky [#next-steps]
+
+- Použijte [SDK](/sdks/overview) v kódu produktu pro stejných 42 operací.
+- Nasměrujte asistenta na [Jak prodávat eSIM ve vaší aplikaci](/guides/sell-esims-in-your-app) pro tok objednat-pak-aplikovat.

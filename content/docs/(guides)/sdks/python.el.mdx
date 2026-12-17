@@ -1,0 +1,90 @@
+---
+title: "SDK Python"
+sidebarTitle: "Python"
+description: "Εγκαταστήστε το πακέτο roamify, κατασκευάστε έναν πελάτη Roamify, κάντε παραγγελία eSIM, χειριστείτε ονομασμένα σφάλματα και επαληθεύστε υπογραφές webhook στην Python 3.9+."
+---
+
+Επίσημος πελάτης για το Roamify partner API. Python 3.9+, τυποποιημένος (μοντέλα pydantic v2), χτισμένος πάνω στο urllib3. Πακέτο: [`roamify`](https://pypi.org/project/roamify/). Πηγή: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+Τα ονόματα μεθόδων και ερωτημάτων είναι snake_case (`list_packages`, το `country_code=` στέλνεται ως `countryCode`). Τα dict στο σώμα αιτήματος κρατούν τα ονόματα πεδίων του API (`packageId`, `referenceId`). Η πλήρης λίστα μεθόδων είναι στην [επισκόπηση SDK](/sdks/overview#calls).
+
+## Εγκατάσταση [#install]
+
+```bash
+pip install roamify
+```
+
+## Πελάτης [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+Το `Roamify` είναι και διαχειριστής περιβάλλοντος (`with Roamify() as roamify:`) που απελευθερώνει το connection pool. Κάθε μέθοδος παίρνει `timeout=` ως τελευταία λέξη-κλειδί.
+
+## Γρήγορη εκκίνηση [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+Το `orders.create_instant` παραγγέλνει και εκπληρώνει σε μία κλήση (χωρίς `esims.provision`). Δώστε γενναιόδωρο timeout. Δείτε [Πώς να πωλείτε eSIM στην εφαρμογή σας](/guides/sell-esims-in-your-app).
+
+## Σφάλματα [#errors]
+
+Οι αποτυχίες ρίχνουν `RoamifyError` (`status`, `message`, `code`, `body`, `headers`). Ονομασμένες υποκλάσεις: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. Δείτε [Σφάλματα SDK](/sdks/overview#errors).
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get(voucher_id)
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Webhooks [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+Επαληθεύστε το ακατέργαστο σώμα πριν την ανάλυση JSON. Δείτε [Επαλήθευση webhook](/webhooks/verification).

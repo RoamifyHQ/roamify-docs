@@ -1,0 +1,100 @@
+---
+title: "SDK Dart"
+sidebarTitle: "Dart"
+description: "Instalați pachetul pub roamify, construiți un client Roamify, plasați o comandă eSIM, prindeți excepții denumite și verificați semnăturile webhook în Dart 3 și Flutter."
+---
+
+Bibliotecă client pentru Roamify partner API. Pachet pub [`roamify`](https://pub.dev/packages/roamify), Dart 3. Rulează pe Dart VM și Flutter (Android, iOS, desktop). Sursă: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+Modelele generate importă `dart:io`, deci acest SDK nu rulează încă pe web. Apelați API-ul de pe server sau folosiți SDK-ul altei limbi într-un backend.
+</Callout>
+
+Numele metodelor sunt camelCase (`roamify.esims.listPackages`). Parametrii de interogare sunt argumente denumite cu numele API-ului. Lista completă de metode este în [prezentarea generală SDK](/sdks/overview#calls). Reutilizați un client și apelați `close()` când ați terminat.
+
+## Instalare [#install]
+
+```bash
+dart pub add roamify
+```
+
+Sau în `pubspec.yaml`:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## Client [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+Un parametru de cale este primul argument. Un corp de cerere este un model generat sau un `Map` simplu. Câmpurile nesetate (null) ale unui model sunt omise din JSON, deoarece API-ul respinge `null` pentru câmpurile opționale. Fiecare metodă ia și `timeout:` pentru acel apel.
+
+## Start rapid [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+Consultați [Cum vindeți eSIM-uri în aplicația dvs.](/guides/sell-esims-in-your-app).
+
+## Erori [#errors]
+
+Eșecurile aruncă `RoamifyException` (`status`, `message`, `code`, `body`, `headers`). Subclase denumite: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Consultați [Erori SDK](/sdks/overview#errors).
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhookuri [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+Corpul brut poate fi un `String` sau octeții. Consultați [Verificarea webhookurilor](/webhooks/verification).

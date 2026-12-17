@@ -1,0 +1,100 @@
+---
+title: "Dart SDK"
+sidebarTitle: "Dart"
+description: "roamify pub пакетін орнатыңыз, Roamify клиентін құрыңыз, eSIM тапсырысын беріңіз, аталған ерекше жағдайларды ұстаңыз және Dart 3 пен Flutter-де вебхук қолтаңбаларын тексеріңіз."
+---
+
+Roamify серіктес API үшін клиенттік кітапхана. pub пакеті [`roamify`](https://pub.dev/packages/roamify), Dart 3. Dart VM және Flutter-де (Android, iOS, жұмыс үстелі) жұмыс істейді. Бастапқы код: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+Генерацияланған модельдер `dart:io` импорттайды, сондықтан бұл SDK әлі вебте жұмыс істемейді. API-ді серверіңізден шақырыңыз немесе бэкендте басқа тілдің SDK пайдаланыңыз.
+</Callout>
+
+Әдіс атаулары camelCase (`roamify.esims.listPackages`). Сұрау параметрлері — API атаулары бар аталған аргументтер. Толық әдіс тізімі [SDK шолуында](/sdks/overview#calls). Бір клиентті қайта пайдаланыңыз және аяқтағанда `close()` шақырыңыз.
+
+## Орнату [#install]
+
+```bash
+dart pub add roamify
+```
+
+Немесе `pubspec.yaml` ішінде:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## Клиент [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+Жол параметрі — бірінші аргумент. Сұраныс денесі — генерацияланған модель немесе қарапайым `Map`. Модельдің орнатылмаған (null) өрістері JSON-ға кірмейді, өйткені API міндетті емес өрістер үшін `null` қабылдамайды. Әр әдіс сол шақыру үшін `timeout:` де қабылдайды.
+
+## Жылдам бастау [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+[Қолданбаңызда eSIM сату](/guides/sell-esims-in-your-app) бетін қараңыз.
+
+## Қателер [#errors]
+
+Сәтсіздіктер `RoamifyException` (`status`, `message`, `code`, `body`, `headers`) шығарады. Аталған ішкі сыныптар: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. [SDK қателері](/sdks/overview#errors) бетін қараңыз.
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Вебхуктар [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+Шикі дене `String` немесе байттар болуы мүмкін. [Вебхукты тексеру](/webhooks/verification) бетін қараңыз.

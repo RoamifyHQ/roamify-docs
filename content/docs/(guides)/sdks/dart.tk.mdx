@@ -1,0 +1,100 @@
+---
+title: "Dart SDK"
+sidebarTitle: "Dart"
+description: "roamify pub paketini gurnamak, Roamify müşderisini döretmek, eSIM sargyt etmek, atlandyrylan kadadan çykmalary tutmak we Dart 3 hem-de Flutter-da webhook gollaryny barlamak."
+---
+
+Roamify hyzmatdaş API üçin müşderi kitaphanasy. pub paketi [`roamify`](https://pub.dev/packages/roamify), Dart 3. Dart VM we Flutter-da (Android, iOS, desktop) işleýär. Çeşme: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+Döredilen modeller `dart:io` import edýär, şonuň üçin bu SDK heniz webde işleýänok. API-ni serweriňizden çagyryň ýa-da backend-de başga dil SDK ulanyň.
+</Callout>
+
+Usul atlary camelCase (`roamify.esims.listPackages`). Sorag parametrleri API atlary bilen atlandyrylan argumentler. Usullaryň doly sanawy [SDK umumy synynda](/sdks/overview#calls). Bir müşderini gaýtadan ulanyň we gutaranyňyzda `close()` çagyryň.
+
+## Gurnamak [#install]
+
+```bash
+dart pub add roamify
+```
+
+Ýa-da `pubspec.yaml`-da:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## Müşderi [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+Ýol parametr birinji argument. Talap göwresi döredilen model ýa-da adaty `Map`. Modeliň goýulmadyk (null) meýdanlary JSON-dan galdyrylýar, sebäbi API hökmany däl meýdanlar üçin `null` ret edýär. Her usul şol çagyryş üçin `timeout:` hem alýar.
+
+## Çalt başlamak [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+[Programmaňyzda eSIM satmak](/guides/sell-esims-in-your-app) sahypasyna serediň.
+
+## Ýalňyşlyklar [#errors]
+
+Şowsuzlyk `RoamifyException` (`status`, `message`, `code`, `body`, `headers`) taşlaýar. Atlandyrylan kiçi klaslar: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. [SDK ýalňyşlyklary](/sdks/overview#errors) sahypasyna serediň.
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhooklar [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+Çig göwre `String` ýa-da baýtlar bolup biler. [Webhooklary barlamak](/webhooks/verification) sahypasyna serediň.

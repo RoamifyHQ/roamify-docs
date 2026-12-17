@@ -1,0 +1,90 @@
+---
+title: "Python SDK"
+sidebarTitle: "Python"
+description: "roamify пакетін орнатыңыз, Roamify клиентін құрыңыз, eSIM тапсырысын беріңіз, аталған қателерді өңдеңіз және Python 3.9+-те вебхук қолтаңбаларын тексеріңіз."
+---
+
+Roamify серіктес API үшін ресми клиент. Python 3.9+, типтелген (pydantic v2 модельдері), urllib3 үстінде құрылған. Пакет: [`roamify`](https://pypi.org/project/roamify/). Бастапқы код: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+Әдіс пен сұрау атаулары snake_case (`list_packages`, `country_code=` `countryCode` ретінде жіберіледі). Сұраныс денесінің dict-тері API өріс атауларын сақтайды (`packageId`, `referenceId`). Толық әдіс тізімі [SDK шолуында](/sdks/overview#calls).
+
+## Орнату [#install]
+
+```bash
+pip install roamify
+```
+
+## Клиент [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` сонымен қатар connection pool-ды босататын context manager (`with Roamify() as roamify:`). Әр әдіс соңғы кілт сөз ретінде `timeout=` қабылдайды.
+
+## Жылдам бастау [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` бір шақыруда тапсырыс беріп орындайды (`esims.provision` жоқ). Кең timeout беріңіз. [Қолданбаңызда eSIM сату](/guides/sell-esims-in-your-app) бетін қараңыз.
+
+## Қателер [#errors]
+
+Сәтсіздіктер `RoamifyError` (`status`, `message`, `code`, `body`, `headers`) шығарады. Аталған ішкі сыныптар: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. [SDK қателері](/sdks/overview#errors) бетін қараңыз.
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get(voucher_id)
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Вебхуктар [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+JSON талдаудан бұрын шикі денені тексеріңіз. [Вебхукты тексеру](/webhooks/verification) бетін қараңыз.

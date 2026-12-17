@@ -1,0 +1,102 @@
+---
+title: "Java SDK"
+sidebarTitle: "Java"
+description: "ააწყვეთ com.getroamify:roamify-sdk, შექმენით Roamify კლიენტი, განათავსეთ eSIM შეკვეთა, დაიჭირეთ სახელიანი exception-ები და გადაამოწმეთ ვებჰუკის ხელმოწერები Java 11+-ში."
+---
+
+Roamify პარტნიორის API-ის ოფიციალური Java კლიენტი. Java 11+, `java.net.http` და Jackson, პაკეტი `com.getroamify.sdk`. არტეფაქტი: `com.getroamify:roamify-sdk`. წყარო: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java). კლიენტი thread-safe-ია; ერთი ინსტანცია გააზიარეთ.
+
+მეთოდების სახელები camelCase-ია (`roamify.esims().listPackages`). Query პარამეტრები თითო გამოძახებაზე ერთი პატარა პარამეტრის ობიექტია (`EsimsListPackagesParams`). სრული მეთოდების სია [SDK მიმოხილვაზეა](/sdks/overview#calls).
+
+<Callout type="warn">
+არტეფაქტი ჯერ Maven Central-ზე არაა. სანამ იქ გამოჩნდება, ააწყვეთ [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks)-დან და დააინსტალირეთ ლოკალურ Maven რეპოზიტორიაში.
+</Callout>
+
+## ინსტალაცია [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## კლიენტი [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+ბილიკის პარამეტრი პირველი არგუმენტია. მოთხოვნის სხეული გენერირებული მოდელი ან `Map` არის. `RequestOptions` ბოლოს მოდის (`new RequestOptions().timeout(Duration.ofSeconds(120))`).
+
+## სწრაფი დაწყება [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+იხ. [როგორ გავყიდოთ eSIM-ები თქვენს აპში](/guides/sell-esims-in-your-app).
+
+## შეცდომები [#errors]
+
+ჩავარდნები `com.getroamify.sdk.RoamifyException`-ს ისვრის. წაიკითხეთ `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` და `getHeaders()`. სახელიანი ქვეკლასები: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. იხ. [SDK-ის შეცდომები](/sdks/overview#errors).
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+არასწორი არგუმენტები `IllegalArgumentException`-ს ისვრის.
+
+## ვებჰუკები [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` შეიძლება იყოს `String` ან `byte[]`. JSON-ის დეკოდირებამდე გადაამოწმეთ. იხ. [ვებჰუკის ვერიფიკაცია](/webhooks/verification).

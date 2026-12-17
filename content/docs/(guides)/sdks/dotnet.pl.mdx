@@ -1,0 +1,97 @@
+---
+title: "SDK .NET"
+sidebarTitle: ".NET"
+description: "Zainstaluj pakiet NuGet Roamify, utwórz RoamifyClient, złóż zamówienie eSIM, łap nazwane wyjątki i weryfikuj sygnatury webhooków na net8.0."
+---
+
+Biblioteka kliencka Roamify partner API. Pakiet NuGet [`Roamify`](https://www.nuget.org/packages/Roamify), przestrzeń nazw `Roamify` (modele w `Roamify.Model`), cel `net8.0`. Źródło: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). Utwórz jednego klienta i używaj go ponownie; jest bezpieczny wątkowo.
+
+Zasoby to właściwości PascalCase; metody są PascalCase z `Async` (`roamify.Esims.ListPackagesAsync`). Pełna lista metod jest w [przeglądzie SDK](/sdks/overview#calls).
+
+## Instalacja [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## Klient [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+Dispose klienta zwalnia utworzony przez niego `HttpClient`. Handlera albo `HttpClient`, który przekażesz, nie dispose'uje. Parametr ścieżki to pierwszy argument; parametry zapytania to jeden obiekt (`new EsimsListPackagesQuery { CountryCode = "JP" }`); nieustawione właściwości nie są wysyłane. Opcje na wywołanie są na końcu.
+
+## Szybki start [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+Zobacz [Jak sprzedawać eSIM w swojej aplikacji](/guides/sell-esims-in-your-app).
+
+## Błędy [#errors]
+
+Niepowodzenia rzucają `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`). Nazwane podklasy: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Anulowanie przez własny `CancellationToken` nadal rzuca `OperationCanceledException`. Zobacz [Błędy SDK](/sdks/overview#errors).
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhooki [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+Odczytaj surowe ciało, zanim sparsujesz JSON. Zobacz [Weryfikacja webhooków](/webhooks/verification).

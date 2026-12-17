@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Roamify Go मॉड्यूल इंस्टॉल करें, क्लाइंट बनाएँ, eSIM ऑर्डर दें, नामित त्रुटियाँ मिलाएँ और webhook सिग्नेचर सत्यापित करें। Go 1.21+, केवल स्टैंडर्ड लाइब्रेरी।"
+---
+
+Roamify partner API का Go क्लाइंट। Go 1.21 या बाद का, स्टैंडर्ड लाइब्रेरी के बाहर कोई डिपेंडेंसी नहीं। समवर्ती उपयोग के लिए सुरक्षित: एक क्लाइंट बनाएँ और साझा करें। मॉड्यूल: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go)। सोर्स: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go)।
+
+Resource और मेथड PascalCase हैं (`client.Esims.ListPackages`)। पूरी मेथड सूची [SDK अवलोकन](/sdks/overview#calls) पर है। मॉड्यूल roamify-sdks के सबफ़ोल्डर में है, इसलिए रिलीज़ `sdks/go/vX.Y.Z` टैग होते हैं।
+
+## इंस्टॉल [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## क्लाइंट [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+हर कॉल का पहला आर्ग्युमेंट `context.Context` है। क्वेरी पैरामीटर एक `*EsimsListPackagesParams`-शैली struct हैं; nil फ़ील्ड नहीं भेजा जाता। एक सेट करने के लिए `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` और `roamify.PtrBool` इस्तेमाल करें। प्रति-कॉल विकल्प आखिर में: `roamify.WithRequestTimeout(2*time.Minute)`।
+
+## त्वरित शुरुआत [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+[अपने ऐप में eSIM बेचें](/guides/sell-esims-in-your-app) देखें।
+
+## त्रुटियाँ [#errors]
+
+विफल कॉल `*roamify.Error` लौटाती हैं। Go में सबक्लास नहीं: `errors.Is` और नामित त्रुटि से जाँचें (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...)। टाइमआउट `ErrConnection` से भी मेल खाता है। [SDK त्रुटियाँ](/sdks/overview#errors) देखें।
+
+```go
+_, err := client.Vouchers.Get(ctx, voucherID)
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhook [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+JSON पार्स करने से पहले कच्चे बाइट सत्यापित करें। [Webhook सत्यापन](/webhooks/verification) देखें।

@@ -1,0 +1,90 @@
+---
+title: "SDK پایتون"
+sidebarTitle: "Python"
+description: "بسته roamify را نصب کنید، یک کلاینت Roamify بسازید، سفارش eSIM ثبت کنید، خطاهای نام‌دار را مدیریت کنید و امضاهای webhook را در Python 3.9+ تأیید کنید."
+---
+
+کلاینت رسمی API شریک Roamify. Python 3.9+، تایپ‌شده (مدل‌های pydantic v2)، مبتنی بر urllib3. بسته: [`roamify`](https://pypi.org/project/roamify/). منبع: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+نام متدها و کوئری‌ها snake_case است (`list_packages`، `country_code=` به‌صورت `countryCode` ارسال می‌شود). dictهای بدنه درخواست نام فیلدهای API را نگه می‌دارند (`packageId`، `referenceId`). فهرست کامل متدها در [نمای کلی SDK](/sdks/overview#calls) است.
+
+## نصب [#install]
+
+```bash
+pip install roamify
+```
+
+## کلاینت [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` همچنین یک context manager است (`with Roamify() as roamify:`) که connection pool را آزاد می‌کند. هر متد `timeout=` را به‌عنوان آخرین کلیدواژه می‌گیرد.
+
+## شروع سریع [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` در یک فراخوانی سفارش می‌دهد و تحویل می‌کند (بدون `esims.provision`). مهلت زمانی سخاوتمندانه بدهید. [فروش eSIM در اپلیکیشن شما](/guides/sell-esims-in-your-app) را ببینید.
+
+## خطاها [#errors]
+
+شکست‌ها `RoamifyError` (`status`، `message`، `code`، `body`، `headers`) را بالا می‌آورند. زیرکلاس‌های نام‌دار: `BadRequestError`، `AuthenticationError`، `PermissionDeniedError`، `NotFoundError`، `ConflictError`، `UnprocessableEntityError`، `RateLimitError`، `InternalServerError`، `APIConnectionError`، `APITimeoutError`. [خطاهای SDK](/sdks/overview#errors) را ببینید.
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get(voucher_id)
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Webhookها [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+بدنه خام را قبل از تجزیه JSON تأیید کنید. [تأیید webhook](/webhooks/verification) را ببینید.

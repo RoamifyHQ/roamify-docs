@@ -1,0 +1,100 @@
+---
+title: "Dart SDK"
+sidebarTitle: "Dart"
+description: "roamify pub paketini kurun, bir Roamify istemcisi oluşturun, eSIM siparişi verin, adlandırılmış istisnaları yakalayın ve Dart 3 ile Flutter üzerinde webhook imzalarını doğrulayın."
+---
+
+Roamify partner API için istemci kitaplığı. pub paketi [`roamify`](https://pub.dev/packages/roamify), Dart 3. Dart VM ve Flutter (Android, iOS, masaüstü) üzerinde çalışır. Kaynak: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+Üretilen modeller `dart:io` içe aktarır, bu yüzden bu SDK henüz webde çalışmaz. API'yi sunucunuzdan çağırın veya backend'de başka bir dilin SDK'sını kullanın.
+</Callout>
+
+Yöntem adları camelCase'tir (`roamify.esims.listPackages`). Sorgu parametreleri API adlarıyla adlandırılmış argümanlardır. Tam yöntem listesi [SDK genel bakışındadır](/sdks/overview#calls). Bir istemciyi yeniden kullanın ve işiniz bitince `close()` çağırın.
+
+## Kurulum [#install]
+
+```bash
+dart pub add roamify
+```
+
+Veya `pubspec.yaml` içinde:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## İstemci [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+Yol parametresi ilk argümandır. İstek gövdesi üretilmiş bir model veya düz bir `Map`'tir. Modelin ayarlanmamış (null) alanları JSON'dan çıkarılır çünkü API isteğe bağlı alanlar için `null` reddeder. Her yöntem o çağrı için `timeout:` da alır.
+
+## Hızlı başlangıç [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+Bkz. [Uygulamanızda eSIM satın](/guides/sell-esims-in-your-app).
+
+## Hatalar [#errors]
+
+Başarısızlıklar `RoamifyException` (`status`, `message`, `code`, `body`, `headers`) fırlatır. Adlandırılmış alt sınıflar: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Bkz. [SDK hataları](/sdks/overview#errors).
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhook'lar [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+Ham gövde bir `String` veya baytlar olabilir. Bkz. [Webhook doğrulama](/webhooks/verification).

@@ -1,0 +1,97 @@
+---
+title: ".NET SDK"
+sidebarTitle: ".NET"
+description: "დააინსტალირეთ Roamify NuGet პაკეტი, ააწყვეთ RoamifyClient, განათავსეთ eSIM შეკვეთა, დაიჭირეთ სახელიანი exception-ები და გადაამოწმეთ ვებჰუკის ხელმოწერები net8.0-ზე."
+---
+
+Roamify პარტნიორის API-ის კლიენტის ბიბლიოთეკა. NuGet პაკეტი [`Roamify`](https://www.nuget.org/packages/Roamify), namespace `Roamify` (მოდელები `Roamify.Model`-ში), მიზანი `net8.0`. წყარო: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). ერთი კლიენტი შექმენით და ხელახლა გამოიყენეთ; ის thread-safe-ია.
+
+რესურსები PascalCase თვისებებია; მეთოდები PascalCase-ია `Async`-ით (`roamify.Esims.ListPackagesAsync`). სრული მეთოდების სია [SDK მიმოხილვაზეა](/sdks/overview#calls).
+
+## ინსტალაცია [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## კლიენტი [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+კლიენტის Dispose ათავისუფლებს მის შექმნილ `HttpClient`-ს. თქვენი გადაცემული handler ან `HttpClient` არ იშლება. ბილიკის პარამეტრი პირველი არგუმენტია; query პარამეტრები ერთი ობიექტია (`new EsimsListPackagesQuery { CountryCode = "JP" }`); დაუყენებელი თვისებები არ იგზავნება. გამოძახების პარამეტრები ბოლოს მოდის.
+
+## სწრაფი დაწყება [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+იხ. [როგორ გავყიდოთ eSIM-ები თქვენს აპში](/guides/sell-esims-in-your-app).
+
+## შეცდომები [#errors]
+
+ჩავარდნები `RoamifyException`-ს (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`) ისვრის. სახელიანი ქვეკლასები: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. საკუთარი `CancellationToken`-ით გაუქმება მაინც `OperationCanceledException`-ს ისვრის. იხ. [SDK-ის შეცდომები](/sdks/overview#errors).
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## ვებჰუკები [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+ნედლი სხეული ნებისმიერ JSON პარსინგამდე წაიკითხეთ. იხ. [ვებჰუკის ვერიფიკაცია](/webhooks/verification).

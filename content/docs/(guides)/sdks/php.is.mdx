@@ -1,0 +1,91 @@
+---
+title: "PHP SDK"
+sidebarTitle: "PHP"
+description: "Settu upp roamify/sdk með Composer, búðu til Roamify-biðlara, pantaðu eSIM, gripðu nefndar undantekningar og staðfestu webhook-undirskriftir í PHP 8.1+."
+---
+
+Opinber PHP-biðlari fyrir Roamify samstarfs-API. PHP 8.1+, Guzzle 7, nafnrými `Roamify`. Pakki: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Pakkinn er gefinn út úr klofna [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); opnaðu mál í [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Uppruni: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Aðferðaheiti eru camelCase (`$roamify->esims->listPackages`). Heildarlistinn er á [SDK-yfirlitinu](/sdks/overview#calls).
+
+## Uppsetning [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Biðlari [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Slóðarbreytan er fyrsta rökin, fyrirspurnarbreytur eitt fylki með nöfnum API og beiðnihluti myndað líkan eða venjulegt fylki. Valkostir kalls (`['timeout' => 120]`) koma síðast.
+
+## Fljótleg byrjun [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Sjá [Seldu eSIM í appinu þínu](/guides/sell-esims-in-your-app).
+
+## Villur [#errors]
+
+Mistök virkja `Roamify\RoamifyException`. Lestu `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` og `getHeaders()`. Nefnd undirflokkar: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Sjá [SDK-villur](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Ógild rök (vantar lykil, óþekktur valkostur) virkja `InvalidArgumentException`.
+
+## Webhooks [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Staðfestu hráa bolinn áður en hann er afkóðaður. Sjá [Staðfesting webhooks](/webhooks/verification).

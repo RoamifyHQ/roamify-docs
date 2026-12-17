@@ -1,0 +1,100 @@
+---
+title: "Dart SDK"
+sidebarTitle: "Dart"
+description: "roamify pub 패키지를 설치하고, Roamify 클라이언트를 만들고, eSIM을 주문하고, 이름 있는 예외를 잡고, Dart 3와 Flutter에서 웹훅 서명을 검증합니다."
+---
+
+Roamify 파트너 API의 클라이언트 라이브러리입니다. pub 패키지 [`roamify`](https://pub.dev/packages/roamify), Dart 3. Dart VM과 Flutter(Android, iOS, 데스크톱)에서 동작합니다. 소스: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+생성된 모델이 `dart:io`를 가져오므로 이 SDK는 아직 웹에서 동작하지 않습니다. API는 서버에서 호출하거나, 백엔드에서 다른 언어 SDK를 사용하세요.
+</Callout>
+
+메서드 이름은 camelCase입니다(`roamify.esims.listPackages`). 쿼리 매개변수는 API 이름을 쓰는 명명된 인자입니다. 전체 메서드 목록은 [SDK 개요](/sdks/overview#calls)에 있습니다. 클라이언트를 하나 재사용하고, 끝나면 `close()`를 호출하세요.
+
+## 설치 [#install]
+
+```bash
+dart pub add roamify
+```
+
+또는 `pubspec.yaml`에 다음을 추가합니다.
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## 클라이언트 [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+경로 매개변수는 첫 번째 인자입니다. 요청 본문은 생성된 모델 또는 일반 `Map`입니다. 모델의 설정되지 않은(null) 필드는 JSON에서 빠집니다. API가 선택 필드의 `null`을 거절하기 때문입니다. 모든 메서드는 해당 호출용 `timeout:`도 받습니다.
+
+## 빠른 시작 [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+[앱에서 eSIM 판매하기](/guides/sell-esims-in-your-app)를 참고하세요.
+
+## 오류 [#errors]
+
+실패는 `RoamifyException`(`status`, `message`, `code`, `body`, `headers`)을 던집니다. 이름 있는 서브클래스: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. [SDK 오류](/sdks/overview#errors)를 참고하세요.
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## 웹훅 [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+원본 본문은 `String` 또는 바이트일 수 있습니다. [웹훅 검증](/webhooks/verification)을 참고하세요.

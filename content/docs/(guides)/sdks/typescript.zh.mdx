@@ -1,0 +1,97 @@
+---
+title: "TypeScript 和 JavaScript SDK"
+sidebarTitle: "TypeScript"
+description: "安装 @roamify/sdk，构造 Roamify 客户端，下 eSIM 订单，处理具名错误，并在 Node.js 中验证 Webhook 签名。"
+---
+
+Roamify 合作伙伴 API 的官方客户端。Node.js 18+，无运行时依赖（使用全局 `fetch`），支持 ESM 和 CommonJS，完整类型声明。软件包：[`@roamify/sdk`](https://www.npmjs.com/package/@roamify/sdk)。源代码：[sdks/typescript](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/typescript)。
+
+方法名使用 camelCase。完整列表见 [SDK 概述](/sdks/overview#calls)。
+
+## 安装 [#install]
+
+```bash
+npm install @roamify/sdk
+```
+
+## 客户端 [#client]
+
+```ts
+import { Roamify } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY, // the default
+  environment: 'development',          // default: 'production'
+  // baseUrl: 'http://localhost:4010', // optional override, wins over environment
+  // maxRetries: 2,                    // default 0: no retries
+  // timeout: 60_000,                  // per request, in ms (default 60 s)
+});
+```
+
+每个方法都将选项放在最后：`roamify.orders.createInstant(body, { timeout: 120_000, signal })`。
+
+## 快速入门 [#quick-start]
+
+```ts
+import { Roamify, RoamifyError } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY,
+  environment: 'development',
+});
+
+const catalog = await roamify.esims.listPackages({ countryCode: 'JP' });
+const pkg = catalog.data?.packages?.[0]?.packages?.[0];
+
+const order = await roamify.orders.create({
+  items: [{ packageId: pkg!.packageId!, quantity: 1 }],
+  referenceId: 'my-order-1001',
+});
+
+const applied = await roamify.esims.provision({ referenceId: 'my-order-1001' });
+const esims = applied.data as Array<{ iccid: string }>;
+const usage = await roamify.esims.getUsage({ iccid: esims[0].iccid });
+console.log(order.data?.id, usage.data?.remainingData);
+```
+
+`orders.createInstant` 一次调用即可下单并履约（无需 `esims.provision`）。请为其设置较充裕的超时。参见[在您的应用中销售 eSIM](/guides/sell-esims-in-your-app)。
+
+## 错误 [#errors]
+
+失败会以 `RoamifyError`（`status`、`message`、`code`、`body`、`headers`）拒绝。具名子类：`BadRequestError`、`AuthenticationError`、`PermissionDeniedError`、`NotFoundError`、`ConflictError`、`UnprocessableEntityError`、`RateLimitError`、`InternalServerError`、`APIConnectionError`、`APITimeoutError`。参见 [SDK 错误](/sdks/overview#errors)。
+
+```ts
+import { NotFoundError, RateLimitError } from '@roamify/sdk';
+
+try {
+  await roamify.vouchers.get(voucherId);
+} catch (err) {
+  if (err instanceof NotFoundError) {
+    // no such voucher
+  } else if (err instanceof RateLimitError) {
+    // slow down: err.headers?.['retry-after']
+  } else {
+    throw err;
+  }
+}
+```
+
+## Webhook [#webhooks]
+
+```ts
+import express from 'express';
+import { Webhooks, WEBHOOK_SIGNATURE_HEADER } from '@roamify/sdk';
+
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const ok = Webhooks.verifySignature(
+    req.body,
+    req.get(WEBHOOK_SIGNATURE_HEADER),
+    process.env.ROAMIFY_WEBHOOK_SECRET,
+  );
+  if (!ok) return res.sendStatus(401);
+  const event = JSON.parse(req.body.toString('utf8'));
+  res.sendStatus(200);
+});
+```
+
+请在解析 JSON 之前验证原始正文。参见 [Webhook 验证](/webhooks/verification)。

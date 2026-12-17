@@ -1,0 +1,91 @@
+---
+title: "SDK PHP"
+sidebarTitle: "PHP"
+description: "Instaloni roamify/sdk me Composer, ndërtoni një klient Roamify, bëni një porosi eSIM, kapni përjashtimet e emërtuara dhe verifikoni nënshkrimet e webhook-eve në PHP 8.1+."
+---
+
+Klient zyrtar PHP për API-në e partnerit të Roamify. PHP 8.1+, Guzzle 7, namespace `Roamify`. Paketa: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Paketa botohet nga depoja e ndarë [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); çelni issue në [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Burimi: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Emrat e metodave janë camelCase (`$roamify->esims->listPackages`). Lista e plotë është te [përmbledhja e SDK-ve](/sdks/overview#calls).
+
+## Instalimi [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Klienti [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Një parametër shtegu është argumenti i parë, parametrat e kërkesës janë një varg me emrat e API-së dhe trupi i kërkesës është një model i gjeneruar ose një varg i thjeshtë. Opsionet për thirrje (`['timeout' => 120]`) vijnë në fund.
+
+## Fillim i shpejtë [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Shihni [Shisni eSIM në aplikacionin tuaj](/guides/sell-esims-in-your-app).
+
+## Gabimet [#errors]
+
+Dështimet hedhin `Roamify\RoamifyException`. Lexoni `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` dhe `getHeaders()`. Nënklasat e emërtuara: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Shihni [Gabimet e SDK-së](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Argumentet e pavlefshme (një çelës i munguar, një opsion i panjohur) hedhin `InvalidArgumentException`.
+
+## Webhook-et [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Verifikoni trupin e papërpunuar para dekódimit. Shihni [Verifikimin e webhook-eve](/webhooks/verification).

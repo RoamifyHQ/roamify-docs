@@ -1,0 +1,91 @@
+---
+title: "PHP SDK"
+sidebarTitle: "PHP"
+description: "用 Composer 安裝 roamify/sdk，建構 Roamify 用戶端，下 eSIM 訂單，捕捉具名異常，並在 PHP 8.1+ 中驗證 Webhook 簽章。"
+---
+
+Roamify 合作夥伴 API 的官方 PHP 用戶端。PHP 8.1+，Guzzle 7，命名空間 `Roamify`。套件：[`roamify/sdk`](https://packagist.org/packages/roamify/sdk)。該套件從拆分儲存庫 [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php) 發布；請在 [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) 中開立 issue。原始碼：[sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php)。
+
+方法名稱使用 camelCase（`$roamify->esims->listPackages`）。完整清單見 [SDK 概覽](/sdks/overview#calls)。
+
+## 安裝 [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## 用戶端 [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+路徑參數是第一個參數，查詢參數是使用 API 名稱的一個陣列，請求主體是產生的模型或普通陣列。每次呼叫的選項（`['timeout' => 120]`）放在最後。
+
+## 快速入門 [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+請參閱[在您的 App 中銷售 eSIM](/guides/sell-esims-in-your-app)。
+
+## 錯誤 [#errors]
+
+失敗會擲出 `Roamify\RoamifyException`。讀取 `getStatus()`、`getMessage()`、`getErrorCode()`、`getBody()` 和 `getHeaders()`。具名子類別：`BadRequestException`、`AuthenticationException`、`PermissionDeniedException`、`NotFoundException`、`ConflictException`、`UnprocessableEntityException`、`RateLimitException`、`InternalServerException`、`ApiConnectionException`、`ApiTimeoutException`。請參閱 [SDK 錯誤](/sdks/overview#errors)。
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+無效參數（缺少的鍵、未知選項）會擲出 `InvalidArgumentException`。
+
+## Webhook [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+請在解碼之前驗證原始主體。請參閱 [Webhook 驗證](/webhooks/verification)。

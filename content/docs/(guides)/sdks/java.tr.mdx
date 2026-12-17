@@ -1,0 +1,102 @@
+---
+title: "Java SDK"
+sidebarTitle: "Java"
+description: "com.getroamify:roamify-sdk derleyin, bir Roamify istemcisi oluşturun, eSIM siparişi verin, adlandırılmış istisnaları yakalayın ve Java 11+ üzerinde webhook imzalarını doğrulayın."
+---
+
+Roamify partner API için resmi Java istemcisi. Java 11+, `java.net.http` ve Jackson, paket `com.getroamify.sdk`. Artefakt: `com.getroamify:roamify-sdk`. Kaynak: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java). İstemci thread-safe'tir; tek bir örneği paylaşın.
+
+Yöntem adları camelCase'tir (`roamify.esims().listPackages`). Sorgu parametreleri çağrı başına tek bir küçük parametre nesnesidir (`EsimsListPackagesParams`). Tam yöntem listesi [SDK genel bakışındadır](/sdks/overview#calls).
+
+<Callout type="warn">
+Artefakt henüz Maven Central'da değil. Olana kadar [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) içinden derleyip yerel Maven deposuna kurun.
+</Callout>
+
+## Kurulum [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## İstemci [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+Yol parametresi ilk argümandır. İstek gövdesi üretilmiş bir model veya bir `Map`'tir. `RequestOptions` en sonda gelir (`new RequestOptions().timeout(Duration.ofSeconds(120))`).
+
+## Hızlı başlangıç [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+Bkz. [Uygulamanızda eSIM satın](/guides/sell-esims-in-your-app).
+
+## Hatalar [#errors]
+
+Başarısızlıklar `com.getroamify.sdk.RoamifyException` fırlatır. `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` ve `getHeaders()` okuyun. Adlandırılmış alt sınıflar: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Bkz. [SDK hataları](/sdks/overview#errors).
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+Geçersiz bağımsız değişkenler `IllegalArgumentException` fırlatır.
+
+## Webhook'lar [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` bir `String` veya `byte[]` olabilir. JSON'u çözmeden önce doğrulayın. Bkz. [Webhook doğrulama](/webhooks/verification).

@@ -1,0 +1,100 @@
+---
+title: "Dart SDK"
+sidebarTitle: "Dart"
+description: "安裝 roamify pub 套件，建構 Roamify 用戶端，下 eSIM 訂單，捕捉具名異常，並在 Dart 3 與 Flutter 中驗證 Webhook 簽章。"
+---
+
+Roamify 合作夥伴 API 的用戶端庫。pub 套件 [`roamify`](https://pub.dev/packages/roamify)，Dart 3。可在 Dart VM 與 Flutter（Android、iOS、桌面）上執行。原始碼：[sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart)。
+
+<Callout type="info">
+產生的模型會匯入 `dart:io`，因此此 SDK 目前無法在 Web 上執行。請從伺服器呼叫 API，或在後端使用其他語言的 SDK。
+</Callout>
+
+方法名稱使用 camelCase（`roamify.esims.listPackages`）。查詢參數是使用 API 名稱的具名參數。完整方法清單見 [SDK 概覽](/sdks/overview#calls)。請重複使用一個用戶端，並在完成後呼叫 `close()`。
+
+## 安裝 [#install]
+
+```bash
+dart pub add roamify
+```
+
+或在 `pubspec.yaml` 中：
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## 用戶端 [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+路徑參數是第一個參數。請求主體是產生的模型或普通 `Map`。模型中未設定（null）的欄位會從 JSON 中省略，因為 API 會拒絕選用欄位的 `null`。每個方法也接受該次呼叫的 `timeout:`。
+
+## 快速入門 [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+請參閱[在您的 App 中銷售 eSIM](/guides/sell-esims-in-your-app)。
+
+## 錯誤 [#errors]
+
+失敗會擲出 `RoamifyException`（`status`、`message`、`code`、`body`、`headers`）。具名子類別：`BadRequestException`、`AuthenticationException`、`PermissionDeniedException`、`NotFoundException`、`ConflictException`、`UnprocessableEntityException`、`RateLimitException`、`InternalServerException`、`ApiConnectionException`、`ApiTimeoutException`。請參閱 [SDK 錯誤](/sdks/overview#errors)。
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhook [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+原始主體可以是 `String` 或位元組。請參閱 [Webhook 驗證](/webhooks/verification)。

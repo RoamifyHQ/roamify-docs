@@ -1,0 +1,82 @@
+---
+title: "Ruby SDK"
+sidebarTitle: "Ruby"
+description: "roamify gem इंस्टॉल करें, Roamify::Client बनाएँ, eSIM ऑर्डर दें, नामित त्रुटियाँ rescue करें और Ruby 3.0+ में webhook सिग्नेचर सत्यापित करें।"
+---
+
+Roamify partner API का Ruby क्लाइंट। Ruby 3.0 या बाद का, कोई रनटाइम डिपेंडेंसी नहीं (अनुरोध `Net::HTTP` से जाते हैं)। Gem: [`roamify`](https://rubygems.org/gems/roamify)। सोर्स: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby)।
+
+एंट्री पॉइंट `Roamify::Client` है (Ruby पहले से `Roamify` को मॉड्यूल के रूप में इस्तेमाल करता है)। मेथड और क्वेरी नाम snake_case हैं (`list_packages`, `country_code:` `countryCode` के रूप में भेजा जाता है)। अनुरोध-बॉडी हैश API के फ़ील्ड नाम रखते हैं, या आप जनरेटेड मॉडल पास कर सकते हैं। पूरी मेथड सूची [SDK अवलोकन](/sdks/overview#calls) पर है।
+
+## इंस्टॉल [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+या `gem install roamify`।
+
+```ruby
+require "roamify"
+```
+
+## क्लाइंट [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+`api_key:` के बिना क्लाइंट `ROAMIFY_API_KEY` पढ़ता है और अनसेट होने पर `ArgumentError` उठाता है। पाथ पैरामीटर पहला पोजिशनल आर्ग्युमेंट है। क्वेरी पैरामीटर snake_case कीवर्ड आर्ग्युमेंट हैं; API के अपने नाम भी स्वीकार होते हैं। प्रति-कॉल विकल्प: `request_options: { timeout: 120 }`। मॉडल एट्रिब्यूट snake_case (`package_id`); `to_hash` API JSON लौटाता है।
+
+## त्वरित शुरुआत [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+usage = client.esims.get_usage(iccid: "8988000000000000001")
+puts order.data.id, usage.data.remaining_data
+```
+
+[अपने ऐप में eSIM बेचें](/guides/sell-esims-in-your-app) देखें।
+
+## त्रुटियाँ [#errors]
+
+विफल कॉल `Roamify::Error` (`status`, `message`, `code`, `body`, `headers`) उठाती हैं। नामित सबक्लास: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError`। अमान्य आर्ग्युमेंट अनुरोध भेजने से पहले `ArgumentError` उठाते हैं। [SDK त्रुटियाँ](/sdks/overview#errors) देखें।
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhook [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+पार्स करने से पहले कच्चे बॉडी को सत्यापित करें। [Webhook सत्यापन](/webhooks/verification) देखें।

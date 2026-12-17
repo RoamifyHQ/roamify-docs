@@ -1,0 +1,97 @@
+---
+title: "TypeScripti ja JavaScripti SDK"
+sidebarTitle: "TypeScript"
+description: "Paigaldage @roamify/sdk, looge Roamify klient, tehke eSIM-tellimus, käsitlege nimega vigu ja kontrollige webhooki allkirju Node.js-is."
+---
+
+Ametlik klient Roamify partneri API-le. Node.js 18+, ilma käitusaja sõltuvusteta (kasutab globaalset `fetch`), ESM ja CommonJS, täielikud tüübideklaratsioonid. Pakett: [`@roamify/sdk`](https://www.npmjs.com/package/@roamify/sdk). Allikas: [sdks/typescript](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/typescript).
+
+Meetodite nimed on camelCase. Täielik loend on [SDK ülevaates](/sdks/overview#calls).
+
+## Paigaldus [#install]
+
+```bash
+npm install @roamify/sdk
+```
+
+## Klient [#client]
+
+```ts
+import { Roamify } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY, // the default
+  environment: 'development',          // default: 'production'
+  // baseUrl: 'http://localhost:4010', // optional override, wins over environment
+  // maxRetries: 2,                    // default 0: no retries
+  // timeout: 60_000,                  // per request, in ms (default 60 s)
+});
+```
+
+Iga meetod võtab suvandid viimasena: `roamify.orders.createInstant(body, { timeout: 120_000, signal })`.
+
+## Kiirstart [#quick-start]
+
+```ts
+import { Roamify, RoamifyError } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY,
+  environment: 'development',
+});
+
+const catalog = await roamify.esims.listPackages({ countryCode: 'JP' });
+const pkg = catalog.data?.packages?.[0]?.packages?.[0];
+
+const order = await roamify.orders.create({
+  items: [{ packageId: pkg!.packageId!, quantity: 1 }],
+  referenceId: 'my-order-1001',
+});
+
+const applied = await roamify.esims.provision({ referenceId: 'my-order-1001' });
+const esims = applied.data as Array<{ iccid: string }>;
+const usage = await roamify.esims.getUsage({ iccid: esims[0].iccid });
+console.log(order.data?.id, usage.data?.remainingData);
+```
+
+`orders.createInstant` tellib ja täidab ühe kutsega (ilma `esims.provision`). Andke helde ajalõpp. Vt [eSIM-ide müümine oma rakenduses](/guides/sell-esims-in-your-app).
+
+## Vead [#errors]
+
+Tõrked lükkavad tagasi `RoamifyError` (`status`, `message`, `code`, `body`, `headers`). Nimega alamklassid: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. Vt [SDK vead](/sdks/overview#errors).
+
+```ts
+import { NotFoundError, RateLimitError } from '@roamify/sdk';
+
+try {
+  await roamify.vouchers.get(voucherId);
+} catch (err) {
+  if (err instanceof NotFoundError) {
+    // no such voucher
+  } else if (err instanceof RateLimitError) {
+    // slow down: err.headers?.['retry-after']
+  } else {
+    throw err;
+  }
+}
+```
+
+## Webhookid [#webhooks]
+
+```ts
+import express from 'express';
+import { Webhooks, WEBHOOK_SIGNATURE_HEADER } from '@roamify/sdk';
+
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const ok = Webhooks.verifySignature(
+    req.body,
+    req.get(WEBHOOK_SIGNATURE_HEADER),
+    process.env.ROAMIFY_WEBHOOK_SECRET,
+  );
+  if (!ok) return res.sendStatus(401);
+  const event = JSON.parse(req.body.toString('utf8'));
+  res.sendStatus(200);
+});
+```
+
+Kontrollige toorest keha enne JSON-i parsimist. Vt [Webhookide kontrollimine](/webhooks/verification).

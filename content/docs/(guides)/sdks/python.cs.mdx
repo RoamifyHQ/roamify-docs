@@ -1,0 +1,90 @@
+---
+title: "Python SDK"
+sidebarTitle: "Python"
+description: "Nainstalujte balíček roamify, vytvořte klienta Roamify, zadejte objednávku eSIM, zpracujte pojmenované chyby a ověřte podpisy webhooků v Pythonu 3.9+."
+---
+
+Oficiální klient partnerského API Roamify. Python 3.9+, typovaný (modely pydantic v2), postavený na urllib3. Balíček: [`roamify`](https://pypi.org/project/roamify/). Zdroj: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+Názvy metod a query parametrů jsou snake_case (`list_packages`, `country_code=` se posílá jako `countryCode`). Dicty těla požadavku zachovávají názvy polí API (`packageId`, `referenceId`). Úplný seznam metod je na [přehledu SDK](/sdks/overview#calls).
+
+## Instalace [#install]
+
+```bash
+pip install roamify
+```
+
+## Klient [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` je také správce kontextu (`with Roamify() as roamify:`), který uvolní connection pool. Každá metoda bere `timeout=` jako poslední klíčové slovo.
+
+## Rychlý start [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` objedná a splní v jednom volání (bez `esims.provision`). Dejte mu velkorysý timeout. Viz [Prodej eSIM ve vaší aplikaci](/guides/sell-esims-in-your-app).
+
+## Chyby [#errors]
+
+Selhání vyvolají `RoamifyError` (`status`, `message`, `code`, `body`, `headers`). Pojmenované podtřídy: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. Viz [Chyby SDK](/sdks/overview#errors).
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get(voucher_id)
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Webhooky [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+Ověřujte surové tělo před parsováním JSON. Viz [Ověření webhooků](/webhooks/verification).

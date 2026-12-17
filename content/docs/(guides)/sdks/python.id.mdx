@@ -1,0 +1,90 @@
+---
+title: "SDK Python"
+sidebarTitle: "Python"
+description: "Instal paket roamify, buat klien Roamify, pesan eSIM, tangani error bernama, dan verifikasi tanda tangan webhook di Python 3.9+."
+---
+
+Klien resmi untuk Roamify partner API. Python 3.9+, bertipe (model pydantic v2), dibangun di atas urllib3. Paket: [`roamify`](https://pypi.org/project/roamify/). Sumber: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+Nama metode dan query adalah snake_case (`list_packages`, `country_code=` dikirim sebagai `countryCode`). Dict body permintaan mempertahankan nama field API (`packageId`, `referenceId`). Daftar metode lengkap ada di [Ikhtisar SDK](/sdks/overview#calls).
+
+## Instal [#install]
+
+```bash
+pip install roamify
+```
+
+## Klien [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` juga context manager (`with Roamify() as roamify:`) yang melepaskan connection pool. Setiap metode mengambil `timeout=` sebagai kata kunci terakhir.
+
+## Mulai cepat [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` memesan dan memenuhi dalam satu panggilan (tanpa `esims.provision`). Beri timeout yang longgar. Lihat [Menjual eSIM di aplikasi Anda](/guides/sell-esims-in-your-app).
+
+## Error [#errors]
+
+Kegagalan memunculkan `RoamifyError` (`status`, `message`, `code`, `body`, `headers`). Subclass bernama: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. Lihat [Error SDK](/sdks/overview#errors).
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get(voucher_id)
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Webhook [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+Verifikasi body mentah sebelum parsing JSON. Lihat [Verifikasi webhook](/webhooks/verification).

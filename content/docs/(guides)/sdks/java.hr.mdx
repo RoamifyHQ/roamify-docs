@@ -1,0 +1,102 @@
+---
+title: "Java SDK"
+sidebarTitle: "Java"
+description: "Izgradite com.getroamify:roamify-sdk, izradite Roamify klijenta, naručite eSIM, uhvatite imenovane iznimke i provjerite potpise webhookova u Javi 11+."
+---
+
+Službeni Java klijent za Roamifyjev partnerski API. Java 11+, `java.net.http` i Jackson, paket `com.getroamify.sdk`. Artefakt: `com.getroamify:roamify-sdk`. Izvor: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java). Klijent je thread-safe; dijelite jednu instancu.
+
+Nazivi metoda su camelCase (`roamify.esims().listPackages`). Parametri upita su jedan mali objekt parametara po pozivu (`EsimsListPackagesParams`). Cjelovit popis metoda je na [pregledu SDK-ova](/sdks/overview#calls).
+
+<Callout type="warn">
+Artefakt još nije na Maven Centralu. Dok ne bude, izgradite ga iz [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) i instalirajte u lokalni Maven repozitorij.
+</Callout>
+
+## Instalacija [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## Klijent [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+Parametar putanje je prvi argument. Tijelo zahtjeva je generirani model ili `Map`. `RequestOptions` dolazi na kraju (`new RequestOptions().timeout(Duration.ofSeconds(120))`).
+
+## Brzi početak [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+Pogledajte [Prodaja eSIM-ova u vašoj aplikaciji](/guides/sell-esims-in-your-app).
+
+## Pogreške [#errors]
+
+Neuspjeh baca `com.getroamify.sdk.RoamifyException`. Čitajte `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` i `getHeaders()`. Imenovane podklase: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Pogledajte [Pogreške SDK-a](/sdks/overview#errors).
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+Neispravni argumenti bacaju `IllegalArgumentException`.
+
+## Webhookovi [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` može biti `String` ili `byte[]`. Provjerite ga prije dekodiranja JSON-a. Pogledajte [Provjeru webhookova](/webhooks/verification).

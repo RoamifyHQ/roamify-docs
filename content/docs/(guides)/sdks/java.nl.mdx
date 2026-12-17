@@ -1,0 +1,102 @@
+---
+title: "Java-SDK"
+sidebarTitle: "Java"
+description: "Bouw com.getroamify:roamify-sdk, construeer een Roamify-client, plaats een eSIM-bestelling, vang benoemde exceptions af en verifieer webhookhandtekeningen in Java 11+."
+---
+
+Officiële Java-client voor de Roamify-partner-API. Java 11+, `java.net.http` en Jackson, package `com.getroamify.sdk`. Artifact: `com.getroamify:roamify-sdk`. Bron: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java). De client is thread-safe; deel één instantie.
+
+Methodenamen zijn camelCase (`roamify.esims().listPackages`). Queryparameters zijn één klein parameterobject per aanroep (`EsimsListPackagesParams`). De volledige methodelijst staat in het [SDK-overzicht](/sdks/overview#calls).
+
+<Callout type="warn">
+Het artifact staat nog niet op Maven Central. Tot die tijd bouwt u het vanuit [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) en installeert u het in uw lokale Maven-repository.
+</Callout>
+
+## Installeren [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## Client [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+Een padparameter is het eerste argument. Een requestbody is een gegenereerd model of een `Map`. `RequestOptions` komt laatst (`new RequestOptions().timeout(Duration.ofSeconds(120))`).
+
+## Snelstart [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+Zie [eSIM's verkopen in uw app](/guides/sell-esims-in-your-app).
+
+## Fouten [#errors]
+
+Mislukkingen gooien `com.getroamify.sdk.RoamifyException`. Lees `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` en `getHeaders()`. Benoemde subklassen: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Zie [SDK-fouten](/sdks/overview#errors).
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+Ongeldige argumenten gooien `IllegalArgumentException`.
+
+## Webhooks [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` mag een `String` of `byte[]` zijn. Verifieer hem voordat u JSON decodeert. Zie [Webhookverificatie](/webhooks/verification).

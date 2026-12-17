@@ -1,0 +1,178 @@
+---
+title: "MCP-palvelin"
+sidebarTitle: "MCP"
+description: "Yhdistä Claude, Cursor tai VS Code Roamifyn MCP-palvelimeen: OAuth tai Bearer-tunnus, käyttöoikeudet, vahvistus ja 49 työkalua partner-API:lle."
+---
+
+[Model Context Protocol](https://modelcontextprotocol.io) -palvelin Roamify partner-API:lle. Sen avulla tekoälyavustajat kuten Claude, Cursor ja VS Code voivat selata eSIM-paketteja, tehdä ja hallita tilauksia, tarkistaa käyttöä, hakea valuuttakursseja sekä käsitellä vouchereita, hyvityksiä ja matkavakuutuksia omalla käyttöoikeustunnuksellasi.
+
+Isännöity palvelin on **`https://mcp.roamify.io/mcp`**. Se käyttää Streamable HTTP -siirtoa eikä pidä istuntotilaa. Lähde: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Tämä ei ole [dokumentaation MCP](/api-reference#use-the-docs-from-your-ai-tools) osoitteessa `https://docs.getroamify.com/api/mcp/`. Dokumentaation MCP vain hakee ja lukee näitä sivuja. Tällä sivulla oleva palvelin **kutsuu Roamify API:a** puolestasi.
+
+<Callout type="warn">
+Tilausten, vouchereiden ja vakuutusten työkalut veloittavat kumppanisaldoltasi. Yhdistä ensin kehitystunnuksella (`https://mcp.roamify.io/mcp/dev` tai valitse Kehitys kirjautumissivulla).
+</Callout>
+
+## 1. Yhdistä [#1-connect]
+
+Kopioi käyttöoikeustunnuksesi **API Keys** -kohdasta [Partner Portalissa](https://partner.getroamify.com/sign-in). Partner Portalissa sitä kutsutaan nimellä API Key.
+
+### Claude (claude.ai ja Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Avaa **Settings**, **Connectors**, **Add custom connector** ja liitä `https://mcp.roamify.io/mcp`. Claude avaa Roamifyn kirjautumissivun, johon liität tunnuksesi, valitset Tuotannon tai Kehityksen ja päätät, mitä Claude saa tehdä.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Suorita sitten `/mcp` Claude Codessa ja kirjaudu sisään, kun sitä pyydetään.
+
+### Cursor, VS Code ja muut OAuth-asiakkaat [#cursor-vs-code-and-other-clients-with-oauth]
+
+Lisää `https://mcp.roamify.io/mcp` HTTP-MCP-palvelimeksi. Asiakas avaa saman kirjautumissivun.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Asiakkaat ilman OAuthia, skriptit ja CI [#clients-without-oauth-scripts-and-ci]
+
+Lähetä tunnuksesi otsakkeessa ja ohita kirjautuminen:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Otsaketunnuksella valitse Kehitys osoitteella `https://mcp.roamify.io/mcp/dev`, otsakkeella `X-Roamify-Environment: development` tai parametrilla `?environment=development`. Rajoita, mitä asiakas saa tehdä, otsakkeella `X-Roamify-Scopes: roamify:read roamify:order` (kaikki käyttöoikeudet, jos jätetään pois).
+
+## Miten kirjautuminen toimii [#how-sign-in-works]
+
+Palvelin on oma OAuth 2.1 -valtuutuspalvelimensa. Asiakkaat rekisteröityvät itse ja lähettävät sinut osoitteeseen `/authorize`. Sillä sivulla liität Roamify-tunnuksesi, valitset ympäristön ja rastitat käyttöoikeudet. Palvelin tarkistaa tunnuksen kutsulla `GET /api/balance` ennen kuin se myöntää mitään.
+
+Asiakas saa sitten omat access- ja refresh-tunnuksensa, ei koskaan Roamify-tunnustasi. Roamify-tunnuksesi säilytetään salattuna grantin kanssa. Peruuta grant kirjautumalla ulos asiakkaasta tai kierrätä API Key Partner Portalissa.
+
+Otsaketunnuksella palvelin välittää sen Roamify API:lle jokaisessa kutsussa eikä tallenna mitään.
+
+## Käyttöoikeudet [#scopes]
+
+| Käyttöoikeus | Mitä se sallii |
+| --- | --- |
+| `roamify:read` | Hae paketteja, tilauksia, eSIMejä, käyttöä, saldoa, vouchereita, hyvityksiä, vakuutuksia ja valuuttakursseja. Aina päällä. |
+| `roamify:order` | Tee eSIM-, pika-, lisälataus-, voucher- ja vakuutustilauksia. Nämä veloittavat Roamify-saldoltasi. |
+| `roamify:manage` | Ota käyttöön eSIM- ja vakuutusprofiileja, luo asennuslinkkejä, lähetä asennus-SMS ja luo tai peruuta hyvityspyyntöjä. |
+| `roamify:destructive` | Mitätöi vouchereita. Tätä ei voi perua. |
+
+Myönnettyjen käyttöoikeuksien ulkopuoliset työkalut piilotetaan asiakkaalta.
+
+## Turvallisuus [#safety]
+
+- **Vahvistus kutsun hetkellä.** Jokainen työkalu `roamify:read`-oikeuden ulkopuolella ottaa `confirm`-lipun. Ilman `confirm: true` palvelin ei muuta mitään ja palauttaa yhteenvedon, jonka avustaja näyttää sinulle.
+- **Ei kaksoistilauksia.** Tilaustyökalut vaativat `referenceId`-arvon. Roamify hylkää toistetun `referenceId`-arvon vastauksella `409 Conflict`. Työkalun kuvaus kehottaa avustajaa hakemaan tilauksen uudelleenyrityksen sijaan uudella tunnisteella. Katso [Uudelleenyritykset ja idempotenssi](/guides/retries-and-idempotency).
+- **Saldotarkistus.** Tilausyhteenvedot näyttävät nykyisen saldosi ja eSIM- sekä lisälataustilauksissa, riittääkö se arvioituun kokonaissummaan.
+
+## Työkalut [#tools]
+
+49 työkalua: yksi jokaiselle operaatiolle [API-viitteessä](/api-reference) plus seitsemän, jotka yhdistävät kutsuja. API-työkalujen syötteet, kuvaukset ja dokumentaatiolinkit tulevat OpenAPI-määrityksestä.
+
+Tulokset pysyvät alle 60 000 merkin. Suuremmat lyhennetään trimmaamalla pisimpiä listoja, ei koskaan leikkaamalla JSON:ia, ja `_truncated`-huomautus kertoo, mitä jätettiin pois.
+
+### Yhdistetyt työkalut [#combined-tools]
+
+Näitä kannattaa suosia tuotekysymyksissä. `search_docs` toimii ilman tunnusta.
+
+| Työkalu | Käyttöoikeus | Mitä se tekee |
+| --- | --- | --- |
+| `find_esim_plans` | read | Järjestää paketteja matkaa varten: maat, päivät, data, hotspot, hintakatto. Usealla maalla vain paketit, jotka kattavat kaikki. |
+| `get_esim_plan` | read | Yhden paketin täydet tiedot: kattavuus ja verkot maittain, APN, hidastus, matkapäivävaatimus. |
+| `check_device` | read | Onko puhelin, tabletti tai kello eSIM-yhteensopivien listalla, löyhästi kirjoitetusta nimestä kuten "galaxy s21+". |
+| `find_top_ups` | read | eSIMin käyttö ja sen hyväksymät lisälataukset, suodatettuna ja edullisin ensin. |
+| `check_usage` | read | Datakäyttö enintään 10 eSIMille yhdessä kutsussa. |
+| `diagnose_esim` | read | eSIM-tiedot, viimeisimmät tapahtumat, käyttö ja pakettihistoria yhdessä kutsussa tukikysymyksiin. |
+| `search_docs` | none | Hakee tästä dokumentaatiosta ja palauttaa täsmäävät osiot linkkeineen. Tunnusta ei tarvita. |
+
+### API-työkalut [#api-tools]
+
+Taulukoissa "veloittavat saldoltasi" tarkoittaa `roamify:order`, "ei voi perua" mitätöinnissä tarkoittaa `roamify:destructive`, ja jokainen muu kirjoitus vaatii `roamify:manage`.
+
+**Tila ja katalogi**
+
+| Työkalu | API-kutsu | Huomautukset |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | julkinen |
+| `get_esim_countries` | `GET /api/esim/countries` | julkinen |
+| `get_esim_packages` | `GET /api/esim/packages` | oletuksena tiivis näkymä; `view: full` raakavastaukselle |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Tilaukset ja eSIMit**
+
+| Työkalu | API-kutsu | Huomautukset |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | veloittaa saldoltasi |
+| `create_top_up_order` | `POST /api/esim/order/topup` | veloittaa saldoltasi |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | veloittaa saldoltasi |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | ei voi perua |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | ei voi perua |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Saldo, voucherit ja hyvitykset**
+
+| Työkalu | API-kutsu | Huomautukset |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | veloittaa saldoltasi |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | ei voi perua |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Vakuutus, kurssit ja affiliate**
+
+| Työkalu | API-kutsu | Huomautukset |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | julkinen |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | veloittaa saldoltasi |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | ei voi perua |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Seuraavat askeleet [#next-steps]
+
+- Käytä [SDK:ta](/sdks/overview) tuotekoodissasi samoille 42 operaatiolle.
+- Ohjaa avustaja oppaaseen [Näin myyt eSIMejä sovelluksessasi](/guides/sell-esims-in-your-app) tilaa-sitten-ota-käyttöön -kulkua varten.

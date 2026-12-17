@@ -1,0 +1,97 @@
+---
+title: "TypeScript- en JavaScript-SDK"
+sidebarTitle: "TypeScript"
+description: "Installeer @roamify/sdk, construeer een Roamify-client, plaats een eSIM-bestelling, verwerk benoemde fouten en verifieer webhookhandtekeningen in Node.js."
+---
+
+Officiële client voor de Roamify-partner-API. Node.js 18+, geen runtime-afhankelijkheden (gebruikt de globale `fetch`), ESM en CommonJS, volledige typedeclaraties. Pakket: [`@roamify/sdk`](https://www.npmjs.com/package/@roamify/sdk). Bron: [sdks/typescript](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/typescript).
+
+Methodenamen zijn camelCase. De volledige lijst staat in het [SDK-overzicht](/sdks/overview#calls).
+
+## Installeren [#install]
+
+```bash
+npm install @roamify/sdk
+```
+
+## Client [#client]
+
+```ts
+import { Roamify } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY, // the default
+  environment: 'development',          // default: 'production'
+  // baseUrl: 'http://localhost:4010', // optional override, wins over environment
+  // maxRetries: 2,                    // default 0: no retries
+  // timeout: 60_000,                  // per request, in ms (default 60 s)
+});
+```
+
+Elke methode neemt de opties als laatste: `roamify.orders.createInstant(body, { timeout: 120_000, signal })`.
+
+## Snelstart [#quick-start]
+
+```ts
+import { Roamify, RoamifyError } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY,
+  environment: 'development',
+});
+
+const catalog = await roamify.esims.listPackages({ countryCode: 'JP' });
+const pkg = catalog.data?.packages?.[0]?.packages?.[0];
+
+const order = await roamify.orders.create({
+  items: [{ packageId: pkg!.packageId!, quantity: 1 }],
+  referenceId: 'my-order-1001',
+});
+
+const applied = await roamify.esims.provision({ referenceId: 'my-order-1001' });
+const esims = applied.data as Array<{ iccid: string }>;
+const usage = await roamify.esims.getUsage({ iccid: esims[0].iccid });
+console.log(order.data?.id, usage.data?.remainingData);
+```
+
+`orders.createInstant` bestelt en vervult in één aanroep (geen `esims.provision`). Geef een ruime timeout. Zie [eSIM's verkopen in uw app](/guides/sell-esims-in-your-app).
+
+## Fouten [#errors]
+
+Mislukkingen worden afgewezen met `RoamifyError` (`status`, `message`, `code`, `body`, `headers`). Benoemde subklassen: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. Zie [SDK-fouten](/sdks/overview#errors).
+
+```ts
+import { NotFoundError, RateLimitError } from '@roamify/sdk';
+
+try {
+  await roamify.vouchers.get(voucherId);
+} catch (err) {
+  if (err instanceof NotFoundError) {
+    // no such voucher
+  } else if (err instanceof RateLimitError) {
+    // slow down: err.headers?.['retry-after']
+  } else {
+    throw err;
+  }
+}
+```
+
+## Webhooks [#webhooks]
+
+```ts
+import express from 'express';
+import { Webhooks, WEBHOOK_SIGNATURE_HEADER } from '@roamify/sdk';
+
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const ok = Webhooks.verifySignature(
+    req.body,
+    req.get(WEBHOOK_SIGNATURE_HEADER),
+    process.env.ROAMIFY_WEBHOOK_SECRET,
+  );
+  if (!ok) return res.sendStatus(401);
+  const event = JSON.parse(req.body.toString('utf8'));
+  res.sendStatus(200);
+});
+```
+
+Verifieer de ruwe body voordat u JSON parset. Zie [Webhookverificatie](/webhooks/verification).

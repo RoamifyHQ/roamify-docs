@@ -1,0 +1,97 @@
+---
+title: "SDK .NET"
+sidebarTitle: ".NET"
+description: "ติดตั้งแพ็กเกจ NuGet ของ Roamify สร้าง RoamifyClient สั่งซื้อ eSIM จับ exception ตามชื่อ และตรวจสอบลายเซ็น webhook บน net8.0"
+---
+
+ไลบรารีไคลเอนต์สำหรับ Roamify partner API แพ็กเกจ NuGet [`Roamify`](https://www.nuget.org/packages/Roamify), namespace `Roamify` (โมเดลใน `Roamify.Model`) เป้า `net8.0` ซอร์ส: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet) สร้างไคลเอนต์หนึ่งตัวแล้วใช้ซ้ำ; ปลอดภัยต่อเธรด
+
+resource เป็นพร็อพเพอร์ตี้ PascalCase; เมธอดเป็น PascalCase พร้อม `Async` (`roamify.Esims.ListPackagesAsync`) รายการเมธอดเต็มอยู่บน [ภาพรวม SDK](/sdks/overview#calls)
+
+## ติดตั้ง [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## ไคลเอนต์ [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+การ dispose ไคลเอนต์จะปล่อย `HttpClient` ที่มันสร้าง handler หรือ `HttpClient` ที่คุณส่งเข้าไปจะไม่ถูก dispose พารามิเตอร์ path เป็นอาร์กิวเมนต์แรก; พารามิเตอร์ query เป็นอ็อบเจกต์เดียว (`new EsimsListPackagesQuery { CountryCode = "JP" }`); พร็อพเพอร์ตี้ที่ไม่ได้ตั้งจะไม่ถูกส่ง ตัวเลือกต่อการเรียกอยู่ท้าย
+
+## เริ่มต้นอย่างรวดเร็ว [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+ดู [ขาย eSIM ในแอปของคุณ](/guides/sell-esims-in-your-app)
+
+## ข้อผิดพลาด [#errors]
+
+ความล้มเหลวโยน `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`) subclass ตามชื่อ: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException` การยกเลิกผ่าน `CancellationToken` ของคุณยังโยน `OperationCanceledException` ดู [ข้อผิดพลาด SDK](/sdks/overview#errors)
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhook [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+อ่านเนื้อหาดิบก่อนถอด JSON ดู [การตรวจสอบ webhook](/webhooks/verification)

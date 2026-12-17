@@ -1,0 +1,178 @@
+---
+title: "MCP server"
+sidebarTitle: "MCP"
+description: "Ikonekta ang Claude, Cursor o VS Code sa Roamify MCP server: OAuth o Bearer token, mga scope, kumpirmasyon at 49 na tool para sa partner API."
+---
+
+Isang [Model Context Protocol](https://modelcontextprotocol.io) server para sa Roamify partner API. Hinahayaan nito ang mga AI assistant gaya ng Claude, Cursor at VS Code na mag-browse ng mga eSIM package, maglagay at mamahala ng order, tumingin ng usage, maghanap ng exchange rate at humawak ng voucher, refund at travel insurance, gamit ang iyong access token.
+
+Ang naka-host na server ay **`https://mcp.roamify.io/mcp`**. Gumagamit ito ng Streamable HTTP transport at walang session state. Source: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Hindi ito ang [docs MCP](/api-reference#use-the-docs-from-your-ai-tools) sa `https://docs.getroamify.com/api/mcp/`. Naghahanap at nagbabasa lang ang docs MCP sa mga pahinang ito. **Tumatawag sa Roamify API** ang server sa pahinang ito para sa iyo.
+
+<Callout type="warn">
+Naniningil sa iyong partner balance ang mga tool ng order, voucher at insurance. Kumonekta muna gamit ang Development token (`https://mcp.roamify.io/mcp/dev`, o piliin ang Development sa sign-in page).
+</Callout>
+
+## 1. Kumonekta [#1-connect]
+
+Kopyahin ang iyong access token mula sa **API Keys** sa [Partner Portal](https://partner.getroamify.com/sign-in). API Key ang tawag dito ng Partner Portal.
+
+### Claude (claude.ai at Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Buksan ang **Settings**, **Connectors**, **Add custom connector**, saka i-paste ang `https://mcp.roamify.io/mcp`. Magbubukas ang Claude ng Roamify sign-in page kung saan ipe-paste mo ang token, pipili ng Production o Development at pipili kung ano ang puwedeng gawin ni Claude.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Pagkatapos ay patakbuhin ang `/mcp` sa Claude Code at mag-sign in kapag hiningi.
+
+### Cursor, VS Code at iba pang client na may OAuth [#cursor-vs-code-and-other-clients-with-oauth]
+
+Idagdag ang `https://mcp.roamify.io/mcp` bilang HTTP MCP server. Binubuksan ng client ang parehong sign-in page.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Mga client na walang OAuth, script at CI [#clients-without-oauth-scripts-and-ci]
+
+Ipadala ang token sa header at laktawan ang sign-in:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Kapag header token, piliin ang Development gamit ang `https://mcp.roamify.io/mcp/dev`, ang header na `X-Roamify-Environment: development`, o `?environment=development`. Limitahan ang magagawa ng client gamit ang `X-Roamify-Scopes: roamify:read roamify:order` (lahat ng scope kung walang laman).
+
+## Paano gumagana ang sign-in [#how-sign-in-works]
+
+Ang server na ito ang sarili nitong OAuth 2.1 authorization server. Nagre-register ang mga client, saka ipinapadala ka sa `/authorize`. Doon ipe-paste mo ang Roamify token, pipili ng environment at ticheck ang mga scope. Tinitingnan ng server ang token sa `GET /api/balance` bago mag-issue ng anuman.
+
+Pagkatapos ay nakukuha ng client ang sarili nitong access at refresh token, hindi ang Roamify token mo. Naka-encrypt ang Roamify token mo kasama ang grant. I-revoke ang grant sa pamamagitan ng pag-sign out sa client, o i-rotate ang API key sa Partner Portal.
+
+Kapag header token, ipinapasa ito ng server sa Roamify API sa bawat tawag at walang sine-save.
+
+## Mga scope [#scopes]
+
+| Scope | Ano ang pinapayagan |
+| --- | --- |
+| `roamify:read` | Maghanap ng package, order, eSIM, usage, balance, voucher, refund, insurance at exchange rate. Palaging naka-on. |
+| `roamify:order` | Maglagay ng eSIM, instant, top-up, voucher at insurance order. Naniningil ang mga ito sa iyong Roamify balance. |
+| `roamify:manage` | Mag-apply ng eSIM at insurance profile, gumawa ng install link, magpadala ng install SMS at gumawa o mag-cancel ng refund request. |
+| `roamify:destructive` | I-revoke ang voucher. Hindi na ito mababawi. |
+
+Nakatago sa client ang mga tool sa labas ng ibinigay na scope.
+
+## Kaligtasan [#safety]
+
+- **Kumpirmasyon sa oras ng tawag.** Bawat tool sa labas ng `roamify:read` ay tumatanggap ng `confirm` flag. Kung walang `confirm: true`, walang binabago ang server at ibinabalik ang buod na ipapakita ng assistant sa iyo.
+- **Walang dobleng order.** Kailangan ng ordering tool ang `referenceId`. Tinatanggihan ng Roamify ang inulit na `referenceId` ng `409 Conflict`. Sinasabi ng tool description sa assistant na hanapin ang order sa halip na subukang muli gamit ang bagong ID. Tingnan ang [Mga retry at idempotency](/guides/retries-and-idempotency).
+- **Pagsusuri ng balance.** Ipinapakita ng buod ng order ang kasalukuyang balance at, para sa eSIM at top-up, kung sapat ito sa tinatayang kabuuan.
+
+## Mga tool [#tools]
+
+49 na tool: isa para sa bawat operation sa [Sanggunian ng API](/api-reference), dagdag ang pito na pinagsasama ang mga tawag. Mula sa OpenAPI spec ang input, description at docs link ng mga API tool.
+
+Pinapanatili ang resulta sa ilalim ng 60,000 character. Ang mas malaki ay pinaikli sa pamamagitan ng pagputol sa pinakamahabang listahan, hindi sa pagputol ng JSON, at nagsasabi ang `_truncated` note kung ano ang naiwan.
+
+### Pinagsamang tool [#combined-tools]
+
+Mas gusto ang mga ito para sa tanong tungkol sa produkto. Gumagana ang `search_docs` nang walang token.
+
+| Tool | Scope | Ano ang ginagawa |
+| --- | --- | --- |
+| `find_esim_plans` | read | Nagraranggo ng plan para sa biyahe: bansa, araw, data, hotspot, price cap. Kung maraming bansa, ang plan lang na sumasakop sa lahat. |
+| `get_esim_plan` | read | Buong detalye ng isang plan: coverage at network bawat bansa, APN, throttling, kailangan ng travel date. |
+| `check_device` | read | Kung nasa listahan ng compatible sa eSIM ang telepono, tablet o relo, mula sa maluwag na pangalan gaya ng "galaxy s21+". |
+| `find_top_ups` | read | Usage ng eSIM at ang mga top-up na puwede nito, naka-filter at pinakamura muna. |
+| `check_usage` | read | Data usage ng hanggang 10 eSIM sa iisang tawag. |
+| `diagnose_esim` | read | Detalye ng eSIM, kamakailang event, usage at package history sa iisang tawag, para sa support question. |
+| `search_docs` | none | Naghahanap sa docs na ito at ibinabalik ang tumutugmang seksyon na may link. Hindi kailangan ng token. |
+
+### Mga API tool [#api-tools]
+
+Sa talahanayan, ang "naniningil sa iyong balance" ay nangangahulugang `roamify:order`, ang "hindi na mababawi" sa revoke ay `roamify:destructive`, at ang bawat ibang write ay kailangan ng `roamify:manage`.
+
+**Health at catalog**
+
+| Tool | Tawag sa API | Tala |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | pampubliko |
+| `get_esim_countries` | `GET /api/esim/countries` | pampubliko |
+| `get_esim_packages` | `GET /api/esim/packages` | compact view bilang default; `view: full` para sa hilaw na sagot |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Mga order at eSIM**
+
+| Tool | Tawag sa API | Tala |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | naniningil sa iyong balance |
+| `create_top_up_order` | `POST /api/esim/order/topup` | naniningil sa iyong balance |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | naniningil sa iyong balance |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | hindi na mababawi |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | hindi na mababawi |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Balance, voucher at refund**
+
+| Tool | Tawag sa API | Tala |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | naniningil sa iyong balance |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | hindi na mababawi |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Insurance, rate at affiliate**
+
+| Tool | Tawag sa API | Tala |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | pampubliko |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | naniningil sa iyong balance |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | hindi na mababawi |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Mga susunod na hakbang [#next-steps]
+
+- Gamitin ang [SDK](/sdks/overview) sa code ng produkto para sa parehong 42 operation.
+- Ituro ang assistant sa [Magbenta ng eSIM sa iyong app](/guides/sell-esims-in-your-app) para sa order-then-apply flow.

@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Roamify Go modülünü kurun, bir istemci oluşturun, eSIM siparişi verin, adlandırılmış hataları eşleştirin ve webhook imzalarını doğrulayın. Go 1.21+, yalnızca standart kitaplık."
+---
+
+Roamify partner API için Go istemcisi. Go 1.21 veya üzeri, standart kitaplık dışında bağımlılık yok. Eşzamanlı kullanıma uygun: bir istemci oluşturun ve paylaşın. Modül: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Kaynak: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+Kaynaklar ve yöntemler PascalCase'tir (`client.Esims.ListPackages`). Tam yöntem listesi [SDK genel bakışındadır](/sdks/overview#calls). Modül roamify-sdks'in bir alt klasöründe durur, bu yüzden sürümleri `sdks/go/vX.Y.Z` olarak etiketlenir.
+
+## Kurulum [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## İstemci [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+Her çağrının ilk argümanı bir `context.Context`'tir. Sorgu parametreleri `*EsimsListPackagesParams` tarzında tek bir struct'tır; nil alan gönderilmez. Birini ayarlamak için `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` ve `roamify.PtrBool` kullanın. Çağrı seçenekleri en sonda gelir: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Hızlı başlangıç [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+Bkz. [Uygulamanızda eSIM satın](/guides/sell-esims-in-your-app).
+
+## Hatalar [#errors]
+
+Başarısız çağrılar `*roamify.Error` döndürür. Go'da alt sınıf yoktur: `errors.Is` ve adlandırılmış bir hata ile test edin (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). Zaman aşımı ayrıca `ErrConnection` ile de eşleşir. Bkz. [SDK hataları](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, voucherID)
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhook'lar [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+JSON'u ayrıştırmadan önce ham baytları doğrulayın. Bkz. [Webhook doğrulama](/webhooks/verification).

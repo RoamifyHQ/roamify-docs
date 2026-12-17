@@ -1,0 +1,90 @@
+---
+title: "SDK Python"
+sidebarTitle: "Python"
+description: "Instalați pachetul roamify, construiți un client Roamify, plasați o comandă eSIM, tratați erori denumite și verificați semnăturile webhook în Python 3.9+."
+---
+
+Client oficial pentru Roamify partner API. Python 3.9+, tipizat (modele pydantic v2), construit pe urllib3. Pachet: [`roamify`](https://pypi.org/project/roamify/). Sursă: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+Numele metodelor și interogărilor sunt snake_case (`list_packages`, `country_code=` este trimis ca `countryCode`). Dicționarele din corpul cererii păstrează numele de câmp ale API-ului (`packageId`, `referenceId`). Lista completă de metode este în [prezentarea generală SDK](/sdks/overview#calls).
+
+## Instalare [#install]
+
+```bash
+pip install roamify
+```
+
+## Client [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` este și un manager de context (`with Roamify() as roamify:`) care eliberează pool-ul de conexiuni. Fiecare metodă ia `timeout=` ca ultim cuvânt cheie.
+
+## Start rapid [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` comandă și îndeplinește într-un apel (fără `esims.provision`). Dați un timeout generos. Consultați [Cum vindeți eSIM-uri în aplicația dvs.](/guides/sell-esims-in-your-app).
+
+## Erori [#errors]
+
+Eșecurile aruncă `RoamifyError` (`status`, `message`, `code`, `body`, `headers`). Subclase denumite: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. Consultați [Erori SDK](/sdks/overview#errors).
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get(voucher_id)
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Webhookuri [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+Verificați corpul brut înainte de a parsa JSON. Consultați [Verificarea webhookurilor](/webhooks/verification).

@@ -1,0 +1,178 @@
+---
+title: "MCP serveris"
+sidebarTitle: "MCP"
+description: "Pievienojiet Claude, Cursor vai VS Code Roamify MCP serverim: OAuth vai Bearer marķieris, tvērumi, apstiprinājums un 49 rīki partnera API."
+---
+
+[Model Context Protocol](https://modelcontextprotocol.io) serveris Roamify partnera API. Tas ļauj AI palīgiem, piemēram, Claude, Cursor un VS Code, pārlūkot eSIM paketes, veikt un pārvaldīt pasūtījumus, pārbaudīt lietojumu, meklēt valūtu kursus un apstrādāt vaučerus, atmaksas un ceļojumu apdrošināšanu, izmantojot jūsu piekļuves marķieri.
+
+Mitinātais serveris ir **`https://mcp.roamify.io/mcp`**. Tas izmanto Streamable HTTP transportu un nesaglabā sesijas stāvokli. Avots: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Tas nav [docs MCP](/api-reference#use-the-docs-from-your-ai-tools) vietnē `https://docs.getroamify.com/api/mcp/`. Docs MCP tikai meklē un lasa šīs lapas. Šīs lapas serveris **izsauc Roamify API** jūsu vārdā.
+
+<Callout type="warn">
+Pasūtījumu, vaučeru un apdrošināšanas rīki iekasē no partnera bilances. Vispirms savienojieties ar izstrādes marķieri (`https://mcp.roamify.io/mcp/dev` vai izvēlieties Izstrādi pieteikšanās lapā).
+</Callout>
+
+## 1. Savienojums [#1-connect]
+
+Nokopējiet piekļuves marķieri no **API Keys** [Partner Portal](https://partner.getroamify.com/sign-in). Partner Portal to sauc par API Key.
+
+### Claude (claude.ai un Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Atveriet **Settings**, **Connectors**, **Add custom connector** un ielīmējiet `https://mcp.roamify.io/mcp`. Claude atver Roamify pieteikšanās lapu, kur ielīmējat marķieri, izvēlaties Produkciju vai Izstrādi un atzīmējat, ko Claude drīkst darīt.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Pēc tam palaidiet `/mcp` Claude Code un piesakieties, kad tas prasa.
+
+### Cursor, VS Code un citi klienti ar OAuth [#cursor-vs-code-and-other-clients-with-oauth]
+
+Pievienojiet `https://mcp.roamify.io/mcp` kā HTTP MCP serveri. Klients atver to pašu pieteikšanās lapu.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Klienti bez OAuth, skripti un CI [#clients-without-oauth-scripts-and-ci]
+
+Sūtiet marķieri galvenē un izlaidiet pieteikšanos:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Ar galvenes marķieri izvēlieties Izstrādi ar `https://mcp.roamify.io/mcp/dev`, galveni `X-Roamify-Environment: development` vai `?environment=development`. Ierobežojiet, ko klients drīkst darīt, ar `X-Roamify-Scopes: roamify:read roamify:order` (visi tvērumi, ja atstāts tukšs).
+
+## Kā darbojas pieteikšanās [#how-sign-in-works]
+
+Serveris ir savs OAuth 2.1 autorizācijas serveris. Klienti reģistrējas paši, tad sūta jūs uz `/authorize`. Tajā lapā ielīmējat Roamify marķieri, izvēlaties vidi un atzīmējat tvērumus. Serveris pārbauda marķieri pret `GET /api/balance`, pirms kaut ko izsniedz.
+
+Pēc tam klients saņem savus piekļuves un atsvaidzināšanas marķierus, nevis jūsu Roamify marķieri. Jūsu Roamify marķieris tiek glabāts šifrēts kopā ar grantu. Atsauciet grantu, izrakstoties klientā, vai rotējiet API atslēgu Partner Portal.
+
+Ar galvenes marķieri serveris to katram izsaukumam nodod Roamify API un neko nesaglabā.
+
+## Tvērumi [#scopes]
+
+| Tvērums | Ko atļauj |
+| --- | --- |
+| `roamify:read` | Meklēt paketes, pasūtījumus, eSIM, lietojumu, bilanci, vaučerus, atmaksas, apdrošināšanu un valūtu kursus. Vienmēr ieslēgts. |
+| `roamify:order` | Veikt eSIM, tūlītējus, papildināšanas, vaučeru un apdrošināšanas pasūtījumus. Tie iekasē no Roamify bilances. |
+| `roamify:manage` | Piemērot eSIM un apdrošināšanas profilus, izveidot instalācijas saites, sūtīt instalācijas SMS un izveidot vai atcelt atmaksas pieprasījumus. |
+| `roamify:destructive` | Atsaukt vaučerus. To nevar atsaukt atpakaļ. |
+
+Rīki ārpus piešķirtajiem tvērumiem ir slēpti no klienta.
+
+## Drošība [#safety]
+
+- **Apstiprinājums izsaukuma brīdī.** Katrs rīks ārpus `roamify:read` ņem `confirm` karogu. Bez `confirm: true` serveris neko nemaina un atgriež kopsavilkumu palīgam parādīt jums.
+- **Nav dubultu pasūtījumu.** Pasūtījumu rīkiem vajag `referenceId`. Roamify noraida atkārtotu `referenceId` ar `409 Conflict`. Rīka apraksts palīgam saka uzmeklēt pasūtījumu, nevis mēģināt ar jaunu ID. Skatiet [Atkārtoti mēģinājumi un idempotence](/guides/retries-and-idempotency).
+- **Bilances pārbaude.** Pasūtījumu kopsavilkumi rāda pašreizējo bilanci un eSIM un papildināšanas pasūtījumiem — vai tā sedz aplēsto summu.
+
+## Rīki [#tools]
+
+49 rīki: viens katrai operācijai [API atsaucē](/api-reference) plus septiņi, kas apvieno izsaukumus. API rīku ievades, apraksti un dokumentu saites nāk no OpenAPI specifikācijas.
+
+Rezultāti paliek zem 60 000 rakstzīmēm. Lielāku saīsina, apgriežot garākos sarakstus, nekad negriežot JSON, un `_truncated` piezīme saka, kas palika ārā.
+
+### Apvienotie rīki [#combined-tools]
+
+Tos ieteicams izmantot produktu jautājumiem. `search_docs` darbojas bez marķiera.
+
+| Rīks | Tvērums | Ko dara |
+| --- | --- | --- |
+| `find_esim_plans` | read | Sarindo plānus ceļojumam: valstis, dienas, dati, hotspot, cenas griesti. Ar vairākām valstīm — tikai plāni, kas tās visas sedz. |
+| `get_esim_plan` | read | Viena plāna pilnas detaļas: pārklājums un tīkli pa valstīm, APN, ierobežošana, ceļojuma datuma prasība. |
+| `check_device` | read | Vai tālrunis, planšete vai pulkstenis ir eSIM saderīgo sarakstā, pēc brīvi rakstīta nosaukuma, piemēram, „galaxy s21+“. |
+| `find_top_ups` | read | eSIM lietojums un papildinājumi, ko tā var ņemt, filtrēti un lētākie vispirms. |
+| `check_usage` | read | Datu lietojums līdz 10 eSIM vienā izsaukumā. |
+| `diagnose_esim` | read | eSIM detaļas, nesenie notikumi, lietojums un pakešu vēsture vienā izsaukumā atbalsta jautājumiem. |
+| `search_docs` | none | Meklē šos dokumentus un atgriež atbilstošas sadaļas ar saitēm. Marķieris nav vajadzīgs. |
+
+### API rīki [#api-tools]
+
+Tabulās „iekasē no bilances“ nozīmē `roamify:order`, atsaukšanas „nevar atsaukt atpakaļ“ — `roamify:destructive`, un katram citam rakstīšanas izsaukumam vajag `roamify:manage`.
+
+**Stāvoklis un katalogs**
+
+| Rīks | API izsaukums | Piezīmes |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | publisks |
+| `get_esim_countries` | `GET /api/esim/countries` | publisks |
+| `get_esim_packages` | `GET /api/esim/packages` | pēc noklusējuma kompakts skats; `view: full` neapstrādātai atbildei |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Pasūtījumi un eSIM**
+
+| Rīks | API izsaukums | Piezīmes |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | iekasē no bilances |
+| `create_top_up_order` | `POST /api/esim/order/topup` | iekasē no bilances |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | iekasē no bilances |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | nevar atsaukt atpakaļ |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | nevar atsaukt atpakaļ |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Bilance, vaučeri un atmaksas**
+
+| Rīks | API izsaukums | Piezīmes |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | iekasē no bilances |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | nevar atsaukt atpakaļ |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Apdrošināšana, kursi un affiliate**
+
+| Rīks | API izsaukums | Piezīmes |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | publisks |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | iekasē no bilances |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | nevar atsaukt atpakaļ |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Nākamie soļi [#next-steps]
+
+- Izmantojiet [SDK](/sdks/overview) produkta kodā tām pašām 42 operācijām.
+- Norādiet palīgam [eSIM pārdošana jūsu lietotnē](/guides/sell-esims-in-your-app) pasūtīt-tad-piemērot plūsmai.

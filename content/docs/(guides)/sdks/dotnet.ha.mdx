@@ -1,0 +1,97 @@
+---
+title: "SDK na .NET"
+sidebarTitle: ".NET"
+description: "Shigar da fakitin NuGet Roamify, ƙirƙiri RoamifyClient, yi oda eSIM, kama keɓancewa masu suna, kuma tabbatar da sa hannun webhook a net8.0."
+---
+
+Laburorin abokin ciniki na Roamify partner API. Fakitin NuGet [`Roamify`](https://www.nuget.org/packages/Roamify), sararin suna `Roamify` (samfurori a `Roamify.Model`), manufa `net8.0`. Tushen: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). Ƙirƙiri abokin ciniki ɗaya kuma sake amfani da shi; yana da tsaro ga zaren.
+
+Albarkatu halayen PascalCase ne; hanyoyi PascalCase ne da `Async` (`roamify.Esims.ListPackagesAsync`). Cikakken jerin hanyoyi yana a [bayanin gabaɗaya na SDK](/sdks/overview#calls).
+
+## Shigarwa [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## Abokin ciniki [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+Zubar da abokin ciniki yana zubar da `HttpClient` da ya ƙirƙira. Handler ko `HttpClient` da kuka wuce ba a zubar da shi. Siffar hanya ita ce hujja ta farko; siffofin tambaya abu ɗaya ne (`new EsimsListPackagesQuery { CountryCode = "JP" }`); halayen da ba a saita ba ba a aika. Zaɓuɓɓukan kira suna zuwa a ƙarshe.
+
+## Fara da sauri [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+Duba [Sayar da eSIMs a manhajarku](/guides/sell-esims-in-your-app).
+
+## Kurakurai [#errors]
+
+Gazawar tana jefa `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`). Ƙananan azuzuwa masu suna: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Soke da `CancellationToken` naku har yanzu yana jefa `OperationCanceledException`. Duba [kurakuran SDK](/sdks/overview#errors).
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhooks [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+Karanta jiki ɗanyen kafin rarraba JSON. Duba [Tabbatar da webhooks](/webhooks/verification).
