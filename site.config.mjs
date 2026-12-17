@@ -9,11 +9,17 @@ export const site = {
     url: 'https://docs.getroamify.com',
     description:
         'Roamify is a REST API for buying, activating and managing travel eSIMs, plus travel insurance, ' +
-        'webhooks, affiliate links and exchange rates. Built for travel apps, OTAs, eSIM resellers and partner platforms.',
+        'webhooks, affiliate links and exchange rates. Official SDKs cover eight languages, and an MCP server lets AI ' +
+        'assistants call the API. Built for travel apps, OTAs, eSIM resellers and partner platforms.',
     longDescription:
         'Roamify offers a REST API for travel companies that want to sell mobile data abroad. Partners can browse eSIM ' +
         'packages for 200+ countries, place orders, activate eSIMs, top up data, send refund requests, redeem vouchers, ' +
-        'issue travel insurance policies, receive signed webhooks and convert prices with live exchange rates.',
+        'issue travel insurance policies, receive signed webhooks and convert prices with live exchange rates. Official ' +
+        'SDKs cover TypeScript, Python, Go, PHP, Java, .NET, Dart and Ruby. An MCP server at mcp.roamify.io lets AI ' +
+        'assistants call the same API with your access token.',
+    sdksRepo: 'https://github.com/RoamifyHQ/roamify-sdks',
+    mcp: 'https://mcp.roamify.io',
+    mcpRepo: 'https://github.com/RoamifyHQ/roamify-mcp',
     logo: 'https://docs.getroamify.com/logo.webp',
     language: 'en',
     organization: {
@@ -28,6 +34,8 @@ export const site = {
     sameAs: [
         'https://twitter.com/RoamifyHQ',
         'https://github.com/RoamifyHQ/roamify-docs',
+        'https://github.com/RoamifyHQ/roamify-sdks',
+        'https://github.com/RoamifyHQ/roamify-mcp',
     ],
     postman: 'https://www.postman.com/roamifyhq/roamify-developers/overview',
     apidog: 'https://roamify.apidog.io/',
@@ -48,12 +56,16 @@ export const keyFacts = [
     'Webhook requests carry an HMAC-SHA256 signature in the X-Roamify-Signature header; endpoints must be HTTPS and answer 200 OK within 3 seconds.',
     `Partners sign up and get API keys at ${site.partnerPortal}.`,
     'Errors are documented by HTTP status and module in the API Errors reference; the docs also publish a changelog, an FAQ and an OpenAPI description.',
+    `Official SDKs for TypeScript, Python, Go, PHP, Java, .NET, Dart and Ruby live in ${site.sdksRepo}; they share version 0.2.0 and cover the same 42 operations.`,
+    `The Roamify MCP server at ${site.mcp}/mcp lets AI assistants call the partner API with your access token; the docs also run a read-only MCP server at ${site.url}/api/mcp/.`,
 ]
 
 // Top-level sections of the docs in llms.txt order. `dir` is the folder under content/docs,
 // or null for the top-level pages listed in `pages`.
 export const sections = [
     { title: 'Getting started', dir: null, pages: ['index', 'authentication', 'about', 'health'] },
+    { title: 'SDKs', dir: 'sdks' },
+    { title: 'MCP', dir: null, pages: ['mcp'] },
     { title: 'Guides', dir: 'guides' },
     { title: 'eSIMs', dir: 'esims' },
     { title: 'Insurance', dir: 'insurance' },
@@ -66,7 +78,7 @@ export const sections = [
 
 // Pages linked as .md files in the footer ("Files for AI agents"), next to llms.txt, llms-full.txt, ai.txt
 // and openapi.json. Routes, as in content/docs (empty string is the home page).
-export const footerMarkdownPages = ['', 'authentication', 'guides/sell-esims-in-your-app', 'esims/overview', 'errors', 'faq', 'changelog']
+export const footerMarkdownPages = ['', 'authentication', 'sdks/overview', 'mcp', 'guides/sell-esims-in-your-app', 'esims/overview', 'errors', 'faq', 'changelog']
 
 // Crawler policy. Everything is allowed: the docs are public and MIT-licensed, and the goal is
 // to be found, cited and learned by as many AI systems as possible. Names are matched
