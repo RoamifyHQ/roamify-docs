@@ -1,0 +1,83 @@
+---
+title: "Ruby SDK"
+sidebarTitle: "Ruby"
+description: "roamify gem をインストールし、Roamify::Client を構築し、eSIM を注文し、名前付きエラーを捕捉し、Ruby 3.0+ で Webhook の署名を検証します。"
+---
+
+Roamify パートナー API の Ruby クライアントです。Ruby 3.0 以降、ランタイム依存なし（リクエストは `Net::HTTP` 経由）。Gem: [`roamify`](https://rubygems.org/gems/roamify)。ソース: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby)。
+
+エントリーポイントは `Roamify::Client` です（Ruby では `Roamify` がすでにモジュール名です）。メソッド名とクエリ名は snake_case です（`list_packages`、`country_code:` は `countryCode` として送信されます）。リクエスト本文のハッシュは API のフィールド名を保持するか、生成されたモデルを渡せます。メソッドの一覧は [SDK の概要](/sdks/overview#calls)にあります。
+
+## インストール [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+または `gem install roamify`。
+
+```ruby
+require "roamify"
+```
+
+## クライアント [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+`api_key:` がない場合、クライアントは `ROAMIFY_API_KEY` を読み取り、未設定なら `ArgumentError` を送出します。パスパラメータは第 1 位置引数です。クエリパラメータは snake_case のキーワード引数です。API 本来の名前も受け付けます。呼び出しごとのオプション: `request_options: { timeout: 120 }`。モデルの属性は snake_case（`package_id`）です。`to_hash` は API の JSON を返します。
+
+## クイックスタート [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+esims = client.esims.provision(referenceId: "my-order-1001").data
+usage = client.esims.get_usage(iccid: esims.first["iccid"])
+puts order.data.id, usage.data.remaining_data
+```
+
+[アプリで eSIM を販売する](/guides/sell-esims-in-your-app)を参照してください。
+
+## エラー [#errors]
+
+失敗した呼び出しは `Roamify::Error`（`status`、`message`、`code`、`body`、`headers`）を送出します。名前付きサブクラス: `Roamify::BadRequestError`、`Roamify::AuthenticationError`、`Roamify::PermissionDeniedError`、`Roamify::NotFoundError`、`Roamify::ConflictError`、`Roamify::UnprocessableEntityError`、`Roamify::RateLimitError`、`Roamify::InternalServerError`、`Roamify::APIConnectionError`、`Roamify::APITimeoutError`。無効な引数は、リクエストを送る前に `ArgumentError` を送出します。[SDK のエラー](/sdks/overview#errors)を参照してください。
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhook [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+解析する前に生の本文を検証してください。[Webhook の検証](/webhooks/verification)を参照してください。

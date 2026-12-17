@@ -1,0 +1,97 @@
+---
+title: ".NET SDK"
+sidebarTitle: ".NET"
+description: "Instalirajte NuGet paket Roamify, napravite RoamifyClient, naručite eSIM, uhvatite imenovane izuzetke i verifikujte potpise webhookova na net8.0."
+---
+
+Klijentska biblioteka za Roamify partnerski API. NuGet paket [`Roamify`](https://www.nuget.org/packages/Roamify), namespace `Roamify` (modeli u `Roamify.Model`), cilj `net8.0`. Izvor: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). Napravite jednog klijenta i ponovo ga koristite; thread-safe je.
+
+Resursi su PascalCase svojstva; metode su PascalCase s `Async` (`roamify.Esims.ListPackagesAsync`). Cjelovit spisak metoda je na [pregledu SDK-ova](/sdks/overview#calls).
+
+## Instalacija [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## Klijent [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+Dispose klijenta oslobađa `HttpClient` koji je napravio. Handler ili `HttpClient` koji predajete se ne dispose-uje. Parametar putanje je prvi argument; parametri upita su jedan objekt (`new EsimsListPackagesQuery { CountryCode = "JP" }`); nespostavljena svojstva se ne šalju. Opcije po pozivu dolaze na kraju.
+
+## Brzi početak [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+Pogledajte [Prodaja eSIM-ova u vašoj aplikaciji](/guides/sell-esims-in-your-app).
+
+## Greške [#errors]
+
+Neuspjeh baca `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`). Imenovane podklase: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Otkazivanje vlastitim `CancellationToken` i dalje baca `OperationCanceledException`. Pogledajte [Greške SDK-a](/sdks/overview#errors).
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhookovi [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+Pročitajte sirovo tijelo prije bilo kakvog parsiranja JSON-a. Pogledajte [Verifikaciju webhookova](/webhooks/verification).

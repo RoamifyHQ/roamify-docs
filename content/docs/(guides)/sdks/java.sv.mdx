@@ -1,0 +1,102 @@
+---
+title: "Java-SDK"
+sidebarTitle: "Java"
+description: "Bygg com.getroamify:roamify-sdk, skapa en Roamify-klient, lägg en eSIM-beställning, fånga namngivna undantag och verifiera webhook-signaturer i Java 11+."
+---
+
+Officiell Java-klient för Roamify partner-API. Java 11+, `java.net.http` och Jackson, paketet `com.getroamify.sdk`. Artefakt: `com.getroamify:roamify-sdk`. Källa: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java). Klienten är trådsäker; dela en instans.
+
+Metodnamn är camelCase (`roamify.esims().listPackages`). Query-parametrar är ett litet parameterobjekt per anrop (`EsimsListPackagesParams`). Den fullständiga metodlistan finns i [SDK-översikten](/sdks/overview#calls).
+
+<Callout type="warn">
+Artefakten finns inte på Maven Central ännu. Tills den gör det, bygg den från [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) och installera den i ditt lokala Maven-repo.
+</Callout>
+
+## Installera [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## Klient [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+En sökvägsparameter är det första argumentet. En request-body är en genererad modell eller en `Map`. `RequestOptions` kommer sist (`new RequestOptions().timeout(Duration.ofSeconds(120))`).
+
+## Snabbstart [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+Se [Så säljer du eSIM i din app](/guides/sell-esims-in-your-app).
+
+## Fel [#errors]
+
+Misslyckanden kastar `com.getroamify.sdk.RoamifyException`. Läs `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` och `getHeaders()`. Namngivna underklasser: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Se [SDK-fel](/sdks/overview#errors).
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+Ogiltiga argument kastar `IllegalArgumentException`.
+
+## Webhooks [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` kan vara en `String` eller `byte[]`. Verifiera den innan du avkodar JSON. Se [Verifiering av webhooks](/webhooks/verification).

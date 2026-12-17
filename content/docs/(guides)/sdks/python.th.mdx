@@ -1,0 +1,90 @@
+---
+title: "SDK Python"
+sidebarTitle: "Python"
+description: "ติดตั้งแพ็กเกจ roamify สร้างไคลเอนต์ Roamify สั่งซื้อ eSIM จัดการข้อผิดพลาดตามชื่อ และตรวจสอบลายเซ็น webhook ใน Python 3.9+"
+---
+
+ไคลเอนต์อย่างเป็นทางการสำหรับ Roamify partner API Python 3.9+ มีชนิด (โมเดล pydantic v2) สร้างบน urllib3 แพ็กเกจ: [`roamify`](https://pypi.org/project/roamify/) ซอร์ส: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+ชื่อเมธอดและ query เป็น snake_case (`list_packages`, `country_code=` ส่งเป็น `countryCode`) dict ของ request body คงชื่อฟิลด์ของ API (`packageId`, `referenceId`) รายการเมธอดเต็มอยู่บน [ภาพรวม SDK](/sdks/overview#calls)
+
+## ติดตั้ง [#install]
+
+```bash
+pip install roamify
+```
+
+## ไคลเอนต์ [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` เป็น context manager ได้ด้วย (`with Roamify() as roamify:`) และจะปล่อย connection pool ทุกเมธอดรับ `timeout=` เป็นคีย์เวิร์ดสุดท้าย
+
+## เริ่มต้นอย่างรวดเร็ว [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` สั่งและส่งมอบในครั้งเดียว (ไม่ต้อง `esims.provision`) ตั้ง timeout ให้กว้าง ดู [ขาย eSIM ในแอปของคุณ](/guides/sell-esims-in-your-app)
+
+## ข้อผิดพลาด [#errors]
+
+ความล้มเหลวโยน `RoamifyError` (`status`, `message`, `code`, `body`, `headers`) subclass ตามชื่อ: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError` ดู [ข้อผิดพลาด SDK](/sdks/overview#errors)
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get("voucher-id")
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Webhook [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+ตรวจสอบเนื้อหาดิบก่อนถอด JSON ดู [การตรวจสอบ webhook](/webhooks/verification)

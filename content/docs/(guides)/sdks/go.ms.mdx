@@ -1,0 +1,91 @@
+---
+title: "SDK Go"
+sidebarTitle: "Go"
+description: "Pasang modul Go Roamify, bina klien, buat pesanan eSIM, padankan ralat bernama dan sahkan tandatangan webhook. Go 1.21+, pustaka piawai sahaja."
+---
+
+Klien Go untuk Roamify partner API. Go 1.21 atau lebih baharu, tiada kebergantungan di luar pustaka piawai. Selamat untuk penggunaan serentak: buat satu klien dan kongsikannya. Modul: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Sumber: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+Resource dan kaedah memakai PascalCase (`client.Esims.ListPackages`). Senarai kaedah penuh ada pada [Gambaran keseluruhan SDK](/sdks/overview#calls). Modul berada dalam subfolder roamify-sdks, jadi keluaran ditanda `sdks/go/vX.Y.Z`.
+
+## Pasang [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## Klien [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+Hujah pertama setiap panggilan ialah `context.Context`. Parameter query ialah satu struct bergaya `*EsimsListPackagesParams`; medan nil tidak dihantar. Gunakan `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64`, dan `roamify.PtrBool` untuk menetapkan satu. Pilihan setiap panggilan di hujung: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Mula pantas [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+Lihat [Jual eSIM dalam aplikasi anda](/guides/sell-esims-in-your-app).
+
+## Ralat [#errors]
+
+Panggilan gagal memulangkan `*roamify.Error`. Go tiada subkelas: uji dengan `errors.Is` dan ralat bernama (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). Tamat masa juga sepadan `ErrConnection`. Lihat [Ralat SDK](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhook [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+Sahkan bait mentah sebelum menghurai JSON. Lihat [Pengesahan webhook](/webhooks/verification).

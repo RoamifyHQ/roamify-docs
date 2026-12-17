@@ -1,0 +1,90 @@
+---
+title: "Python SDK"
+sidebarTitle: "Python"
+description: "安装 roamify 软件包，构造 Roamify 客户端，下 eSIM 订单，处理具名错误，并在 Python 3.9+ 中验证 Webhook 签名。"
+---
+
+Roamify 合作伙伴 API 的官方客户端。Python 3.9+，带类型（pydantic v2 模型），基于 urllib3。软件包：[`roamify`](https://pypi.org/project/roamify/)。源代码：[sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python)。
+
+方法和查询名称使用 snake_case（`list_packages`，`country_code=` 会作为 `countryCode` 发送）。请求体 dict 保留 API 的字段名（`packageId`、`referenceId`）。完整方法列表见 [SDK 概述](/sdks/overview#calls)。
+
+## 安装 [#install]
+
+```bash
+pip install roamify
+```
+
+## 客户端 [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` 也是上下文管理器（`with Roamify() as roamify:`），会释放其连接池。每个方法都将 `timeout=` 作为最后一个关键字参数。
+
+## 快速入门 [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` 一次调用即可下单并履约（无需 `esims.provision`）。请为其设置较充裕的超时。参见[在您的应用中销售 eSIM](/guides/sell-esims-in-your-app)。
+
+## 错误 [#errors]
+
+失败会抛出 `RoamifyError`（`status`、`message`、`code`、`body`、`headers`）。具名子类：`BadRequestError`、`AuthenticationError`、`PermissionDeniedError`、`NotFoundError`、`ConflictError`、`UnprocessableEntityError`、`RateLimitError`、`InternalServerError`、`APIConnectionError`、`APITimeoutError`。参见 [SDK 错误](/sdks/overview#errors)。
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get("voucher-id")
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Webhook [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+请在解析 JSON 之前验证原始正文。参见 [Webhook 验证](/webhooks/verification)。

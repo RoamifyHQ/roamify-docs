@@ -1,0 +1,102 @@
+---
+title: "SDK مربوط به Java"
+sidebarTitle: "Java"
+description: "com.getroamify:roamify-sdk را بسازید، یک کلاینت Roamify بسازید، سفارش eSIM ثبت کنید، استثناهای نام‌دار را بگیرید و امضاهای webhook را در Java 11+ تأیید کنید."
+---
+
+کلاینت رسمی Java برای API شریک Roamify. Java 11+، `java.net.http` و Jackson، بسته `com.getroamify.sdk`. آرتیفکت: `com.getroamify:roamify-sdk`. منبع: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java). کلاینت thread-safe است؛ یک نمونه را به اشتراک بگذارید.
+
+نام متدها camelCase است (`roamify.esims().listPackages`). پارامترهای کوئری یک شیء پارامتر کوچک در هر فراخوانی هستند (`EsimsListPackagesParams`). فهرست کامل متدها در [نمای کلی SDK](/sdks/overview#calls) است.
+
+<Callout type="warn">
+آرتیفکت هنوز در Maven Central نیست. تا آن زمان آن را از [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) بسازید و در مخزن محلی Maven نصب کنید.
+</Callout>
+
+## نصب [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## کلاینت [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+پارامتر مسیر اولین آرگومان است. بدنه درخواست یک مدل تولیدشده یا یک `Map` است. `RequestOptions` آخر می‌آید (`new RequestOptions().timeout(Duration.ofSeconds(120))`).
+
+## شروع سریع [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+[فروش eSIM در اپلیکیشن شما](/guides/sell-esims-in-your-app) را ببینید.
+
+## خطاها [#errors]
+
+شکست‌ها `com.getroamify.sdk.RoamifyException` پرتاب می‌کنند. `getStatus()`، `getMessage()`، `getErrorCode()`، `getBody()` و `getHeaders()` را بخوانید. زیرکلاس‌های نام‌دار: `BadRequestException`، `AuthenticationException`، `PermissionDeniedException`، `NotFoundException`، `ConflictException`، `UnprocessableEntityException`، `RateLimitException`، `InternalServerException`، `ApiConnectionException`، `ApiTimeoutException`. [خطاهای SDK](/sdks/overview#errors) را ببینید.
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+آرگومان‌های نامعتبر `IllegalArgumentException` پرتاب می‌کنند.
+
+## Webhookها [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` می‌تواند `String` یا `byte[]` باشد. قبل از decode کردن JSON آن را تأیید کنید. [تأیید webhook](/webhooks/verification) را ببینید.

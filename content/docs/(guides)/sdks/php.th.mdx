@@ -1,0 +1,91 @@
+---
+title: "SDK PHP"
+sidebarTitle: "PHP"
+description: "ติดตั้ง roamify/sdk ด้วย Composer สร้างไคลเอนต์ Roamify สั่งซื้อ eSIM จับ exception ตามชื่อ และตรวจสอบลายเซ็น webhook ใน PHP 8.1+"
+---
+
+ไคลเอนต์ PHP อย่างเป็นทางการสำหรับ Roamify partner API PHP 8.1+, Guzzle 7, namespace `Roamify` แพ็กเกจ: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk) แพ็กเกจเผยแพร่จากรีโปแยก [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); เปิด issue ที่ [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) ซอร์ส: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+ชื่อเมธอดเป็น camelCase (`$roamify->esims->listPackages`) รายการเต็มอยู่บน [ภาพรวม SDK](/sdks/overview#calls)
+
+## ติดตั้ง [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## ไคลเอนต์ [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+พารามิเตอร์ path เป็นอาร์กิวเมนต์แรก พารามิเตอร์ query เป็นอาร์เรย์เดียวตามชื่อของ API และเนื้อหาคำขอเป็นโมเดลที่สร้างให้หรืออาร์เรย์ธรรมดา ตัวเลือกต่อการเรียก (`['timeout' => 120]`) อยู่ท้าย
+
+## เริ่มต้นอย่างรวดเร็ว [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+ดู [ขาย eSIM ในแอปของคุณ](/guides/sell-esims-in-your-app)
+
+## ข้อผิดพลาด [#errors]
+
+ความล้มเหลวโยน `Roamify\RoamifyException` อ่าน `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` และ `getHeaders()` subclass ตามชื่อ: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException` ดู [ข้อผิดพลาด SDK](/sdks/overview#errors)
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+อาร์กิวเมนต์ที่ไม่ถูกต้อง (คีย์หาย ตัวเลือกที่ไม่รู้จัก) โยน `InvalidArgumentException`
+
+## Webhook [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+ตรวจสอบเนื้อหาดิบก่อนถอดรหัส ดู [การตรวจสอบ webhook](/webhooks/verification)

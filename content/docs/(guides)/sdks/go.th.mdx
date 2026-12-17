@@ -1,0 +1,91 @@
+---
+title: "SDK Go"
+sidebarTitle: "Go"
+description: "ติดตั้งโมดูล Go ของ Roamify สร้างไคลเอนต์ สั่งซื้อ eSIM จับคู่ข้อผิดพลาดตามชื่อ และตรวจสอบลายเซ็น webhook Go 1.21+ ใช้เฉพาะไลบรารีมาตรฐาน"
+---
+
+ไคลเอนต์ Go สำหรับ Roamify partner API Go 1.21 ขึ้นไป ไม่มี dependency นอกไลบรารีมาตรฐาน ใช้พร้อมกันได้อย่างปลอดภัย: สร้างไคลเอนต์หนึ่งตัวแล้วแชร์ โมดูล: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go) ซอร์ส: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+resource และเมธอดเป็น PascalCase (`client.Esims.ListPackages`) รายการเมธอดเต็มอยู่บน [ภาพรวม SDK](/sdks/overview#calls) โมดูลอยู่ในโฟลเดอร์ย่อยของ roamify-sdks จึงแท็กรุ่นเป็น `sdks/go/vX.Y.Z`
+
+## ติดตั้ง [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## ไคลเอนต์ [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+อาร์กิวเมนต์แรกของทุกการเรียกคือ `context.Context` พารามิเตอร์ query เป็น struct แบบ `*EsimsListPackagesParams`; ฟิลด์ nil จะไม่ถูกส่ง ใช้ `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` และ `roamify.PtrBool` เพื่อตั้งค่า ตัวเลือกต่อการเรียกอยู่ท้าย: `roamify.WithRequestTimeout(2*time.Minute)`
+
+## เริ่มต้นอย่างรวดเร็ว [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+ดู [ขาย eSIM ในแอปของคุณ](/guides/sell-esims-in-your-app)
+
+## ข้อผิดพลาด [#errors]
+
+การเรียกที่ล้มเหลวคืน `*roamify.Error` Go ไม่มี subclass: ทดสอบด้วย `errors.Is` และข้อผิดพลาดตามชื่อ (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...) หมดเวลาก็ตรง `ErrConnection` ด้วย ดู [ข้อผิดพลาด SDK](/sdks/overview#errors)
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhook [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+ตรวจสอบไบต์ดิบก่อนถอด JSON ดู [การตรวจสอบ webhook](/webhooks/verification)

@@ -1,0 +1,100 @@
+---
+title: "Dart SDK"
+sidebarTitle: "Dart"
+description: "Install the roamify pub package, construct a Roamify client, place an eSIM order, catch named exceptions and verify webhook signatures in Dart 3 and Flutter."
+---
+
+Client library for the Roamify partner API. pub package [`roamify`](https://pub.dev/packages/roamify), Dart 3. Runs on the Dart VM and Flutter (Android, iOS, desktop). Source: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+The generated models import `dart:io`, so this SDK does not run on the web yet. Call the API from your server, or use another language's SDK in a backend.
+</Callout>
+
+Method names are camelCase (`roamify.esims.listPackages`). Query parameters are named arguments with the API's names. The full method list is on the [SDK overview](/sdks/overview#calls). Reuse one client, and call `close()` when done.
+
+## Install
+
+```bash
+dart pub add roamify
+```
+
+Or in `pubspec.yaml`:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## Client
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+A path parameter is the first argument. A request body is a generated model or a plain `Map`. Unset (null) fields of a model are left out of the JSON, because the API rejects `null` for optional fields. Every method also takes `timeout:` for that call.
+
+## Quick start
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+See [Sell eSIMs in your app](/guides/sell-esims-in-your-app).
+
+## Errors
+
+Failures throw `RoamifyException` (`status`, `message`, `code`, `body`, `headers`). Named subclasses: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. See [SDK errors](/sdks/overview#errors).
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhooks
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+The raw body may be a `String` or the bytes. See [Webhook verification](/webhooks/verification).

@@ -1,0 +1,100 @@
+---
+title: "Dart SDK"
+sidebarTitle: "Dart"
+description: "დააინსტალირეთ roamify pub პაკეტი, ააწყვეთ Roamify კლიენტი, განათავსეთ eSIM შეკვეთა, დაიჭირეთ სახელიანი exception-ები და გადაამოწმეთ ვებჰუკის ხელმოწერები Dart 3-სა და Flutter-ში."
+---
+
+Roamify პარტნიორის API-ის კლიენტის ბიბლიოთეკა. pub პაკეტი [`roamify`](https://pub.dev/packages/roamify), Dart 3. მუშაობს Dart VM-სა და Flutter-ზე (Android, iOS, desktop). წყარო: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+გენერირებული მოდელები `dart:io`-ს იმპორტავენ, ამიტომ ეს SDK ჯერ ვებზე არ მუშაობს. API სერვერიდან მიმართეთ ან სხვა ენის SDK გამოიყენეთ ბექენდში.
+</Callout>
+
+მეთოდების სახელები camelCase-ია (`roamify.esims.listPackages`). Query პარამეტრები დასახელებული არგუმენტებია API-ის სახელებით. სრული მეთოდების სია [SDK მიმოხილვაზეა](/sdks/overview#calls). ერთი კლიენტი ხელახლა გამოიყენეთ და დასრულებისას `close()` გამოიძახეთ.
+
+## ინსტალაცია [#install]
+
+```bash
+dart pub add roamify
+```
+
+ან `pubspec.yaml`-ში:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## კლიენტი [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+ბილიკის პარამეტრი პირველი არგუმენტია. მოთხოვნის სხეული გენერირებული მოდელი ან ჩვეულებრივი `Map` არის. მოდელის დაუყენებელი (null) ველები JSON-იდან რჩება, რადგან API `null`-ს ოპციონალური ველებისთვის უარყოფს. ყოველი მეთოდი ასევე იღებს `timeout:`-ს იმ გამოძახებისთვის.
+
+## სწრაფი დაწყება [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+იხ. [როგორ გავყიდოთ eSIM-ები თქვენს აპში](/guides/sell-esims-in-your-app).
+
+## შეცდომები [#errors]
+
+ჩავარდნები `RoamifyException`-ს (`status`, `message`, `code`, `body`, `headers`) ისვრის. სახელიანი ქვეკლასები: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. იხ. [SDK-ის შეცდომები](/sdks/overview#errors).
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## ვებჰუკები [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+ნედლი სხეული შეიძლება იყოს `String` ან ბაიტები. იხ. [ვებჰუკის ვერიფიკაცია](/webhooks/verification).

@@ -1,0 +1,178 @@
+---
+title: "MCP server"
+sidebarTitle: "MCP"
+description: "Connect Claude, Cursor or VS Code to the Roamify MCP server: OAuth or a Bearer token, scopes, confirmation, and the 49 tools for the partner API."
+---
+
+A [Model Context Protocol](https://modelcontextprotocol.io) server for the Roamify partner API. It lets AI assistants such as Claude, Cursor and VS Code browse eSIM packages, place and manage orders, check usage, look up exchange rates, and handle vouchers, refunds and travel insurance, using your own access token.
+
+The hosted server is **`https://mcp.roamify.io/mcp`**. It uses the Streamable HTTP transport and keeps no session state. Source: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+This is not the [docs MCP](/api-reference#use-the-docs-from-your-ai-tools) at `https://docs.getroamify.com/api/mcp/`. The docs MCP only searches and reads these pages. The server on this page **calls the Roamify API** on your behalf.
+
+<Callout type="warn">
+Order, voucher and insurance tools charge your partner balance. Connect with a Development token first (`https://mcp.roamify.io/mcp/dev`, or pick Development on the sign-in page).
+</Callout>
+
+## 1. Connect
+
+Copy your access token from **API Keys** in the [Partner Portal](https://partner.getroamify.com/sign-in). The Partner Portal calls it an API Key.
+
+### Claude (claude.ai and Claude Desktop)
+
+Open **Settings**, **Connectors**, **Add custom connector**, and paste `https://mcp.roamify.io/mcp`. Claude opens a Roamify sign-in page where you paste your token, pick Production or Development, and choose what Claude may do.
+
+### Claude Code
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Then run `/mcp` in Claude Code and sign in when it asks.
+
+### Cursor, VS Code and other clients with OAuth
+
+Add `https://mcp.roamify.io/mcp` as an HTTP MCP server. The client opens the same sign-in page.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Clients without OAuth, scripts and CI
+
+Send your token in the header and skip the sign-in:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+With a header token, pick Development with `https://mcp.roamify.io/mcp/dev`, the `X-Roamify-Environment: development` header, or `?environment=development`. Limit what the client may do with `X-Roamify-Scopes: roamify:read roamify:order` (all scopes when left out).
+
+## How sign-in works
+
+The server is its own OAuth 2.1 authorization server. Clients register themselves, then send you to `/authorize`. On that page you paste your Roamify token, choose the environment and tick the scopes. The server checks the token against `GET /api/balance` before it issues anything.
+
+The client then gets its own access and refresh tokens, never your Roamify token. Your Roamify token is kept encrypted with the grant. Revoke the grant by signing out in the client, or rotate the API key in the Partner Portal.
+
+With a header token, the server passes it to the Roamify API for each call and stores nothing.
+
+## Scopes
+
+| Scope | What it allows |
+| --- | --- |
+| `roamify:read` | Look up packages, orders, eSIMs, usage, balance, vouchers, refunds, insurance and exchange rates. Always on. |
+| `roamify:order` | Place eSIM, instant, top-up, voucher and insurance orders. These charge your Roamify balance. |
+| `roamify:manage` | Apply eSIM and insurance profiles, create install links, send install SMS, and create or cancel refund requests. |
+| `roamify:destructive` | Revoke vouchers. This cannot be undone. |
+
+Tools outside the granted scopes are hidden from the client.
+
+## Safety
+
+- **Confirmation at call time.** Every tool outside `roamify:read` takes a `confirm` flag. Without `confirm: true` the server changes nothing and returns a summary for the assistant to show you.
+- **No double orders.** Ordering tools require a `referenceId`. Roamify rejects a repeated `referenceId` with `409 Conflict`. The tool description tells the assistant to look the order up instead of retrying with a new ID. See [Retries and idempotency](/guides/retries-and-idempotency).
+- **Balance check.** Order summaries show your current balance and, for eSIM and top-up orders, whether it covers the estimated total.
+
+## Tools
+
+49 tools: one for each operation in the [API reference](/api-reference), plus seven that combine calls. Inputs, descriptions and docs links on the API tools come from the OpenAPI spec.
+
+Results are kept under 60,000 characters. Anything larger is shortened by trimming its longest lists, never by cutting the JSON, and a `_truncated` note says what was left out.
+
+### Combined tools
+
+These are the ones to prefer for product questions. `search_docs` works without a token.
+
+| Tool | Scope | What it does |
+| --- | --- | --- |
+| `find_esim_plans` | read | Ranks plans for a trip: countries, days, data, hotspot, price cap. With several countries, only plans that cover all of them. |
+| `get_esim_plan` | read | One plan's full details: coverage and networks per country, APN, throttling, travel-date requirement. |
+| `check_device` | read | Whether a phone, tablet or watch is on the eSIM-compatible list, from a loosely written name such as "galaxy s21+". |
+| `find_top_ups` | read | An eSIM's usage and the top-ups it can take, filtered and cheapest first. |
+| `check_usage` | read | Data usage for up to 10 eSIMs in one call. |
+| `diagnose_esim` | read | eSIM details, recent events, usage and package history in one call, for support questions. |
+| `search_docs` | none | Searches these docs and returns matching sections with links. No token needed. |
+
+### API tools
+
+In the tables, "charges your balance" means `roamify:order`, "cannot be undone" on revoke means `roamify:destructive`, and every other write needs `roamify:manage`.
+
+**Health and catalog**
+
+| Tool | API call | Notes |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | public |
+| `get_esim_countries` | `GET /api/esim/countries` | public |
+| `get_esim_packages` | `GET /api/esim/packages` | compact view by default; `view: full` for the raw response |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Orders and eSIMs**
+
+| Tool | API call | Notes |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | charges your balance |
+| `create_top_up_order` | `POST /api/esim/order/topup` | charges your balance |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | charges your balance |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | cannot be undone |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | cannot be undone |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Balance, vouchers and refunds**
+
+| Tool | API call | Notes |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | charges your balance |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | cannot be undone |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Insurance, rates and affiliate**
+
+| Tool | API call | Notes |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | public |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | charges your balance |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | cannot be undone |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Next steps
+
+- Use an [SDK](/sdks/overview) in your product code for the same 42 operations.
+- Point the assistant at [Sell eSIMs in your app](/guides/sell-esims-in-your-app) for the order-then-apply flow.

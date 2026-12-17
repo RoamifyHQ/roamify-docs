@@ -1,0 +1,97 @@
+---
+title: ".NET SDK"
+sidebarTitle: ".NET"
+description: "Roamify NuGet پیکج انسٹال کریں، RoamifyClient بنائیں، eSIM آرڈر دیں، نامزد exception پکڑیں اور net8.0 پر ویب ہُک دستخط کی تصدیق کریں۔"
+---
+
+Roamify partner API کی کلائنٹ لائبریری۔ NuGet پیکج [`Roamify`](https://www.nuget.org/packages/Roamify)، نیم اسپیس `Roamify` (`Roamify.Model` میں ماڈلز)، ہدف `net8.0`۔ سورس: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet)۔ ایک کلائنٹ بنائیں اور دوبارہ استعمال کریں؛ یہ تھریڈ سیف ہے۔
+
+Resource PascalCase پراپرٹیز ہیں؛ میتھڈز `Async` کے ساتھ PascalCase (`roamify.Esims.ListPackagesAsync`)۔ پوری میتھڈ فہرست [SDK جائزہ](/sdks/overview#calls) پر ہے۔
+
+## انسٹال [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## کلائنٹ [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+کلائنٹ کو dispose کرنے سے اس کا بنایا `HttpClient` چھوٹتا ہے۔ آپ کا دیا ہینڈلر یا `HttpClient` dispose نہیں ہوتا۔ پاتھ پیرامیٹر پہلی آرگومنٹ ہے؛ کوئری پیرامیٹر ایک آبجیکٹ (`new EsimsListPackagesQuery { CountryCode = "JP" }`)؛ ان سیٹ پراپرٹی نہیں بھیجی جاتی۔ فی کال اختیارات آخر میں۔
+
+## فوری آغاز [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+دیکھیں [اپنی ایپ میں eSIMs فروخت کریں](/guides/sell-esims-in-your-app)۔
+
+## خرابیاں [#errors]
+
+ناکامیاں `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`) پھینکتی ہیں۔ نامزد سب کلاسز: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`۔ آپ کے `CancellationToken` سے منسوخ کرنا اب بھی `OperationCanceledException` پھینکتا ہے۔ دیکھیں [SDK خرابیاں](/sdks/overview#errors)۔
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## ویب ہُکس [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+JSON پارس کرنے سے پہلے خام باڈی پڑھیں۔ دیکھیں [ویب ہُک کی تصدیق](/webhooks/verification)۔

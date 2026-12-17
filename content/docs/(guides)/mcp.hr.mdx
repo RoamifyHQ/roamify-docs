@@ -1,0 +1,178 @@
+---
+title: "MCP poslužitelj"
+sidebarTitle: "MCP"
+description: "Povežite Claude, Cursor ili VS Code s Roamifyjevim MCP poslužiteljem: OAuth ili Bearer token, opsezi, potvrda i 49 alata partnerskog API-ja."
+---
+
+Poslužitelj [Model Context Protocol](https://modelcontextprotocol.io) za Roamifyjev partnerski API. Omogućuje AI asistentima kao što su Claude, Cursor i VS Code pregledavanje eSIM paketa, naručivanje i upravljanje narudžbama, provjeru potrošnje, pretraživanje tečajeva te obradu vaučera, povrata i putnog osiguranja — s vašim vlastitim pristupnim tokenom.
+
+Hostirani poslužitelj je **`https://mcp.roamify.io/mcp`**. Koristi Streamable HTTP transport i ne čuva stanje sesije. Izvor: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Ovo nije [docs MCP](/api-reference#use-the-docs-from-your-ai-tools) na `https://docs.getroamify.com/api/mcp/`. Docs MCP samo pretražuje i čita ove stranice. Poslužitelj na ovoj stranici **poziva Roamify API** u vaše ime.
+
+<Callout type="warn">
+Alati za narudžbe, vaučere i osiguranje terete partnerski saldo. Prvo se povežite tokenom razvojnog okruženja (`https://mcp.roamify.io/mcp/dev` ili na stranici prijave odaberite Razvoj).
+</Callout>
+
+## 1. Povežite se [#1-connect]
+
+Kopirajte pristupni token iz **API Keys** u [Partner Portalu](https://partner.getroamify.com/sign-in). Partner Portal ga naziva API Key.
+
+### Claude (claude.ai i Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Otvorite **Settings**, **Connectors**, **Add custom connector** i zalijepite `https://mcp.roamify.io/mcp`. Claude otvara stranicu prijave Roamify na kojoj zalijepite token, odaberete Produkciju ili Razvoj i odredite što Claude smije raditi.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Zatim u Claude Codeu pokrenite `/mcp` i prijavite se kad zatraži.
+
+### Cursor, VS Code i drugi klijenti s OAuthom [#cursor-vs-code-and-other-clients-with-oauth]
+
+Dodajte `https://mcp.roamify.io/mcp` kao HTTP MCP poslužitelj. Klijent otvara istu stranicu prijave.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Klijenti bez OAutha, skripte i CI [#clients-without-oauth-scripts-and-ci]
+
+Pošaljite token u zaglavlju i preskočite prijavu:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+S tokenom u zaglavlju odaberite Razvoj putem `https://mcp.roamify.io/mcp/dev`, zaglavlja `X-Roamify-Environment: development` ili `?environment=development`. Ograničite što klijent smije s `X-Roamify-Scopes: roamify:read roamify:order` (svi opsezi ako se izostavi).
+
+## Kako funkcionira prijava [#how-sign-in-works]
+
+Poslužitelj je vlastiti autorizacijski poslužitelj OAuth 2.1. Klijenti se registriraju sami, zatim vas šalju na `/authorize`. Na toj stranici zalijepite Roamify token, odaberete okruženje i označite opsege. Poslužitelj token provjerava protiv `GET /api/balance` prije nego išta izda.
+
+Klijent zatim dobiva vlastite access i refresh tokene, nikad vaš Roamify token. Vaš Roamify token ostaje šifriran uz grant. Opozovite grant odjavom u klijentu ili rotirajte API ključ u Partner Portalu.
+
+S tokenom u zaglavlju poslužitelj ga prosljeđuje Roamify API-ju pri svakom pozivu i ništa ne pohranjuje.
+
+## Opsezi [#scopes]
+
+| Opseg | Što dopušta |
+| --- | --- |
+| `roamify:read` | Pregledavajte pakete, narudžbe, eSIM-ove, potrošnju, saldo, vaučere, povrate, osiguranje i tečajeve. Uvijek uključeno. |
+| `roamify:order` | Naručujte eSIM, trenutne, nadoplate, vaučere i osiguranje. To tereti saldo Roamify. |
+| `roamify:manage` | Primijenite profile eSIM-a i osiguranja, stvorite poveznice za instalaciju, šaljite instalacijske SMS-ove te stvarajte ili otkazujte zahtjeve za povrat.  |
+| `roamify:destructive` | Opozovite vaučere. To se ne može poništiti. |
+
+Alati izvan dodijeljenih opsega skriveni su od klijenta.
+
+## Sigurnost [#safety]
+
+- **Potvrda u trenutku poziva.** Svaki alat izvan `roamify:read` prima zastavicu `confirm`. Bez `confirm: true` poslužitelj ništa ne mijenja i vraća sažetak koji vam asistent treba pokazati.
+- **Bez dvostrukih narudžbi.** Alati za naručivanje zahtijevaju `referenceId`. Roamify odbija ponovljeni `referenceId` s `409 Conflict`. Opis alata kaže asistentu da potraži narudžbu umjesto da pokuša s novim ID-jem. Pogledajte [Ponavljanje zahtjeva i idempotentnost](/guides/retries-and-idempotency).
+- **Provjera salda.** Sažeci narudžbi pokazuju trenutačni saldo i, za narudžbe eSIM-a i nadoplata, pokriva li procijenjeni iznos.
+
+## Alati [#tools]
+
+49 alata: jedan za svaku operaciju u [API referenci](/api-reference) plus sedam koji kombiniraju pozive. Ulazi, opisi i poveznice na dokumentaciju API alata dolaze iz OpenAPI specifikacije.
+
+Rezultati ostaju ispod 60.000 znakova. Sve veće skraćuje se skidanjem najduljih popisa, nikad rezanjem JSON-a, a napomena `_truncated` kaže što je izostavljeno.
+
+### Kombinirani alati [#combined-tools]
+
+Ove trebate preferirati za produktna pitanja. `search_docs` radi bez tokena.
+
+| Alat | Opseg | Što radi |
+| --- | --- | --- |
+| `find_esim_plans` | read | Rangira planove za putovanje: zemlje, dani, podaci, hotspot, gornja granica cijene. S više zemalja samo planovi koji pokrivaju sve. |
+| `get_esim_plan` | read | Potpuni detalji jednog plana: pokrivenost i mreže po zemlji, APN, throttling, zahtjev datuma putovanja. |
+| `check_device` | read | Je li telefon, tablet ili sat na popisu kompatibilnih s eSIM-om, iz labavo napisanog imena kao "galaxy s21+". |
+| `find_top_ups` | read | Potrošnja eSIM-a i nadoplate koje može primiti, filtrirano i najjeftinije prvo. |
+| `check_usage` | read | Potrošnja podataka za do 10 eSIM-ova u jednom pozivu. |
+| `diagnose_esim` | read | Detalji eSIM-a, nedavni događaji, potrošnja i povijest paketa u jednom pozivu, za pitanja podrške. |
+| `search_docs` | none | Pretražuje ovu dokumentaciju i vraća odgovarajuće odjeljke s poveznicama. Token nije potreban. |
+
+### API alati [#api-tools]
+
+U tablicama "tereti saldo" znači `roamify:order`, "ne može se poništiti" kod opoziva znači `roamify:destructive`, a svaki drugi zapis treba `roamify:manage`.
+
+**Zdravlje i katalog**
+
+| Alat | API poziv | Napomene |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | javno |
+| `get_esim_countries` | `GET /api/esim/countries` | javno |
+| `get_esim_packages` | `GET /api/esim/packages` | zadani kompaktni prikaz; `view: full` za sirovi odgovor |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Narudžbe i eSIM-ovi**
+
+| Alat | API poziv | Napomene |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | tereti saldo |
+| `create_top_up_order` | `POST /api/esim/order/topup` | tereti saldo |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | tereti saldo |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | ne može se poništiti |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | ne može se poništiti |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Saldo, vaučeri i povrati**
+
+| Alat | API poziv | Napomene |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | tereti saldo |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | ne može se poništiti |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Osiguranje, tečajevi i affiliate**
+
+| Alat | API poziv | Napomene |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | javno |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | tereti saldo |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | ne može se poništiti |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Sljedeći koraci [#next-steps]
+
+- Upotrijebite [SDK](/sdks/overview) u kodu proizvoda za istih 42 operacije.
+- Uputite asistenta na [Kako prodavati eSIM-ove u vašoj aplikaciji](/guides/sell-esims-in-your-app) za tok naruči-pa-primijeni.

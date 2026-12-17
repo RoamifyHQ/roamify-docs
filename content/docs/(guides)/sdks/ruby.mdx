@@ -1,0 +1,83 @@
+---
+title: "Ruby SDK"
+sidebarTitle: "Ruby"
+description: "Install the roamify gem, construct a Roamify::Client, place an eSIM order, rescue named errors and verify webhook signatures in Ruby 3.0+."
+---
+
+Ruby client for the Roamify partner API. Ruby 3.0 or later, no runtime dependencies (requests go through `Net::HTTP`). Gem: [`roamify`](https://rubygems.org/gems/roamify). Source: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+The entry point is `Roamify::Client` (Ruby already uses `Roamify` as the module). Method and query names are snake_case (`list_packages`, `country_code:` is sent as `countryCode`). Request-body hashes keep the API's field names, or you can pass a generated model. The full method list is on the [SDK overview](/sdks/overview#calls).
+
+## Install
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+Or `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## Client
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+Without `api_key:` the client reads `ROAMIFY_API_KEY` and raises `ArgumentError` when it is not set. A path parameter is the first positional argument. Query parameters are keyword arguments in snake_case; the API's own names are accepted too. Per-call options: `request_options: { timeout: 120 }`. Model attributes are snake_case (`package_id`); `to_hash` gives the API's JSON back.
+
+## Quick start
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+esims = client.esims.provision(referenceId: "my-order-1001").data
+usage = client.esims.get_usage(iccid: esims.first["iccid"])
+puts order.data.id, usage.data.remaining_data
+```
+
+See [Sell eSIMs in your app](/guides/sell-esims-in-your-app).
+
+## Errors
+
+Failed calls raise `Roamify::Error` (`status`, `message`, `code`, `body`, `headers`). Named subclasses: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError`. Invalid arguments raise `ArgumentError` before any request is sent. See [SDK errors](/sdks/overview#errors).
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhooks
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+Verify the raw body before parsing. See [Webhook verification](/webhooks/verification).

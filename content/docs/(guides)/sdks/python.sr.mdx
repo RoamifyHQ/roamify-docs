@@ -1,0 +1,90 @@
+---
+title: "Python SDK"
+sidebarTitle: "Python"
+description: "Инсталирајте пакет roamify, направите Roamify клијента, поручите eSIM, обрадите именоване грешке и проверите потписе вебхукова у Python-у 3.9+."
+---
+
+Званични клијент за Roamify партнерски API. Python 3.9+, типизиран (модели pydantic v2), изграђен на urllib3. Пакет: [`roamify`](https://pypi.org/project/roamify/). Извор: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+Називи метода и упита су snake_case (`list_packages`, `country_code=` се шаље као `countryCode`). Dict-ови тела захтева задржавају називе поља API-ја (`packageId`, `referenceId`). Цео списак метода је на [прегледу SDK-ова](/sdks/overview#calls).
+
+## Инсталација [#install]
+
+```bash
+pip install roamify
+```
+
+## Клијент [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` је и управљач контекста (`with Roamify() as roamify:`) који ослобађа connection pool. Сваки метод прима `timeout=` као последњу кључну реч.
+
+## Брзи почетак [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` поручује и испуњава у једном позиву (без `esims.provision`). Дајте му великодушан timeout. Погледајте [Продаја eSIM картица у вашој апликацији](/guides/sell-esims-in-your-app).
+
+## Грешке [#errors]
+
+Неуспех баца `RoamifyError` (`status`, `message`, `code`, `body`, `headers`). Именоване подкласе: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. Погледајте [Грешке SDK-а](/sdks/overview#errors).
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get("voucher-id")
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Вебхукови [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+Проверите сирово тело пре парсирања JSON-а. Погледајте [Проверу вебхукова](/webhooks/verification).

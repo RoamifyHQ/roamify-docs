@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Instalējiet Roamify Go moduli, konstruējiet klientu, veiciet eSIM pasūtījumu, saskaņojiet nosauktas kļūdas un verificējiet webhook parakstus. Go 1.21+, tikai standarta bibliotēka."
+---
+
+Go klients Roamify partnera API. Go 1.21 vai jaunāks, bez atkarībām ārpus standarta bibliotēkas. Drošs vienlaicīgai lietošanai: izveidojiet vienu klientu un kopīgojiet to. Modulis: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Avots: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+Resursi un metodes ir PascalCase (`client.Esims.ListPackages`). Pilnais metožu saraksts ir [SDK pārskatā](/sdks/overview#calls). Modulis dzīvo roamify-sdks apakšmapē, tāpēc laidieni ir atzīmēti `sdks/go/vX.Y.Z`.
+
+## Instalēšana [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## Klients [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+Katra izsaukuma pirmais arguments ir `context.Context`. Vaicājuma parametri ir viena `*EsimsListPackagesParams` stila struktūra; nil lauks netiek sūtīts. Lai iestatītu vienu, izmantojiet `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` un `roamify.PtrBool`. Izsaukuma opcijas nāk pēdējās: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Ātrais sākums [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+Skatiet [eSIM pārdošana jūsu lietotnē](/guides/sell-esims-in-your-app).
+
+## Kļūdas [#errors]
+
+Neizdevušies izsaukumi atgriež `*roamify.Error`. Go nav apakšklašu: testējiet ar `errors.Is` un nosauktu kļūdu (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). Taimauts arī atbilst `ErrConnection`. Skatiet [SDK kļūdas](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhooks [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+Verificējiet neapstrādātos baitus pirms JSON parsēšanas. Skatiet [Webhook verifikācija](/webhooks/verification).

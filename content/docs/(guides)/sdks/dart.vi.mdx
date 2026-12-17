@@ -1,0 +1,98 @@
+---
+title: "Dart SDK"
+sidebarTitle: "Dart"
+description: "Cài đặt gói pub roamify, khởi tạo client Roamify, đặt đơn eSIM, bắt exception có tên và xác minh chữ ký webhook trong Dart 3 và Flutter."
+---
+
+Thư viện client cho Roamify partner API. Gói pub [`roamify`](https://pub.dev/packages/roamify), Dart 3. Chạy trên Dart VM và Flutter (Android, iOS, desktop). Nguồn: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+Model được sinh import `dart:io`, nên SDK này chưa chạy trên web. Gọi API từ máy chủ, hoặc dùng SDK ngôn ngữ khác ở backend.
+</Callout>
+
+## Cài đặt [#install]
+
+```bash
+dart pub add roamify
+```
+
+Hoặc trong `pubspec.yaml`:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## Client [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+Tham số path là đối số đầu. Request body là model được sinh hoặc `Map` thường. Trường chưa gán (null) của model bị bỏ khỏi JSON, vì API từ chối `null` cho trường tùy chọn. Mọi phương thức cũng nhận `timeout:` cho lời gọi đó.
+
+## Bắt đầu nhanh [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+Xem [Bán eSIM trong ứng dụng của bạn](/guides/sell-esims-in-your-app).
+
+## Lỗi [#errors]
+
+Thất bại ném `RoamifyException` (`status`, `message`, `code`, `body`, `headers`). Subclass có tên: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Xem [Lỗi SDK](/sdks/overview#errors).
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhook [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+Thân thô có thể là `String` hoặc các byte. Xem [Xác minh webhook](/webhooks/verification).

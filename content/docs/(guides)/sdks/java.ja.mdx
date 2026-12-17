@@ -1,0 +1,102 @@
+---
+title: "Java SDK"
+sidebarTitle: "Java"
+description: "com.getroamify:roamify-sdk をビルドし、Roamify クライアントを構築し、eSIM を注文し、名前付き例外を捕捉し、Java 11+ で Webhook の署名を検証します。"
+---
+
+Roamify パートナー API の公式 Java クライアントです。Java 11 以上、`java.net.http` と Jackson、パッケージ `com.getroamify.sdk`。アーティファクト: `com.getroamify:roamify-sdk`。ソース: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java)。クライアントはスレッドセーフです。1 つのインスタンスを共有してください。
+
+メソッド名は camelCase です（`roamify.esims().listPackages`）。クエリパラメータは呼び出しごとに 1 つの小さなパラメータオブジェクトです（`EsimsListPackagesParams`）。メソッドの一覧は [SDK の概要](/sdks/overview#calls)にあります。
+
+<Callout type="warn">
+アーティファクトはまだ Maven Central にありません。公開されるまでは、[roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) からビルドし、ローカルの Maven リポジトリにインストールしてください。
+</Callout>
+
+## インストール [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## クライアント [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+パスパラメータは第 1 引数です。リクエスト本文は生成されたモデルまたは `Map` です。`RequestOptions` は最後に付けます（`new RequestOptions().timeout(Duration.ofSeconds(120))`）。
+
+## クイックスタート [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+[アプリで eSIM を販売する](/guides/sell-esims-in-your-app)を参照してください。
+
+## エラー [#errors]
+
+失敗は `com.getroamify.sdk.RoamifyException` をスローします。`getStatus()`、`getMessage()`、`getErrorCode()`、`getBody()`、`getHeaders()` を読んでください。名前付きサブクラス: `BadRequestException`、`AuthenticationException`、`PermissionDeniedException`、`NotFoundException`、`ConflictException`、`UnprocessableEntityException`、`RateLimitException`、`InternalServerException`、`ApiConnectionException`、`ApiTimeoutException`。[SDK のエラー](/sdks/overview#errors)を参照してください。
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+無効な引数は `IllegalArgumentException` をスローします。
+
+## Webhook [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` は `String` または `byte[]` です。JSON をデコードする前に検証してください。[Webhook の検証](/webhooks/verification)を参照してください。

@@ -1,0 +1,100 @@
+---
+title: "Dart-SDK"
+sidebarTitle: "Dart"
+description: "Asenna roamify-pub-paketti, luo Roamify-asiakas, tee eSIM-tilaus, kiinniota nimetyt poikkeukset ja varmenna webhook-allekirjoitukset Dart 3:ssa ja Flutterissa."
+---
+
+Asiakaskirjasto Roamify partner-API:lle. pub-paketti [`roamify`](https://pub.dev/packages/roamify), Dart 3. Toimii Dart-VM:llä ja Flutterissa (Android, iOS, työpöytä). Lähde: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+Generoidut mallit tuovat `dart:io`:n, joten tämä SDK ei vielä toimi selaimessa. Kutsu API:a palvelimeltasi tai käytä toisen kielen SDK:ta backendissä.
+</Callout>
+
+Metodinimet ovat camelCase (`roamify.esims.listPackages`). Kyselyparametrit ovat nimettyjä argumentteja API:n nimillä. Täysi metodilista on [SDK:n yleiskatsauksessa](/sdks/overview#calls). Käytä yhtä asiakasta uudelleen ja kutsu `close()`, kun olet valmis.
+
+## Asennus [#install]
+
+```bash
+dart pub add roamify
+```
+
+Tai `pubspec.yaml`-tiedostossa:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## Asiakas [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+Polkuparametri on ensimmäinen argumentti. Pyyntörunko on generoitu malli tai pelkkä `Map`. Mallin asettamattomat (null) kentät jätetään JSON:ista pois, koska API hylkää `null`-arvon valinnaisille kentille. Jokainen metodi ottaa myös `timeout:`-parametrin kyseiselle kutsulle.
+
+## Pika-aloitus [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+Katso [Näin myyt eSIMejä sovelluksessasi](/guides/sell-esims-in-your-app).
+
+## Virheet [#errors]
+
+Epäonnistumiset heittävät `RoamifyException` (`status`, `message`, `code`, `body`, `headers`). Nimetyt aliluokat: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Katso [SDK-virheet](/sdks/overview#errors).
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhookit [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+Raaka runko voi olla `String` tai tavut. Katso [Webhookien varmennus](/webhooks/verification).

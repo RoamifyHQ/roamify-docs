@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Roamify Go модулін орнатыңыз, клиент құрыңыз, eSIM тапсырысын беріңіз, аталған қателерді сәйкестендіріңіз және вебхук қолтаңбаларын тексеріңіз. Go 1.21+, тек стандартты кітапхана."
+---
+
+Roamify серіктес API үшін Go клиенті. Go 1.21 немесе жаңарақ, стандартты кітапханадан тыс тәуелділік жоқ. Қатарынан пайдалануға қауіпсіз: бір клиент жасап, оны бөлісіңіз. Модуль: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Бастапқы код: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+Ресурстар мен әдістер PascalCase (`client.Esims.ListPackages`). Толық әдіс тізімі [SDK шолуында](/sdks/overview#calls). Модуль roamify-sdks ішкі қалтасында тұрады, сондықтан шығарылымдары `sdks/go/vX.Y.Z` деп белгіленеді.
+
+## Орнату [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## Клиент [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+Әр шақырудың бірінші аргументі — `context.Context`. Сұрау параметрлері `*EsimsListPackagesParams` стиліндегі бір struct; nil өріс жіберілмейді. Біреуін орнату үшін `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` және `roamify.PtrBool` пайдаланыңыз. Шақыру параметрлері соңында келеді: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Жылдам бастау [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+[Қолданбаңызда eSIM сату](/guides/sell-esims-in-your-app) бетін қараңыз.
+
+## Қателер [#errors]
+
+Сәтсіз шақырулар `*roamify.Error` қайтарады. Go-да ішкі сынып жоқ: `errors.Is` және аталған қатемен тексеріңіз (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). Күту уақыты да `ErrConnection` пен сәйкес келеді. [SDK қателері](/sdks/overview#errors) бетін қараңыз.
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Вебхуктар [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+JSON талдаудан бұрын шикі байттарды тексеріңіз. [Вебхукты тексеру](/webhooks/verification) бетін қараңыз.

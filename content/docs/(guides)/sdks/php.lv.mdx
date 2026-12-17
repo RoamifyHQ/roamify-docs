@@ -1,0 +1,91 @@
+---
+title: "PHP SDK"
+sidebarTitle: "PHP"
+description: "Instalējiet roamify/sdk ar Composer, konstruējiet Roamify klientu, veiciet eSIM pasūtījumu, noķeriet nosauktus izņēmumus un verificējiet webhook parakstus PHP 8.1+."
+---
+
+Oficiāls PHP klients Roamify partnera API. PHP 8.1+, Guzzle 7, namespace `Roamify`. Pakotne: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Pakotne tiek publicēta no sadalītā [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); problēmas atveriet [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Avots: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Metožu nosaukumi ir camelCase (`$roamify->esims->listPackages`). Pilnais saraksts ir [SDK pārskatā](/sdks/overview#calls).
+
+## Instalēšana [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Klients [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Ceļa parametrs ir pirmais arguments, vaicājuma parametri — viens masīvs ar API nosaukumiem, pieprasījuma ķermenis — ģenerēts modelis vai parasts masīvs. Izsaukuma opcijas (`['timeout' => 120]`) nāk pēdējās.
+
+## Ātrais sākums [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Skatiet [eSIM pārdošana jūsu lietotnē](/guides/sell-esims-in-your-app).
+
+## Kļūdas [#errors]
+
+Kļūmes izmet `Roamify\RoamifyException`. Lasiet `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` un `getHeaders()`. Nosauktās apakšklases: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Skatiet [SDK kļūdas](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Nederīgi argumenti (trūkstoša atslēga, nezināma opcija) izmet `InvalidArgumentException`.
+
+## Webhooks [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Verificējiet neapstrādāto ķermeni pirms dekodēšanas. Skatiet [Webhook verifikācija](/webhooks/verification).

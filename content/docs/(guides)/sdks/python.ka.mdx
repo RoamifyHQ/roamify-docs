@@ -1,0 +1,90 @@
+---
+title: "Python SDK"
+sidebarTitle: "Python"
+description: "დააინსტალირეთ roamify პაკეტი, ააწყვეთ Roamify კლიენტი, განათავსეთ eSIM შეკვეთა, დაამუშავეთ სახელიანი შეცდომები და გადაამოწმეთ ვებჰუკის ხელმოწერები Python 3.9+-ში."
+---
+
+Roamify პარტნიორის API-ის ოფიციალური კლიენტი. Python 3.9+, ტიპიზებული (pydantic v2 მოდელები), urllib3-ზე აგებული. პაკეტი: [`roamify`](https://pypi.org/project/roamify/). წყარო: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+მეთოდებისა და query-ების სახელები snake_case-ია (`list_packages`, `country_code=` იგზავნება როგორც `countryCode`). მოთხოვნის სხეულის dict-ები API-ის ველების სახელებს ინარჩუნებს (`packageId`, `referenceId`). სრული მეთოდების სია [SDK მიმოხილვაზეა](/sdks/overview#calls).
+
+## ინსტალაცია [#install]
+
+```bash
+pip install roamify
+```
+
+## კლიენტი [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` ასევე კონტექსტის მენეჯერია (`with Roamify() as roamify:`), რომელიც კავშირების პულს ათავისუფლებს. ყოველი მეთოდი ბოლო keyword-ად `timeout=`-ს იღებს.
+
+## სწრაფი დაწყება [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` ერთ გამოძახებაში შეუკვეთავს და შეასრულებს (`esims.provision` არაა). მიეცით გულუხვი ტაიმაუტი. იხ. [როგორ გავყიდოთ eSIM-ები თქვენს აპში](/guides/sell-esims-in-your-app).
+
+## შეცდომები [#errors]
+
+ჩავარდნები `RoamifyError`-ს (`status`, `message`, `code`, `body`, `headers`) ისვრის. სახელიანი ქვეკლასები: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. იხ. [SDK-ის შეცდომები](/sdks/overview#errors).
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get("voucher-id")
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## ვებჰუკები [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+ნედლი სხეული JSON-ის დაპარსვამდე გადაამოწმეთ. იხ. [ვებჰუკის ვერიფიკაცია](/webhooks/verification).

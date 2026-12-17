@@ -1,0 +1,83 @@
+---
+title: "SDK של Ruby"
+sidebarTitle: "Ruby"
+description: "התקינו את ה-gem‏ roamify, בנו Roamify::Client, בצעו הזמנת eSIM, תפסו שגיאות בעלות שם ב-rescue ואמתו חתימות webhook ב-Ruby 3.0+."
+---
+
+לקוח Ruby ל-API השותפים של Roamify. Ruby 3.0 ואילך, בלי תלויות זמן ריצה (בקשות עוברות דרך `Net::HTTP`). Gem: [`roamify`](https://rubygems.org/gems/roamify). מקור: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+נקודת הכניסה היא `Roamify::Client` (Ruby כבר משתמש ב-`Roamify` כמודול). שמות שיטות ושאילתות הם snake_case (`list_packages`, `country_code:` נשלח כ-`countryCode`). האשים של גוף הבקשה שומרים על שמות השדות של ה-API, או שאפשר להעביר מודל שנוצר. רשימת השיטות המלאה בדף [סקירת ה-SDK](/sdks/overview#calls).
+
+## התקנה [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+או `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## לקוח [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+בלי `api_key:` הלקוח קורא את `ROAMIFY_API_KEY` ומציג `ArgumentError` כשהוא לא מוגדר. פרמטר נתיב הוא הארגומנט המיקומי הראשון. פרמטרי שאילתה הם ארגומנטים בעלי שם ב-snake_case; גם שמות ה-API עצמם מתקבלים. אפשרויות לקריאה: `request_options: { timeout: 120 }`. מאפייני מודל הם snake_case (`package_id`); `to_hash` מחזיר את ה-JSON של ה-API.
+
+## התחלה מהירה [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+esims = client.esims.provision(referenceId: "my-order-1001").data
+usage = client.esims.get_usage(iccid: esims.first["iccid"])
+puts order.data.id, usage.data.remaining_data
+```
+
+ראו [מכירת eSIM באפליקציה שלכם](/guides/sell-esims-in-your-app).
+
+## שגיאות [#errors]
+
+קריאות שנכשלו מציגות `Roamify::Error` (`status`, `message`, `code`, `body`, `headers`). תת-מחלקות בעלות שם: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError`. ארגומנטים לא תקינים מציגים `ArgumentError` לפני שנשלחת בקשה. ראו [שגיאות SDK](/sdks/overview#errors).
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhooks [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+אמתו את הגוף הגולמי לפני הפענוח. ראו [אימות webhook](/webhooks/verification).

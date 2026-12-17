@@ -1,0 +1,97 @@
+---
+title: "SDK-ya .NET"
+sidebarTitle: ".NET"
+description: "Pakêta NuGet Roamify saz bikin, RoamifyClient çêkin, eSIM siparîş bikin, îstîsnayên navkirî bigirin û îmzeên webhook li net8.0 piştrast bikin."
+---
+
+Pirtûkxaneya xerîdar a Roamify partner API. Pakêta NuGet [`Roamify`](https://www.nuget.org/packages/Roamify), qada navê `Roamify` (model li `Roamify.Model`), hedef `net8.0`. Çavkanî: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). Yek xerîdar çêkin û dîsa bikar bînin; ew ji bo têlan ewle ye.
+
+Çavkanî taybetmendiyên PascalCase in; metod PascalCase bi `Async` in (`roamify.Esims.ListPackagesAsync`). Lîsteya temam a metodan li [nêrîna giştî ya SDK](/sdks/overview#calls) ye.
+
+## Sazkirin [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## Xerîdar [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+Avêtina xerîdar `HttpClient` a ku wî çêkiriye diavêje. Handler an `HttpClient` a ku hûn derbas dikin nayê avêtin. Parametreya rê argumenta yekem e; parametreyên pirsyarê yek tişt in (`new EsimsListPackagesQuery { CountryCode = "JP" }`); taybetmendiyên nehatine danîn nayên şandin. Vebijarkên bangê di dawiyê de ne.
+
+## Destpêka bilez [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+Li [eSIM-an di sepana xwe de bifroşin](/guides/sell-esims-in-your-app) binêrin.
+
+## Çewtî [#errors]
+
+Têkçûn `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`) davêje. Binklasên navkirî: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Betalkirina bi `CancellationToken` a xwe dîsa jî `OperationCanceledException` davêje. Li [çewtiyên SDK](/sdks/overview#errors) binêrin.
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhook [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+Laşê xav berî veçirandina JSON bixwînin. Li [Piştrastkirina webhook](/webhooks/verification) binêrin.

@@ -1,0 +1,91 @@
+---
+title: "PHP SDK"
+sidebarTitle: "PHP"
+description: "Composer से roamify/sdk इंस्टॉल करें, Roamify क्लाइंट बनाएँ, eSIM ऑर्डर दें, नामित अपवाद पकड़ें और PHP 8.1+ में webhook सिग्नेचर सत्यापित करें।"
+---
+
+Roamify partner API का आधिकारिक PHP क्लाइंट। PHP 8.1+, Guzzle 7, नेमस्पेस `Roamify`। पैकेज: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk)। पैकेज अलग रिपॉजिटरी [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php) से प्रकाशित होता है; इश्यू [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) में खोलें। सोर्स: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php)।
+
+मेथड नाम camelCase हैं (`$roamify->esims->listPackages`)। पूरी सूची [SDK अवलोकन](/sdks/overview#calls) पर है।
+
+## इंस्टॉल [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## क्लाइंट [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+पाथ पैरामीटर पहला आर्ग्युमेंट है, क्वेरी पैरामीटर API नामों वाला एक ऐरे है, और अनुरोध बॉडी जनरेटेड मॉडल या सादा ऐरे है। प्रति-कॉल विकल्प (`['timeout' => 120]`) आखिर में।
+
+## त्वरित शुरुआत [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+[अपने ऐप में eSIM बेचें](/guides/sell-esims-in-your-app) देखें।
+
+## त्रुटियाँ [#errors]
+
+विफलताएँ `Roamify\RoamifyException` फेंकती हैं। `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` और `getHeaders()` पढ़ें। नामित सबक्लास: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`। [SDK त्रुटियाँ](/sdks/overview#errors) देखें।
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+अमान्य आर्ग्युमेंट (गायब कुंजी, अज्ञात विकल्प) `InvalidArgumentException` फेंकते हैं।
+
+## Webhook [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+डिकोड करने से पहले कच्चे बॉडी को सत्यापित करें। [Webhook सत्यापन](/webhooks/verification) देखें।

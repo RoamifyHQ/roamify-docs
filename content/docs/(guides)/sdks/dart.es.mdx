@@ -1,0 +1,100 @@
+---
+title: "SDK de Dart"
+sidebarTitle: "Dart"
+description: "Instale el paquete pub roamify, construya un cliente Roamify, realice un pedido de eSIM, capture excepciones con nombre y verifique firmas de webhook en Dart 3 y Flutter."
+---
+
+Biblioteca cliente de la API de partners de Roamify. Paquete pub [`roamify`](https://pub.dev/packages/roamify), Dart 3. Se ejecuta en la VM de Dart y en Flutter (Android, iOS, escritorio). Código fuente: [sdks/dart](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dart).
+
+<Callout type="info">
+Los modelos generados importan `dart:io`, así que este SDK aún no se ejecuta en la web. Llame a la API desde su servidor, o use el SDK de otro lenguaje en un backend.
+</Callout>
+
+Los nombres de método son camelCase (`roamify.esims.listPackages`). Los parámetros de consulta son argumentos con nombre con los nombres de la API. La lista completa de métodos está en la [descripción general de los SDK](/sdks/overview#calls). Reutilice un cliente y llame a `close()` al terminar.
+
+## Instalar [#install]
+
+```bash
+dart pub add roamify
+```
+
+O en `pubspec.yaml`:
+
+```yaml
+dependencies:
+  roamify: ^0.2.0
+```
+
+## Cliente [#client]
+
+```dart
+final roamify = Roamify(
+  Platform.environment['ROAMIFY_API_KEY'], // null: read ROAMIFY_API_KEY
+  environment: RoamifyEnvironment.development, // default: production
+  // baseUrl: 'http://localhost:4010',
+  maxRetries: 2, // default: 0
+  timeout: const Duration(seconds: 60),
+);
+```
+
+Un parámetro de ruta es el primer argumento. Un cuerpo de solicitud es un modelo generado o un `Map` sencillo. Los campos no establecidos (null) de un modelo se omiten del JSON, porque la API rechaza `null` en campos opcionales. Cada método también toma `timeout:` para esa llamada.
+
+## Inicio rápido [#quick-start]
+
+```dart
+import 'dart:io';
+
+import 'package:roamify/roamify.dart';
+
+Future<void> main() async {
+  final roamify = Roamify(Platform.environment['ROAMIFY_API_KEY']);
+  try {
+    final catalog = await roamify.esims.listPackages(countryCode: 'JP');
+    final package = catalog.data!.packages.first.packages.first;
+
+    final order = await roamify.orders.create(CreateEsimOrderRequest(
+      items: [OrderItemInput(packageId: package.packageId!, quantity: 1)],
+      referenceId: 'order-2026-0001',
+    ));
+    final esimId = order.data!.items.first.esimId!;
+
+    final esim = await roamify.esims.get(esimId: esimId);
+    final usage = await roamify.esims.getUsage(iccid: esim.data!.iccid!);
+    print('${order.data!.id}: ${usage.data!.remainingData} of ${usage.data!.allowedData} left');
+  } finally {
+    roamify.close();
+  }
+}
+```
+
+Consulte [Vender eSIM en su aplicación](/guides/sell-esims-in-your-app).
+
+## Errores [#errors]
+
+Los fallos lanzan `RoamifyException` (`status`, `message`, `code`, `body`, `headers`). Subclases con nombre: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Consulte [Errores del SDK](/sdks/overview#errors).
+
+```dart
+try {
+  final order = await roamify.orders.get(referenceId: 'my-ref-1');
+  print(order.data);
+} on NotFoundException {
+  // no order with that referenceId yet: safe to place it
+} on RateLimitException catch (e) {
+  print('Rate limited: ${e.message}');
+} on ApiTimeoutException {
+  // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhooks [#webhooks]
+
+```dart
+final rawBody = await request.readAsString();
+final signature = request.headers[Webhooks.signatureHeader.toLowerCase()]; // X-Roamify-Signature
+
+if (!Webhooks.verifySignature(rawBody, signature, webhookSecret)) {
+  return Response.forbidden('bad signature');
+}
+```
+
+El cuerpo sin procesar puede ser un `String` o los bytes. Consulte [Verificación de webhooks](/webhooks/verification).

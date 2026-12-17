@@ -1,0 +1,178 @@
+---
+title: "MCP 服务器"
+sidebarTitle: "MCP"
+description: "将 Claude、Cursor 或 VS Code 连接到 Roamify MCP 服务器：OAuth 或 Bearer 令牌、作用域、确认，以及面向合作伙伴 API 的 49 个工具。"
+---
+
+面向 Roamify 合作伙伴 API 的 [Model Context Protocol](https://modelcontextprotocol.io) 服务器。它让 Claude、Cursor 和 VS Code 等 AI 助手能够浏览 eSIM 套餐、下单并管理订单、查询用量、查找汇率，以及处理兑换券、退款和旅行保险，使用的是您自己的访问令牌。
+
+托管服务器为 **`https://mcp.roamify.io/mcp`**。它使用 Streamable HTTP 传输，不保存会话状态。源代码：[RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp)。
+
+这不是 `https://docs.getroamify.com/api/mcp/` 上的[文档 MCP](/api-reference#use-the-docs-from-your-ai-tools)。文档 MCP 仅搜索和阅读这些页面。本页上的服务器会代表您**调用 Roamify API**。
+
+<Callout type="warn">
+订单、兑换券和保险工具会扣除您的合作伙伴余额。请先使用开发令牌连接（`https://mcp.roamify.io/mcp/dev`，或在登录页选择开发环境）。
+</Callout>
+
+## 1. 连接 [#1-connect]
+
+从 [Partner Portal](https://partner.getroamify.com/sign-in) 的 **API Keys** 复制您的访问令牌。Partner Portal 中将其称为 API Key。
+
+### Claude（claude.ai 和 Claude Desktop） [#claude-claudeai-and-claude-desktop]
+
+打开 **Settings**、**Connectors**、**Add custom connector**，并粘贴 `https://mcp.roamify.io/mcp`。Claude 会打开 Roamify 登录页，您可以在此粘贴令牌、选择生产或开发环境，并选择 Claude 可以执行的操作。
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+然后在 Claude Code 中运行 `/mcp`，并在提示时登录。
+
+### Cursor、VS Code 及其他支持 OAuth 的客户端 [#cursor-vs-code-and-other-clients-with-oauth]
+
+将 `https://mcp.roamify.io/mcp` 添加为 HTTP MCP 服务器。客户端会打开同一登录页。
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### 不支持 OAuth 的客户端、脚本和 CI [#clients-without-oauth-scripts-and-ci]
+
+在请求头中发送令牌并跳过登录：
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+使用请求头令牌时，可通过 `https://mcp.roamify.io/mcp/dev`、`X-Roamify-Environment: development` 请求头或 `?environment=development` 选择开发环境。使用 `X-Roamify-Scopes: roamify:read roamify:order` 限制客户端可执行的操作（省略时为全部作用域）。
+
+## 登录如何工作 [#how-sign-in-works]
+
+该服务器本身就是 OAuth 2.1 授权服务器。客户端自行注册，然后将您转到 `/authorize`。在该页面上，您粘贴 Roamify 令牌、选择环境并勾选作用域。服务器在签发任何内容之前，会通过 `GET /api/balance` 校验令牌。
+
+随后客户端会获得自己的访问令牌和刷新令牌，永远不会获得您的 Roamify 令牌。您的 Roamify 令牌与授权一起加密保存。可通过在客户端中退出登录来撤销授权，或在 Partner Portal 中轮换 API 密钥。
+
+使用请求头令牌时，服务器会在每次调用时将其传递给 Roamify API，并且不存储任何内容。
+
+## 作用域 [#scopes]
+
+| 作用域 | 允许的操作 |
+| --- | --- |
+| `roamify:read` | 查询套餐、订单、eSIM、用量、余额、兑换券、退款、保险和汇率。始终开启。 |
+| `roamify:order` | 下 eSIM、即时、充值、兑换券和保险订单。这些操作会扣除您的 Roamify 余额。 |
+| `roamify:manage` | 应用 eSIM 和保险配置文件、创建安装链接、发送安装短信，以及创建或取消退款请求。 |
+| `roamify:destructive` | 撤销兑换券。此操作无法撤销。 |
+
+未授予作用域的工具会对客户端隐藏。
+
+## 安全 [#safety]
+
+- **调用时确认。** `roamify:read` 以外的每个工具都接受 `confirm` 标志。没有 `confirm: true` 时，服务器不会做任何更改，并返回供助手向您展示的摘要。
+- **无重复订单。** 下单工具需要 `referenceId`。Roamify 会以 `409 Conflict` 拒绝重复的 `referenceId`。工具说明会让助手查询订单，而不是用新 ID 重试。参见[重试与幂等性](/guides/retries-and-idempotency)。
+- **余额检查。** 订单摘要会显示当前余额，对于 eSIM 和充值订单，还会显示余额是否足以支付预估总额。
+
+## 工具 [#tools]
+
+共 49 个工具：[API 参考](/api-reference) 中的每项操作各一个，外加七个组合调用。API 工具的输入、说明和文档链接来自 OpenAPI 规范。
+
+结果会控制在 60,000 个字符以内。超出部分通过缩短最长的列表来压缩，绝不会截断 JSON，并且 `_truncated` 注释会说明省略了什么。
+
+### 组合工具 [#combined-tools]
+
+处理产品问题时应优先使用这些工具。`search_docs` 无需令牌即可使用。
+
+| 工具 | 作用域 | 功能 |
+| --- | --- | --- |
+| `find_esim_plans` | read | 按行程为套餐排序：国家/地区、天数、流量、热点、价格上限。有多个国家/地区时，仅返回覆盖全部目的地的套餐。 |
+| `get_esim_plan` | read | 单个套餐的完整详情：各国/地区的覆盖范围和网络、APN、限速、是否需要出行日期。 |
+| `check_device` | read | 手机、平板或手表是否在 eSIM 兼容列表中，可根据“galaxy s21+”这类不规范名称判断。 |
+| `find_top_ups` | read | 一张 eSIM 的用量及其可购买的充值套餐，经过筛选并按最便宜优先。 |
+| `check_usage` | read | 一次调用查询最多 10 张 eSIM 的流量用量。 |
+| `diagnose_esim` | read | 一次调用获取 eSIM 详情、近期事件、用量和套餐历史，适用于支持问题。 |
+| `search_docs` | none | 搜索这些文档并返回匹配的章节及链接。无需令牌。 |
+
+### API 工具 [#api-tools]
+
+在表格中，“扣除您的余额”表示 `roamify:order`，撤销时的“无法撤销”表示 `roamify:destructive`，其他所有写入都需要 `roamify:manage`。
+
+**健康检查与目录**
+
+| 工具 | API 调用 | 说明 |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | 公开 |
+| `get_esim_countries` | `GET /api/esim/countries` | 公开 |
+| `get_esim_packages` | `GET /api/esim/packages` | 默认精简视图；`view: full` 可获取原始响应 |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**订单与 eSIM**
+
+| 工具 | API 调用 | 说明 |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | 扣除您的余额 |
+| `create_top_up_order` | `POST /api/esim/order/topup` | 扣除您的余额 |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | 扣除您的余额 |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | 无法撤销 |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | 无法撤销 |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**余额、兑换券和退款**
+
+| 工具 | API 调用 | 说明 |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | 扣除您的余额 |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | 无法撤销 |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**保险、汇率和联盟推广**
+
+| 工具 | API 调用 | 说明 |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | 公开 |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | 扣除您的余额 |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | 无法撤销 |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## 后续步骤 [#next-steps]
+
+- 在产品代码中使用 [SDK](/sdks/overview) 调用相同的 42 项操作。
+- 让助手参阅[在您的应用中销售 eSIM](/guides/sell-esims-in-your-app)，了解先下单再应用的流程。

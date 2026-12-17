@@ -1,0 +1,91 @@
+---
+title: "PHP SDK"
+sidebarTitle: "PHP"
+description: "Nainstalujte roamify/sdk přes Composer, vytvořte klienta Roamify, zadejte objednávku eSIM, zachyťte pojmenované výjimky a ověřte podpisy webhooků v PHP 8.1+."
+---
+
+Oficiální PHP klient partnerského API Roamify. PHP 8.1+, Guzzle 7, namespace `Roamify`. Balíček: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Balíček se publikuje ze split repozitáře [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); issues otevírejte v [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Zdroj: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Názvy metod jsou camelCase (`$roamify->esims->listPackages`). Úplný seznam je na [přehledu SDK](/sdks/overview#calls).
+
+## Instalace [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Klient [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Parametr cesty je první argument, query parametry jsou jedno pole s názvy API a tělo požadavku je vygenerovaný model nebo prosté pole. Volby volání (`['timeout' => 120]`) jsou na konci.
+
+## Rychlý start [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Viz [Prodej eSIM ve vaší aplikaci](/guides/sell-esims-in-your-app).
+
+## Chyby [#errors]
+
+Selhání vyvolají `Roamify\RoamifyException`. Čtěte `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` a `getHeaders()`. Pojmenované podtřídy: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Viz [Chyby SDK](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Neplatné argumenty (chybějící klíč, neznámá volba) vyvolají `InvalidArgumentException`.
+
+## Webhooky [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Ověřujte surové tělo před dekódováním. Viz [Ověření webhooků](/webhooks/verification).

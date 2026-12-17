@@ -1,0 +1,102 @@
+---
+title: "SDK Java"
+sidebarTitle: "Java"
+description: "Construiți com.getroamify:roamify-sdk, creați un client Roamify, plasați o comandă eSIM, prindeți excepții denumite și verificați semnăturile webhook în Java 11+."
+---
+
+Client Java oficial pentru Roamify partner API. Java 11+, `java.net.http` și Jackson, pachet `com.getroamify.sdk`. Artefact: `com.getroamify:roamify-sdk`. Sursă: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java). Clientul este thread-safe; partajați o instanță.
+
+Numele metodelor sunt camelCase (`roamify.esims().listPackages`). Parametrii de interogare sunt un obiect mic de parametri per apel (`EsimsListPackagesParams`). Lista completă de metode este în [prezentarea generală SDK](/sdks/overview#calls).
+
+<Callout type="warn">
+Artefactul nu este încă pe Maven Central. Până atunci, construiți-l din [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) și instalați-l în depozitul Maven local.
+</Callout>
+
+## Instalare [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## Client [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+Un parametru de cale este primul argument. Un corp de cerere este un model generat sau un `Map`. `RequestOptions` vine ultimul (`new RequestOptions().timeout(Duration.ofSeconds(120))`).
+
+## Start rapid [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+Consultați [Cum vindeți eSIM-uri în aplicația dvs.](/guides/sell-esims-in-your-app).
+
+## Erori [#errors]
+
+Eșecurile aruncă `com.getroamify.sdk.RoamifyException`. Citiți `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` și `getHeaders()`. Subclase denumite: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Consultați [Erori SDK](/sdks/overview#errors).
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+Argumentele invalide aruncă `IllegalArgumentException`.
+
+## Webhookuri [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` poate fi un `String` sau `byte[]`. Verificați-l înainte de a decodifica JSON. Consultați [Verificarea webhookurilor](/webhooks/verification).

@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Roamify の Go モジュールをインストールし、クライアントを構築し、eSIM を注文し、名前付きエラーを照合し、Webhook の署名を検証します。Go 1.21 以上、標準ライブラリのみ。"
+---
+
+Roamify パートナー API の Go クライアントです。Go 1.21 以降、標準ライブラリ以外の依存はありません。並行利用に安全です。クライアントは 1 つ作成して共有してください。モジュール: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go)。ソース: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go)。
+
+リソースとメソッドは PascalCase です（`client.Esims.ListPackages`）。メソッドの一覧は [SDK の概要](/sdks/overview#calls)にあります。モジュールは roamify-sdks のサブフォルダにあるため、リリースは `sdks/go/vX.Y.Z` でタグ付けされます。
+
+## インストール [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## クライアント [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+すべての呼び出しの第 1 引数は `context.Context` です。クエリパラメータは `*EsimsListPackagesParams` 形式の 1 つの構造体です。nil のフィールドは送信されません。値を設定するには `roamify.PtrString`、`roamify.PtrInt32`、`roamify.PtrFloat64`、`roamify.PtrBool` を使います。呼び出しごとのオプションは最後に付けます: `roamify.WithRequestTimeout(2*time.Minute)`。
+
+## クイックスタート [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+[アプリで eSIM を販売する](/guides/sell-esims-in-your-app)を参照してください。
+
+## エラー [#errors]
+
+失敗した呼び出しは `*roamify.Error` を返します。Go にサブクラスはありません。`errors.Is` と名前付きエラー（`ErrNotFound`、`ErrRateLimit`、`ErrAuthentication`、`ErrConnection`、`ErrTimeout` など）で判定します。タイムアウトは `ErrConnection` にも一致します。[SDK のエラー](/sdks/overview#errors)を参照してください。
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhook [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+JSON を解析する前に生のバイト列を検証してください。[Webhook の検証](/webhooks/verification)を参照してください。

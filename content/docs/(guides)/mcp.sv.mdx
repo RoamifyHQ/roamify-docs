@@ -1,0 +1,178 @@
+---
+title: "MCP-server"
+sidebarTitle: "MCP"
+description: "Anslut Claude, Cursor eller VS Code till Roamify MCP-servern: OAuth eller en Bearer-token, scopes, bekräftelse och de 49 verktygen för partner-API:et."
+---
+
+En [Model Context Protocol](https://modelcontextprotocol.io)-server för Roamify partner-API. Den låter AI-assistenter som Claude, Cursor och VS Code bläddra bland eSIM-paket, lägga och hantera beställningar, kontrollera användning, slå upp växelkurser och hantera vouchers, återbetalningar och reseförsäkringar — med din egen åtkomsttoken.
+
+Den hostade servern är **`https://mcp.roamify.io/mcp`**. Den använder Streamable HTTP-transporten och håller ingen sessionstillstånd. Källa: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Det här är inte [docs-MCP](/api-reference#use-the-docs-from-your-ai-tools) på `https://docs.getroamify.com/api/mcp/`. Docs-MCP söker och läser bara de här sidorna. Servern på den här sidan **anropar Roamify API** åt dig.
+
+<Callout type="warn">
+Beställnings-, voucher- och försäkringsverktyg belastar ditt partnersaldo. Anslut först med en Utvecklingstoken (`https://mcp.roamify.io/mcp/dev`, eller välj Utveckling på inloggningssidan).
+</Callout>
+
+## 1. Anslut [#1-connect]
+
+Kopiera din åtkomsttoken från **API Keys** i [Partner Portal](https://partner.getroamify.com/sign-in). Partner Portal kallar den API Key.
+
+### Claude (claude.ai och Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Öppna **Settings**, **Connectors**, **Add custom connector** och klistra in `https://mcp.roamify.io/mcp`. Claude öppnar en Roamify-inloggningssida där du klistrar in din token, väljer Produktion eller Utveckling och väljer vad Claude får göra.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Kör sedan `/mcp` i Claude Code och logga in när det frågar.
+
+### Cursor, VS Code och andra klienter med OAuth [#cursor-vs-code-and-other-clients-with-oauth]
+
+Lägg till `https://mcp.roamify.io/mcp` som en HTTP-MCP-server. Klienten öppnar samma inloggningssida.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Klienter utan OAuth, skript och CI [#clients-without-oauth-scripts-and-ci]
+
+Skicka din token i headern och hoppa över inloggningen:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Med en headertoken väljer du Utveckling med `https://mcp.roamify.io/mcp/dev`, headern `X-Roamify-Environment: development` eller `?environment=development`. Begränsa vad klienten får göra med `X-Roamify-Scopes: roamify:read roamify:order` (alla scopes när det utelämnas).
+
+## Så fungerar inloggning [#how-sign-in-works]
+
+Servern är sin egen OAuth 2.1-auktoriseringsserver. Klienter registrerar sig själva och skickar sedan dig till `/authorize`. På den sidan klistrar du in din Roamify-token, väljer miljö och kryssar i scopes. Servern kontrollerar token mot `GET /api/balance` innan den utfärdar något.
+
+Klienten får sedan egna access- och refresh-token, aldrig din Roamify-token. Din Roamify-token hålls krypterad med granten. Återkalla granten genom att logga ut i klienten, eller rotera API-nyckeln i Partner Portal.
+
+Med en headertoken skickar servern den vidare till Roamify API vid varje anrop och lagrar ingenting.
+
+## Scopes [#scopes]
+
+| Scope | Vad den tillåter |
+| --- | --- |
+| `roamify:read` | Slå upp paket, beställningar, eSIM, användning, saldo, vouchers, återbetalningar, försäkringar och växelkurser. Alltid på. |
+| `roamify:order` | Lägg eSIM-, instant-, påfyllnings-, voucher- och försäkringsbeställningar. De belastar ditt Roamify-saldo. |
+| `roamify:manage` | Tillämpa eSIM- och försäkringsprofiler, skapa installationslänkar, skicka installations-SMS och skapa eller avbryta återbetalningsbegäran. |
+| `roamify:destructive` | Återkalla vouchers. Det går inte att ångra. |
+
+Verktyg utanför de beviljade scopes döljs för klienten.
+
+## Säkerhet [#safety]
+
+- **Bekräftelse vid anropstid.** Varje verktyg utanför `roamify:read` tar en `confirm`-flagga. Utan `confirm: true` ändrar servern ingenting och returnerar en sammanfattning som assistenten ska visa dig.
+- **Inga dubbla beställningar.** Beställningsverktyg kräver ett `referenceId`. Roamify avvisar ett upprepat `referenceId` med `409 Conflict`. Verktygsbeskrivningen säger åt assistenten att slå upp beställningen i stället för att försöka igen med ett nytt ID. Se [Omförsök och idempotens](/guides/retries-and-idempotency).
+- **Saldokontroll.** Beställningssammanfattningar visar ditt aktuella saldo och, för eSIM- och påfyllningsbeställningar, om det täcker den uppskattade summan.
+
+## Verktyg [#tools]
+
+49 verktyg: ett för varje operation i [API-referensen](/api-reference), plus sju som kombinerar anrop. Indata, beskrivningar och dokumentationslänkar på API-verktygen kommer från OpenAPI-specifikationen.
+
+Resultat hålls under 60 000 tecken. Större kortas genom att trimma de längsta listorna, aldrig genom att kapa JSON, och en `_truncated`-notis säger vad som utelämnades.
+
+### Kombinerade verktyg [#combined-tools]
+
+De här bör du föredra för produktfrågor. `search_docs` fungerar utan token.
+
+| Verktyg | Scope | Vad det gör |
+| --- | --- | --- |
+| `find_esim_plans` | read | Rankar planer för en resa: länder, dagar, data, hotspot, pristak. Med flera länder, bara planer som täcker alla. |
+| `get_esim_plan` | read | En plans fullständiga detaljer: täckning och nät per land, APN, throttling, krav på resedatum. |
+| `check_device` | read | Om en telefon, surfplatta eller klocka finns på den eSIM-kompatibla listan, från ett löst skrivet namn som "galaxy s21+". |
+| `find_top_ups` | read | Ett eSIMs användning och de påfyllningar det kan ta, filtrerade och billigaste först. |
+| `check_usage` | read | Dataanvändning för upp till 10 eSIM i ett anrop. |
+| `diagnose_esim` | read | eSIM-detaljer, senaste händelser, användning och pakethistorik i ett anrop, för supportfrågor. |
+| `search_docs` | none | Söker i den här dokumentationen och returnerar matchande avsnitt med länkar. Ingen token behövs. |
+
+### API-verktyg [#api-tools]
+
+I tabellerna betyder "belastar ditt saldo" `roamify:order`, "går inte att ångra" vid återkallning `roamify:destructive`, och varje annan skrivning behöver `roamify:manage`.
+
+**Hälsa och katalog**
+
+| Verktyg | API-anrop | Anteckningar |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | publikt |
+| `get_esim_countries` | `GET /api/esim/countries` | publikt |
+| `get_esim_packages` | `GET /api/esim/packages` | kompakt vy som standard; `view: full` för det råa svaret |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Beställningar och eSIM**
+
+| Verktyg | API-anrop | Anteckningar |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | belastar ditt saldo |
+| `create_top_up_order` | `POST /api/esim/order/topup` | belastar ditt saldo |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | belastar ditt saldo |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | går inte att ångra |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | går inte att ångra |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Saldo, vouchers och återbetalningar**
+
+| Verktyg | API-anrop | Anteckningar |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | belastar ditt saldo |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | går inte att ångra |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Försäkring, kurser och affiliate**
+
+| Verktyg | API-anrop | Anteckningar |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | publikt |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | belastar ditt saldo |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | går inte att ångra |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Nästa steg [#next-steps]
+
+- Använd ett [SDK](/sdks/overview) i din produktkod för samma 42 operationer.
+- Peka assistenten mot [Så säljer du eSIM i din app](/guides/sell-esims-in-your-app) för flödet beställ-sedan-tillämpa.

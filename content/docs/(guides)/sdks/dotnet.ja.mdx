@@ -1,0 +1,97 @@
+---
+title: ".NET SDK"
+sidebarTitle: ".NET"
+description: "Roamify の NuGet パッケージをインストールし、RoamifyClient を構築し、eSIM を注文し、名前付き例外を捕捉し、net8.0 で Webhook の署名を検証します。"
+---
+
+Roamify パートナー API のクライアントライブラリです。NuGet パッケージ [`Roamify`](https://www.nuget.org/packages/Roamify)、名前空間 `Roamify`（モデルは `Roamify.Model`）、ターゲットは `net8.0`。ソース: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet)。クライアントは 1 つ作成して再利用してください。スレッドセーフです。
+
+リソースは PascalCase のプロパティ、メソッドは PascalCase に `Async` が付きます（`roamify.Esims.ListPackagesAsync`）。メソッドの一覧は [SDK の概要](/sdks/overview#calls)にあります。
+
+## インストール [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## クライアント [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+クライアントを破棄すると、作成した `HttpClient` が解放されます。渡したハンドラーや `HttpClient` は破棄されません。パスパラメータは第 1 引数、クエリパラメータは 1 つのオブジェクト（`new EsimsListPackagesQuery { CountryCode = "JP" }`）です。未設定のプロパティは送信されません。呼び出しごとのオプションは最後に付けます。
+
+## クイックスタート [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+[アプリで eSIM を販売する](/guides/sell-esims-in-your-app)を参照してください。
+
+## エラー [#errors]
+
+失敗は `RoamifyException`（`Status`、`Message`、`ErrorCode`、`Body`、`Headers`）をスローします。名前付きサブクラス: `BadRequestException`、`AuthenticationException`、`PermissionDeniedException`、`NotFoundException`、`ConflictException`、`UnprocessableEntityException`、`RateLimitException`、`InternalServerException`、`ApiConnectionException`、`ApiTimeoutException`。自身の `CancellationToken` によるキャンセルは、引き続き `OperationCanceledException` をスローします。[SDK のエラー](/sdks/overview#errors)を参照してください。
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhook [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+JSON を解析する前に生の本文を読んでください。[Webhook の検証](/webhooks/verification)を参照してください。

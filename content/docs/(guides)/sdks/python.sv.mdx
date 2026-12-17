@@ -1,0 +1,90 @@
+---
+title: "Python-SDK"
+sidebarTitle: "Python"
+description: "Installera paketet roamify, skapa en Roamify-klient, lägg en eSIM-beställning, hantera namngivna fel och verifiera webhook-signaturer i Python 3.9+."
+---
+
+Officiell klient för Roamify partner-API. Python 3.9+, typad (pydantic v2-modeller), byggd på urllib3. Paket: [`roamify`](https://pypi.org/project/roamify/). Källa: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+Metod- och querynamn är snake_case (`list_packages`, `country_code=` skickas som `countryCode`). Dicts i request-body behåller API:ets fältnamn (`packageId`, `referenceId`). Den fullständiga metodlistan finns i [SDK-översikten](/sdks/overview#calls).
+
+## Installera [#install]
+
+```bash
+pip install roamify
+```
+
+## Klient [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` är också en kontextmanager (`with Roamify() as roamify:`) som släpper sin connection pool. Varje metod tar `timeout=` som sista nyckelord.
+
+## Snabbstart [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` beställer och uppfyller i ett anrop (inget `esims.provision`). Ge en generös timeout. Se [Så säljer du eSIM i din app](/guides/sell-esims-in-your-app).
+
+## Fel [#errors]
+
+Misslyckanden kastar `RoamifyError` (`status`, `message`, `code`, `body`, `headers`). Namngivna underklasser: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. Se [SDK-fel](/sdks/overview#errors).
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get("voucher-id")
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Webhooks [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+Verifiera den råa kroppen innan du parsar JSON. Se [Verifiering av webhooks](/webhooks/verification).

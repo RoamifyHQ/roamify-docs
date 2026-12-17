@@ -1,0 +1,97 @@
+---
+title: ".NET SDK"
+sidebarTitle: ".NET"
+description: "Инсталирајте NuGet пакет Roamify, направите RoamifyClient, поручите eSIM, ухватите именоване изузетке и проверите потписе вебхукова на net8.0."
+---
+
+Клијентска библиотека за Roamify партнерски API. NuGet пакет [`Roamify`](https://www.nuget.org/packages/Roamify), namespace `Roamify` (модели у `Roamify.Model`), циљ `net8.0`. Извор: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). Направите једног клијента и поново га користите; thread-safe је.
+
+Ресурси су PascalCase својства; методи су PascalCase са `Async` (`roamify.Esims.ListPackagesAsync`). Цео списак метода је на [прегледу SDK-ова](/sdks/overview#calls).
+
+## Инсталација [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## Клијент [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+Dispose клијента ослобађа `HttpClient` који је направио. Handler или `HttpClient` који предајете се не dispose-ује. Параметар путање је први аргумент; параметри упита су један објекат (`new EsimsListPackagesQuery { CountryCode = "JP" }`); не постављена својства се не шаљу. Опције по позиву долазе на крају.
+
+## Брзи почетак [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+Погледајте [Продаја eSIM картица у вашој апликацији](/guides/sell-esims-in-your-app).
+
+## Грешке [#errors]
+
+Неуспех баца `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`). Именоване подкласе: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Отказивање сопственим `CancellationToken` и даље баца `OperationCanceledException`. Погледајте [Грешке SDK-а](/sdks/overview#errors).
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Вебхукови [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+Прочитајте сирово тело пре било каквог парсирања JSON-а. Погледајте [Проверу вебхукова](/webhooks/verification).

@@ -1,0 +1,102 @@
+---
+title: "Java SDK"
+sidebarTitle: "Java"
+description: "构建 com.getroamify:roamify-sdk，构造 Roamify 客户端，下 eSIM 订单，捕获具名异常，并在 Java 11+ 中验证 Webhook 签名。"
+---
+
+Roamify 合作伙伴 API 的官方 Java 客户端。Java 11+，`java.net.http` 和 Jackson，软件包 `com.getroamify.sdk`。构件：`com.getroamify:roamify-sdk`。源代码：[sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java)。客户端是线程安全的；请共享一个实例。
+
+方法名使用 camelCase（`roamify.esims().listPackages`）。查询参数是每次调用一个小型参数对象（`EsimsListPackagesParams`）。完整方法列表见 [SDK 概述](/sdks/overview#calls)。
+
+<Callout type="warn">
+该构件尚未发布到 Maven Central。在此之前，请从 [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) 构建并将其安装到本地 Maven 仓库。
+</Callout>
+
+## 安装 [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## 客户端 [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+路径参数是第一个参数。请求体是生成的模型或 `Map`。`RequestOptions` 放在最后（`new RequestOptions().timeout(Duration.ofSeconds(120))`）。
+
+## 快速入门 [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+参见[在您的应用中销售 eSIM](/guides/sell-esims-in-your-app)。
+
+## 错误 [#errors]
+
+失败会抛出 `com.getroamify.sdk.RoamifyException`。读取 `getStatus()`、`getMessage()`、`getErrorCode()`、`getBody()` 和 `getHeaders()`。具名子类：`BadRequestException`、`AuthenticationException`、`PermissionDeniedException`、`NotFoundException`、`ConflictException`、`UnprocessableEntityException`、`RateLimitException`、`InternalServerException`、`ApiConnectionException`、`ApiTimeoutException`。参见 [SDK 错误](/sdks/overview#errors)。
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+无效参数会抛出 `IllegalArgumentException`。
+
+## Webhook [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` 可以是 `String` 或 `byte[]`。请在解码 JSON 之前验证它。参见 [Webhook 验证](/webhooks/verification)。

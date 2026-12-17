@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Settu upp Roamify Go-eininguna, búðu til biðlara, pantaðu eSIM, passaðu nefndar villur og staðfestu webhook-undirskriftir. Go 1.21+, aðeins staðlað safn."
+---
+
+Go-biðlari fyrir Roamify samstarfs-API. Go 1.21 eða nýrra, engar ávísanir utan staðlaða safnsins. Öruggt fyrir samtímanotkun: búðu til einn biðlara og deildu honum. Eining: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Uppruni: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+Auðlindir og aðferðir eru PascalCase (`client.Esims.ListPackages`). Heildarlisti aðferða er á [SDK-yfirlitinu](/sdks/overview#calls). Einingin býr í undirmöppu roamify-sdks svo útgáfur eru merktar `sdks/go/vX.Y.Z`.
+
+## Uppsetning [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## Biðlari [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+Fyrsta rök hvers kalls er `context.Context`. Fyrirspurnarbreytur eru ein `*EsimsListPackagesParams`-stíls struct; nil-reitur er ekki sendur. Notaðu `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` og `roamify.PtrBool` til að setja einn. Valkostir kalls koma síðast: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Fljótleg byrjun [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+Sjá [Seldu eSIM í appinu þínu](/guides/sell-esims-in-your-app).
+
+## Villur [#errors]
+
+Misheppnuð köll skila `*roamify.Error`. Go hefur enga undirflokka: prófaðu með `errors.Is` og nefndri villu (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). Tímamörk passa einnig `ErrConnection`. Sjá [SDK-villur](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhooks [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+Staðfestu hráu bætin áður en JSON er þátt. Sjá [Staðfesting webhooks](/webhooks/verification).

@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Install the Roamify Go module, construct a client, place an eSIM order, match named errors and verify webhook signatures. Go 1.21+, standard library only."
+---
+
+Go client for the Roamify partner API. Go 1.21 or later, no dependencies outside the standard library. Safe for concurrent use: make one client and share it. Module: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Source: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+Resources and methods are PascalCase (`client.Esims.ListPackages`). The full method list is on the [SDK overview](/sdks/overview#calls). The module lives in a subfolder of roamify-sdks, so its releases are tagged `sdks/go/vX.Y.Z`.
+
+## Install
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## Client
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+The first argument of every call is a `context.Context`. Query parameters are one `*EsimsListPackagesParams`-style struct; a nil field is not sent. Use `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` and `roamify.PtrBool` to set one. Per-call options come last: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Quick start
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+See [Sell eSIMs in your app](/guides/sell-esims-in-your-app).
+
+## Errors
+
+Failed calls return `*roamify.Error`. Go has no subclasses: test with `errors.Is` and a named error (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). A timeout also matches `ErrConnection`. See [SDK errors](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhooks
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+Verify the raw bytes before parsing JSON. See [Webhook verification](/webhooks/verification).

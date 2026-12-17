@@ -56,6 +56,8 @@ export async function llmsTxt(): Promise<string> {
     `- [Postman collection](${site.postman}): importable request collection`,
     `- [API Dog documentation](${site.apidog}): interactive API reference`,
     `- [GitHub repository](${site.repo}): source of these docs (${site.license} licensed)`,
+    `- [SDKs](${site.sdksRepo}): official clients for TypeScript, Python, Go, PHP, Java, .NET, Dart and Ruby`,
+    `- [MCP server](${site.mcp}/mcp): hosted Model Context Protocol server for the partner API (${site.mcpRepo})`,
     '',
   ].join('\n');
 }

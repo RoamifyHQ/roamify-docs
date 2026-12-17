@@ -1,0 +1,178 @@
+---
+title: "Pelayan MCP"
+sidebarTitle: "MCP"
+description: "Hubungkan Claude, Cursor, atau VS Code ke pelayan MCP Roamify: OAuth atau token Bearer, skop, konfirmasi, dan 49 alat untuk partner API."
+---
+
+Server [Model Context Protocol](https://modelcontextprotocol.io) untuk Roamify partner API. Memungkinkan pembantu AI seperti Claude, Cursor, dan VS Code menelusuri pakej eSIM, membuat dan mengelola pesanan, memeriksa pemakaian, mencari kurs, serta menangani voucher, bayaran balik, dan insurans perjalanan, memakai token akses anda.
+
+Server yang di-host adalah **`https://mcp.roamify.io/mcp`**. Memakai transport Streamable HTTP dan tidak menyimpan status sesi. Sumber: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Ini bukan [MCP dokumen](/api-reference#use-the-docs-from-your-ai-tools) di `https://docs.getroamify.com/api/mcp/`. MCP dokumen hanya mencari dan membaca halaman ini. Server di halaman ini **memanggil Roamify API** atas nama anda.
+
+<Callout type="warn">
+Alat pesanan, voucher, dan insurans memotong baki rakan kongsi. Hubungkan dulu dengan token Development (`https://mcp.roamify.io/mcp/dev`, atau pilih Development di halaman masuk).
+</Callout>
+
+## 1. Hubungkan [#1-connect]
+
+Salin token akses dari **API Keys** di [Partner Portal](https://partner.getroamify.com/sign-in). Partner Portal memanggilnya API Key.
+
+### Claude (claude.ai dan Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+Buka **Settings**, **Connectors**, **Add custom connector**, lalu tempel `https://mcp.roamify.io/mcp`. Claude membuka halaman masuk Roamify tempat anda menampal token, memilih Production atau Development, dan memilih apa yang boleh dilakukan Claude.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Lalu jalankan `/mcp` di Claude Code dan masuk ketika diminta.
+
+### Cursor, VS Code, dan klien lain dengan OAuth [#cursor-vs-code-and-other-clients-with-oauth]
+
+Tambahkan `https://mcp.roamify.io/mcp` sebagai pelayan MCP HTTP. Klien membuka halaman masuk yang sama.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### Klien tanpa OAuth, skrip, dan CI [#clients-without-oauth-scripts-and-ci]
+
+Kirim token di header dan lewati masuk:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Dengan token di header, pilih Development dengan `https://mcp.roamify.io/mcp/dev`, header `X-Roamify-Environment: development`, atau `?environment=development`. Batasi yang boleh dilakukan klien dengan `X-Roamify-Scopes: roamify:read roamify:order` (semua skop jika dikosongkan).
+
+## Cara kerja masuk [#how-sign-in-works]
+
+Pelayan ini ialah pelayan kebenaran OAuth 2.1-nya sendiri. Klien mendaftarkan diri, lalu menghantar anda ke `/authorize`. Di halaman itu anda menampal token Roamify, memilih persekitaran, dan mencentang skop. Pelayan memeriksa token terhadap `GET /api/balance` sebelum menerbitkan apa pun.
+
+Kemudian klien mendapat token akses dan refresh-nya sendiri, bukan token Roamify anda. Token Roamify disimpan terenkripsi bersama grant. Cabut grant dengan keluar di klien, atau rotasi API key di Partner Portal.
+
+Dengan token di header, pelayan meneruskannya ke Roamify API untuk setiap panggilan dan tidak menyimpan apa pun.
+
+## Cakupan [#scopes]
+
+| Cakupan | Yang diizinkan |
+| --- | --- |
+| `roamify:read` | Mencari paket, pesanan, eSIM, pemakaian, saldo, voucher, bayaran balik, insurans, dan kurs. Selalu aktif. |
+| `roamify:order` | Membuat pesanan eSIM, instan, top-up, voucher, dan insurans. Ini memotong baki Roamify anda. |
+| `roamify:manage` | Menerapkan profil eSIM dan insurans, membuat pautan pasang, menghantar SMS pasang, serta membuat atau membatalkan permintaan bayaran balik. |
+| `roamify:destructive` | Mencabut voucher. Tidak dapat dibatalkan. |
+
+Alat di luar skop yang diberikan disembunyikan dari klien.
+
+## Keamanan [#safety]
+
+- **Pengesahan semasa panggilan.** Setiap alat di luar `roamify:read` menerima bendera `confirm`. Tanpa `confirm: true` pelayan tidak mengubah apa pun dan memulangkan ringkasan untuk dipaparkan pembantu kepada anda.
+- **Tiada pesanan berganda.** Alat pesanan memerlukan `referenceId`. Roamify menolak `referenceId` yang diulang dengan `409 Conflict`. Perihalan alat menyuruh pembantu mencari pesanan berbanding cuba lagi dengan ID baharu. Lihat [Cubaan semula dan idempotensi](/guides/retries-and-idempotency).
+- **Pemeriksaan baki.** Ringkasan pesanan memaparkan baki semasa dan, untuk eSIM serta top-up, sama ada baki menampung jumlah anggaran.
+
+## Alat [#tools]
+
+49 alat: satu untuk setiap operasi di [Referensi API](/api-reference), plus tujuh yang menggabungkan panggilan. Input, deskripsi, dan tautan dokumen pada alat API berasal dari spesifikasi OpenAPI.
+
+Hasil dijaga di bawah 60.000 karakter. Yang lebih besar dipendekkan dengan memotong daftar terpanjang, bukan memotong JSON, dan catatan `_truncated` menjelaskan yang dihilangkan.
+
+### Alat gabungan [#combined-tools]
+
+Utamakan alat ini untuk pertanyaan produk. `search_docs` bekerja tanpa token.
+
+| Alat | Cakupan | Yang dilakukannya |
+| --- | --- | --- |
+| `find_esim_plans` | read | Mengurutkan pakej untuk perjalanan: negara, hari, data, hotspot, batas harga. Beberapa negara, hanya pakej yang mencakup semuanya. |
+| `get_esim_plan` | read | Detail lengkap satu paket: skop dan jaringan per negara, APN, throttling, syarat tanggal perjalanan. |
+| `check_device` | read | Apakah ponsel, tablet, atau jam ada di daftar kompatibel eSIM, dari nama yang ditulis longgar seperti "galaxy s21+". |
+| `find_top_ups` | read | Pemakaian eSIM dan top-up yang bisa diambil, difilter dan termurah dulu. |
+| `check_usage` | read | Pemakaian data hingga 10 eSIM dalam satu panggilan. |
+| `diagnose_esim` | read | Detail eSIM, peristiwa terbaru, pemakaian, dan riwayat pakej dalam satu panggilan, untuk pertanyaan dukungan. |
+| `search_docs` | none | Mencari dokumen ini dan memulangkan bahagian yang sepadan bersama pautan. Token tidak diperlukan. |
+
+### Alat API [#api-tools]
+
+Dalam tabel, "memotong baki anda" berarti `roamify:order`, "tidak dapat dibatalkan" pada pencabutan berarti `roamify:destructive`, dan setiap tulis lain membutuhkan `roamify:manage`.
+
+**Status dan katalog**
+
+| Alat | Panggilan API | Catatan |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | publik |
+| `get_esim_countries` | `GET /api/esim/countries` | publik |
+| `get_esim_packages` | `GET /api/esim/packages` | tampilan ringkas secara default; `view: full` untuk respons mentah |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Pesanan dan eSIM**
+
+| Alat | Panggilan API | Catatan |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | memotong baki anda |
+| `create_top_up_order` | `POST /api/esim/order/topup` | memotong baki anda |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | memotong baki anda |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | tidak dapat dibatalkan |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | tidak dapat dibatalkan |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Saldo, voucher, dan bayaran balik**
+
+| Alat | Panggilan API | Catatan |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | memotong baki anda |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | tidak dapat dibatalkan |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Asuransi, kurs, dan afiliasi**
+
+| Alat | Panggilan API | Catatan |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | publik |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | memotong baki anda |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | tidak dapat dibatalkan |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Langkah seterusnya [#next-steps]
+
+- Pakai [SDK](/sdks/overview) dalam kod produk untuk 42 operasi yang sama.
+- Arahkan pembantu ke [Jual eSIM dalam aplikasi anda](/guides/sell-esims-in-your-app) untuk alur pesan-lalu-terapkan.

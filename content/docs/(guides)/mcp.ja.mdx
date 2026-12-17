@@ -1,0 +1,178 @@
+---
+title: "MCP サーバー"
+sidebarTitle: "MCP"
+description: "Claude、Cursor、VS Code を Roamify MCP サーバーに接続します。OAuth または Bearer トークン、スコープ、確認、パートナー API 向けの 49 のツール。"
+---
+
+Roamify パートナー API 向けの [Model Context Protocol](https://modelcontextprotocol.io) サーバーです。Claude、Cursor、VS Code などの AI アシスタントが、ご自身のアクセストークンを使って eSIM パッケージの閲覧、注文の作成と管理、使用量の確認、為替レートの照会、バウチャー・返金・旅行保険の処理を行えます。
+
+ホスト型サーバーは **`https://mcp.roamify.io/mcp`** です。Streamable HTTP トランスポートを使用し、セッション状態は保持しません。ソース: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp)。
+
+これは `https://docs.getroamify.com/api/mcp/` の[ドキュメント MCP](/api-reference#use-the-docs-from-your-ai-tools) ではありません。ドキュメント MCP はこれらのページの検索と閲覧だけを行います。このページのサーバーは、あなたに代わって **Roamify API を呼び出します**。
+
+<Callout type="warn">
+注文、バウチャー、保険のツールはパートナー残高を消費します。まず開発用トークンで接続してください（`https://mcp.roamify.io/mcp/dev`、またはサインインページで開発環境を選択）。
+</Callout>
+
+## 1. 接続する [#1-connect]
+
+[Partner Portal](https://partner.getroamify.com/sign-in) の **API Keys** からアクセストークンをコピーします。Partner Portal では API Key と呼ばれています。
+
+### Claude（claude.ai と Claude Desktop） [#claude-claudeai-and-claude-desktop]
+
+**Settings**、**Connectors**、**Add custom connector** を開き、`https://mcp.roamify.io/mcp` を貼り付けます。Claude が Roamify のサインインページを開き、そこでトークンを貼り付け、本番または開発を選び、Claude に許可する操作を選択します。
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+その後、Claude Code で `/mcp` を実行し、求められたらサインインします。
+
+### Cursor、VS Code、その他の OAuth 対応クライアント [#cursor-vs-code-and-other-clients-with-oauth]
+
+`https://mcp.roamify.io/mcp` を HTTP MCP サーバーとして追加します。クライアントは同じサインインページを開きます。
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### OAuth 非対応のクライアント、スクリプト、CI [#clients-without-oauth-scripts-and-ci]
+
+ヘッダーでトークンを送り、サインインを省略します。
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+ヘッダートークンを使う場合、開発環境は `https://mcp.roamify.io/mcp/dev`、`X-Roamify-Environment: development` ヘッダー、または `?environment=development` で選びます。クライアントに許可する操作は `X-Roamify-Scopes: roamify:read roamify:order` で制限します（省略時はすべてのスコープ）。
+
+## サインインの仕組み [#how-sign-in-works]
+
+このサーバー自身が OAuth 2.1 の認可サーバーです。クライアントは自ら登録し、あなたを `/authorize` に送ります。そのページで Roamify のトークンを貼り付け、環境を選び、スコープにチェックを入れます。サーバーは何かを発行する前に、トークンを `GET /api/balance` で確認します。
+
+クライアントはその後、独自のアクセス／リフレッシュトークンを受け取り、Roamify のトークンは受け取りません。Roamify のトークンはグラントとともに暗号化して保管されます。グラントを取り消すには、クライアントでサインアウトするか、Partner Portal で API キーをローテーションしてください。
+
+ヘッダートークンの場合、サーバーは各呼び出しでそれを Roamify API に渡し、何も保存しません。
+
+## スコープ [#scopes]
+
+| スコープ | 許可される操作 |
+| --- | --- |
+| `roamify:read` | パッケージ、注文、eSIM、使用量、残高、バウチャー、返金、保険、為替レートの照会。常に有効です。 |
+| `roamify:order` | eSIM、インスタント、トップアップ、バウチャー、保険の注文。これらは Roamify の残高を消費します。 |
+| `roamify:manage` | eSIM と保険のプロファイル適用、インストールリンクの作成、インストール SMS の送信、返金リクエストの作成またはキャンセル。 |
+| `roamify:destructive` | バウチャーの取り消し。元に戻せません。 |
+
+付与されていないスコープのツールは、クライアントから隠されます。
+
+## 安全対策 [#safety]
+
+- **呼び出し時の確認。** `roamify:read` 以外のすべてのツールは `confirm` フラグを取ります。`confirm: true` がなければ、サーバーは何も変更せず、アシスタントがあなたに見せるための要約を返します。
+- **二重注文の防止。** 注文ツールは `referenceId` を必須とします。Roamify は繰り返された `referenceId` を `409 Conflict` で拒否します。ツールの説明では、新しい ID で再試行するのではなく、注文を照会するようアシスタントに指示しています。[再試行と冪等性](/guides/retries-and-idempotency)を参照してください。
+- **残高の確認。** 注文の要約には現在の残高が表示され、eSIM とトップアップの注文では見積もり合計を賄えるかどうかも示されます。
+
+## ツール [#tools]
+
+49 のツールがあります。[API リファレンス](/api-reference)の各操作に 1 つと、複数の呼び出しをまとめた 7 つです。API ツールの入力、説明、ドキュメントリンクは OpenAPI 仕様から来ています。
+
+結果は 60,000 文字未満に保たれます。それを超える場合は、JSON を切るのではなく最長のリストを短くし、何が省かれたかを `_truncated` の注記で示します。
+
+### 複合ツール [#combined-tools]
+
+商品に関する質問では、これらを優先してください。`search_docs` はトークンなしで動作します。
+
+| ツール | スコープ | できること |
+| --- | --- | --- |
+| `find_esim_plans` | read | 渡航向けにプランを順位付けします。国、日数、データ量、ホットスポット、価格上限。複数の国がある場合は、すべてをカバーするプランのみ。 |
+| `get_esim_plan` | read | 1 つのプランの詳細。国ごとのカバレッジとネットワーク、APN、スロットリング、渡航日の要否。 |
+| `check_device` | read | スマートフォン、タブレット、ウォッチが eSIM 対応リストにあるか。「galaxy s21+」のような曖昧な名前から判定します。 |
+| `find_top_ups` | read | eSIM の使用量と追加できるトップアップ。絞り込み、最安順。 |
+| `check_usage` | read | 最大 10 枚の eSIM のデータ使用量を 1 回の呼び出しで取得します。 |
+| `diagnose_esim` | read | eSIM の詳細、最近のイベント、使用量、パッケージ履歴を 1 回の呼び出しで取得します。サポート向け。 |
+| `search_docs` | none | これらのドキュメントを検索し、該当するセクションとリンクを返します。トークンは不要です。 |
+
+### API ツール [#api-tools]
+
+表の「残高を消費します」は `roamify:order`、「取り消しでは元に戻せません」は `roamify:destructive`、その他の書き込みはすべて `roamify:manage` が必要です。
+
+**ヘルスとカタログ**
+
+| ツール | API 呼び出し | 注記 |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | 公開 |
+| `get_esim_countries` | `GET /api/esim/countries` | 公開 |
+| `get_esim_packages` | `GET /api/esim/packages` | デフォルトはコンパクト表示。生の応答には `view: full` |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**注文と eSIM**
+
+| ツール | API 呼び出し | 注記 |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | 残高を消費します |
+| `create_top_up_order` | `POST /api/esim/order/topup` | 残高を消費します |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | 残高を消費します |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | 元に戻せません |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | 元に戻せません |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**残高、バウチャー、返金**
+
+| ツール | API 呼び出し | 注記 |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | 残高を消費します |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | 元に戻せません |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**保険、レート、アフィリエイト**
+
+| ツール | API 呼び出し | 注記 |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | 公開 |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | 残高を消費します |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | 元に戻せません |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## 次のステップ [#next-steps]
+
+- 同じ 42 の操作をプロダクトのコードから使うには、[SDK](/sdks/overview) を使用してください。
+- 注文してから適用する流れについては、アシスタントに [アプリで eSIM を販売する](/guides/sell-esims-in-your-app) を参照させてください。

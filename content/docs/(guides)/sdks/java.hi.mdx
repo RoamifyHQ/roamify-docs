@@ -1,0 +1,102 @@
+---
+title: "Java SDK"
+sidebarTitle: "Java"
+description: "com.getroamify:roamify-sdk बिल्ड करें, Roamify क्लाइंट बनाएँ, eSIM ऑर्डर दें, नामित अपवाद पकड़ें और Java 11+ में webhook सिग्नेचर सत्यापित करें।"
+---
+
+Roamify partner API का आधिकारिक Java क्लाइंट। Java 11+, `java.net.http` और Jackson, पैकेज `com.getroamify.sdk`। आर्टिफ़ैक्ट: `com.getroamify:roamify-sdk`। सोर्स: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java)। क्लाइंट थ्रेड-सेफ़ है; एक इंस्टेंस साझा करें।
+
+मेथड नाम camelCase हैं (`roamify.esims().listPackages`)। क्वेरी पैरामीटर प्रति कॉल एक छोटा पैरामीटर ऑब्जेक्ट हैं (`EsimsListPackagesParams`)। पूरी मेथड सूची [SDK अवलोकन](/sdks/overview#calls) पर है।
+
+<Callout type="warn">
+आर्टिफ़ैक्ट अभी Maven Central पर नहीं है। तब तक इसे [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) से बिल्ड करें और लोकल Maven रिपॉजिटरी में इंस्टॉल करें।
+</Callout>
+
+## इंस्टॉल [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## क्लाइंट [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+पाथ पैरामीटर पहला आर्ग्युमेंट है। अनुरोध बॉडी जनरेटेड मॉडल या `Map` है। `RequestOptions` आखिर में (`new RequestOptions().timeout(Duration.ofSeconds(120))`)।
+
+## त्वरित शुरुआत [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+[अपने ऐप में eSIM बेचें](/guides/sell-esims-in-your-app) देखें।
+
+## त्रुटियाँ [#errors]
+
+विफलताएँ `com.getroamify.sdk.RoamifyException` फेंकती हैं। `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` और `getHeaders()` पढ़ें। नामित सबक्लास: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`। [SDK त्रुटियाँ](/sdks/overview#errors) देखें।
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+अमान्य आर्ग्युमेंट `IllegalArgumentException` फेंकते हैं।
+
+## Webhook [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` `String` या `byte[]` हो सकता है। JSON डिकोड करने से पहले सत्यापित करें। [Webhook सत्यापन](/webhooks/verification) देखें।

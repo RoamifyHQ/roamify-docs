@@ -1,0 +1,83 @@
+---
+title: "Ruby SDK"
+sidebarTitle: "Ruby"
+description: "Instalējiet roamify gem, konstruējiet Roamify::Client, veiciet eSIM pasūtījumu, rescue nosauktas kļūdas un verificējiet webhook parakstus Ruby 3.0+."
+---
+
+Ruby klients Roamify partnera API. Ruby 3.0 vai jaunāks, bez izpildlaika atkarībām (pieprasījumi iet caur `Net::HTTP`). Gem: [`roamify`](https://rubygems.org/gems/roamify). Avots: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+Ieejas punkts ir `Roamify::Client` (Ruby jau izmanto `Roamify` kā moduli). Metožu un vaicājumu nosaukumi ir snake_case (`list_packages`, `country_code:` tiek sūtīts kā `countryCode`). Pieprasījuma ķermeņa heši saglabā API lauku nosaukumus, vai arī varat padot ģenerētu modeli. Pilnais metožu saraksts ir [SDK pārskatā](/sdks/overview#calls).
+
+## Instalēšana [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+Vai `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## Klients [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+Bez `api_key:` klients lasa `ROAMIFY_API_KEY` un izmet `ArgumentError`, ja tas nav iestatīts. Ceļa parametrs ir pirmais pozicionālais arguments. Vaicājuma parametri ir snake_case atslēgvārdu argumenti; tiek pieņemti arī API pašu nosaukumi. Izsaukuma opcijas: `request_options: { timeout: 120 }`. Modeļa atribūti ir snake_case (`package_id`); `to_hash` atgriež API JSON.
+
+## Ātrais sākums [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+esims = client.esims.provision(referenceId: "my-order-1001").data
+usage = client.esims.get_usage(iccid: esims.first["iccid"])
+puts order.data.id, usage.data.remaining_data
+```
+
+Skatiet [eSIM pārdošana jūsu lietotnē](/guides/sell-esims-in-your-app).
+
+## Kļūdas [#errors]
+
+Neizdevušies izsaukumi izmet `Roamify::Error` (`status`, `message`, `code`, `body`, `headers`). Nosauktās apakšklases: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError`. Nederīgi argumenti izmet `ArgumentError` pirms jebkura pieprasījuma. Skatiet [SDK kļūdas](/sdks/overview#errors).
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhooks [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+Verificējiet neapstrādāto ķermeni pirms parsēšanas. Skatiet [Webhook verifikācija](/webhooks/verification).

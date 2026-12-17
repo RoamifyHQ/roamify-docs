@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "დააინსტალირეთ Roamify Go მოდული, ააწყვეთ კლიენტი, განათავსეთ eSIM შეკვეთა, შეადარეთ სახელიანი შეცდომები და გადაამოწმეთ ვებჰუკის ხელმოწერები. Go 1.21+, მხოლოდ სტანდარტული ბიბლიოთეკა."
+---
+
+Roamify პარტნიორის API-ის Go კლიენტი. Go 1.21 ან უფრო ახალი, სტანდარტული ბიბლიოთეკის გარეთ დამოკიდებულებები არაა. უსაფრთხოა პარალელური გამოყენებისთვის: ერთი კლიენტი ააწყვეთ და გააზიარეთ. მოდული: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). წყარო: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+რესურსები და მეთოდები PascalCase-ია (`client.Esims.ListPackages`). სრული მეთოდების სია [SDK მიმოხილვაზეა](/sdks/overview#calls). მოდული roamify-sdks-ის ქვეფოლდერშია, ამიტომ რელიზები `sdks/go/vX.Y.Z`-ით ინიშნება.
+
+## ინსტალაცია [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## კლიენტი [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+ყოველი გამოძახების პირველი არგუმენტი `context.Context`-ია. Query პარამეტრები ერთი `*EsimsListPackagesParams` სტილის სტრუქტურაა; nil ველი არ იგზავნება. ერთის დასაყენებლად გამოიყენეთ `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` და `roamify.PtrBool`. გამოძახების პარამეტრები ბოლოს მოდის: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## სწრაფი დაწყება [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+იხ. [როგორ გავყიდოთ eSIM-ები თქვენს აპში](/guides/sell-esims-in-your-app).
+
+## შეცდომები [#errors]
+
+ჩავარდნილი გამოძახებები `*roamify.Error`-ს აბრუნებს. Go-ს ქვეკლასები არ აქვს: შეამოწმეთ `errors.Is`-ით და სახელიანი შეცდომით (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). ტაიმაუტი ასევე ემთხვევა `ErrConnection`-ს. იხ. [SDK-ის შეცდომები](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## ვებჰუკები [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+ნედლი ბაიტები JSON-ის დაპარსვამდე გადაამოწმეთ. იხ. [ვებჰუკის ვერიფიკაცია](/webhooks/verification).

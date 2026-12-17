@@ -1,0 +1,178 @@
+---
+title: "MCP 서버"
+sidebarTitle: "MCP"
+description: "Claude, Cursor, VS Code를 Roamify MCP 서버에 연결합니다. OAuth 또는 Bearer 토큰, 스코프, 확인, 파트너 API용 도구 49개."
+---
+
+Roamify 파트너 API용 [Model Context Protocol](https://modelcontextprotocol.io) 서버입니다. Claude, Cursor, VS Code 같은 AI 어시스턴트가 본인 액세스 토큰으로 eSIM 패키지를 둘러보고, 주문을 넣고 관리하고, 사용량을 확인하고, 환율을 조회하고, 바우처·환불·여행자 보험을 처리할 수 있게 합니다.
+
+호스팅 서버는 **`https://mcp.roamify.io/mcp`**입니다. Streamable HTTP 전송을 사용하며 세션 상태를 보관하지 않습니다. 소스: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+이것은 `https://docs.getroamify.com/api/mcp/`의 [문서 MCP](/api-reference#use-the-docs-from-your-ai-tools)가 아닙니다. 문서 MCP는 이 페이지를 검색하고 읽기만 합니다. 이 페이지의 서버는 사용자를 대신해 **Roamify API를 호출합니다**.
+
+<Callout type="warn">
+주문, 바우처, 보험 도구는 파트너 잔액을 차감합니다. 먼저 Development 토큰으로 연결하세요(`https://mcp.roamify.io/mcp/dev`, 또는 로그인 페이지에서 Development를 선택).
+</Callout>
+
+## 1. 연결하기 [#1-connect]
+
+[Partner Portal](https://partner.getroamify.com/sign-in)의 **API Keys**에서 액세스 토큰을 복사합니다. Partner Portal에서는 이를 API Key라고 부릅니다.
+
+### Claude(claude.ai 및 Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+**Settings**, **Connectors**, **Add custom connector**를 열고 `https://mcp.roamify.io/mcp`를 붙여 넣습니다. Claude가 Roamify 로그인 페이지를 열고, 토큰을 붙여 넣고 Production 또는 Development를 고르고 Claude가 할 수 있는 작업을 선택합니다.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+그런 다음 Claude Code에서 `/mcp`를 실행하고, 요청이 오면 로그인합니다.
+
+### Cursor, VS Code 및 OAuth를 지원하는 다른 클라이언트 [#cursor-vs-code-and-other-clients-with-oauth]
+
+`https://mcp.roamify.io/mcp`를 HTTP MCP 서버로 추가합니다. 클라이언트가 같은 로그인 페이지를 엽니다.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### OAuth가 없는 클라이언트, 스크립트, CI [#clients-without-oauth-scripts-and-ci]
+
+헤더로 토큰을 보내고 로그인을 건너뜁니다.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+헤더 토큰을 쓸 때는 `https://mcp.roamify.io/mcp/dev`, `X-Roamify-Environment: development` 헤더, 또는 `?environment=development`로 Development를 고릅니다. 클라이언트가 할 수 있는 작업은 `X-Roamify-Scopes: roamify:read roamify:order`로 제한합니다(생략하면 모든 스코프).
+
+## 로그인이 동작하는 방식 [#how-sign-in-works]
+
+이 서버 자체가 OAuth 2.1 인가 서버입니다. 클라이언트가 스스로 등록한 뒤 사용자를 `/authorize`로 보냅니다. 그 페이지에서 Roamify 토큰을 붙여 넣고, 환경을 고르고, 스코프에 체크합니다. 서버는 무엇이든 발급하기 전에 `GET /api/balance`로 토큰을 확인합니다.
+
+이후 클라이언트는 자신의 액세스 토큰과 리프레시 토큰을 받으며, Roamify 토큰은 받지 않습니다. Roamify 토큰은 그랜트와 함께 암호화되어 보관됩니다. 그랜트를 취소하려면 클라이언트에서 로그아웃하거나 Partner Portal에서 API 키를 교체하세요.
+
+헤더 토큰을 쓰면 서버는 호출마다 그 토큰을 Roamify API로 넘기고 아무것도 저장하지 않습니다.
+
+## 스코프 [#scopes]
+
+| 스코프 | 허용되는 작업 |
+| --- | --- |
+| `roamify:read` | 패키지, 주문, eSIM, 사용량, 잔액, 바우처, 환불, 보험, 환율 조회. 항상 켜져 있습니다. |
+| `roamify:order` | eSIM, 인스턴트, 충전, 바우처, 보험 주문. 이들은 Roamify 잔액을 차감합니다. |
+| `roamify:manage` | eSIM 및 보험 프로필 적용, 설치 링크 생성, 설치 SMS 전송, 환불 요청 생성 또는 취소. |
+| `roamify:destructive` | 바우처 취소. 되돌릴 수 없습니다. |
+
+부여되지 않은 스코프의 도구는 클라이언트에서 숨깁니다.
+
+## 안전 [#safety]
+
+- **호출 시 확인.** `roamify:read` 밖의 모든 도구는 `confirm` 플래그를 받습니다. `confirm: true`가 없으면 서버는 아무것도 바꾸지 않고, 어시스턴트가 보여 줄 요약을 반환합니다.
+- **중복 주문 없음.** 주문 도구는 `referenceId`가 필요합니다. Roamify는 반복된 `referenceId`를 `409 Conflict`로 거절합니다. 도구 설명은 새 ID로 재시도하지 말고 주문을 조회하라고 어시스턴트에 안내합니다. [재시도 및 멱등성](/guides/retries-and-idempotency)을 참고하세요.
+- **잔액 확인.** 주문 요약에는 현재 잔액이 나오고, eSIM과 충전 주문에서는 예상 합계를 충당할 수 있는지도 표시됩니다.
+
+## 도구 [#tools]
+
+도구 49개: [API 레퍼런스](/api-reference)의 각 작업마다 하나, 그리고 호출을 묶은 일곱 개. API 도구의 입력, 설명, 문서 링크는 OpenAPI 명세에서 옵니다.
+
+결과는 60,000자 미만으로 유지됩니다. 그보다 크면 JSON을 자르지 않고 가장 긴 목록을 줄이며, `_truncated` 주석이 빠진 내용을 알려 줍니다.
+
+### 결합 도구 [#combined-tools]
+
+상품 질문에는 이 도구를 우선하세요. `search_docs`는 토큰 없이 동작합니다.
+
+| 도구 | 스코프 | 하는 일 |
+| --- | --- | --- |
+| `find_esim_plans` | read | 여행에 맞게 플랜을 순위화합니다. 국가, 일수, 데이터, 핫스팟, 가격 상한. 국가가 여러 개면 모두를 덮는 플랜만. |
+| `get_esim_plan` | read | 플랜 하나의 전체 세부 정보. 국가별 커버리지와 네트워크, APN, 쓰로틀링, 여행 날짜 필요 여부. |
+| `check_device` | read | 휴대폰, 태블릿, 워치가 eSIM 호환 목록에 있는지. "galaxy s21+"처럼 느슨하게 쓴 이름으로 판별합니다. |
+| `find_top_ups` | read | eSIM 사용량과 넣을 수 있는 충전. 필터링하고 가장 싼 것부터. |
+| `check_usage` | read | 한 호출로 eSIM 최대 10개의 데이터 사용량. |
+| `diagnose_esim` | read | eSIM 세부 정보, 최근 이벤트, 사용량, 패키지 이력을 한 호출로. 지원 질문에 사용합니다. |
+| `search_docs` | none | 이 문서를 검색하고 맞는 섹션과 링크를 반환합니다. 토큰이 필요 없습니다. |
+
+### API 도구 [#api-tools]
+
+표에서 "잔액을 차감합니다"는 `roamify:order`, 취소의 "되돌릴 수 없습니다"는 `roamify:destructive`, 그 밖의 쓰기는 모두 `roamify:manage`가 필요합니다.
+
+**상태 확인과 카탈로그**
+
+| 도구 | API 호출 | 참고 |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | 공개 |
+| `get_esim_countries` | `GET /api/esim/countries` | 공개 |
+| `get_esim_packages` | `GET /api/esim/packages` | 기본은 간결한 보기. 원본 응답은 `view: full` |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**주문과 eSIM**
+
+| 도구 | API 호출 | 참고 |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | 잔액을 차감합니다 |
+| `create_top_up_order` | `POST /api/esim/order/topup` | 잔액을 차감합니다 |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | 잔액을 차감합니다 |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | 되돌릴 수 없습니다 |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | 되돌릴 수 없습니다 |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**잔액, 바우처, 환불**
+
+| 도구 | API 호출 | 참고 |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | 잔액을 차감합니다 |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | 되돌릴 수 없습니다 |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**보험, 환율, 제휴**
+
+| 도구 | API 호출 | 참고 |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | 공개 |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | 잔액을 차감합니다 |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | 되돌릴 수 없습니다 |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## 다음 단계 [#next-steps]
+
+- 제품 코드에서 같은 42개 작업을 쓰려면 [SDK](/sdks/overview)를 사용하세요.
+- 주문 후 적용 흐름은 어시스턴트에게 [앱에서 eSIM 판매하기](/guides/sell-esims-in-your-app)를 가리키세요.

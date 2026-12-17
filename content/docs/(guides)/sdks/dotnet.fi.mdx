@@ -1,0 +1,97 @@
+---
+title: ".NET-SDK"
+sidebarTitle: ".NET"
+description: "Asenna Roamify-NuGet-paketti, luo RoamifyClient, tee eSIM-tilaus, kiinniota nimetyt poikkeukset ja varmenna webhook-allekirjoitukset net8.0:ssa."
+---
+
+Asiakaskirjasto Roamify partner-API:lle. NuGet-paketti [`Roamify`](https://www.nuget.org/packages/Roamify), nimiavaruus `Roamify` (mallit `Roamify.Model`), kohde `net8.0`. Lähde: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). Luo yksi asiakas ja käytä sitä uudelleen; se on säieturvallinen.
+
+Resurssit ovat PascalCase-ominaisuuksia; metodit ovat PascalCase `Async`-päätteellä (`roamify.Esims.ListPackagesAsync`). Täysi metodilista on [SDK:n yleiskatsauksessa](/sdks/overview#calls).
+
+## Asennus [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## Asiakas [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+Asiakkaan dispose vapauttaa sen luoman `HttpClient`-olion. Välittämääsi handleria tai `HttpClient`-oliota ei disposed. Polkuparametri on ensimmäinen argumentti; kyselyparametrit ovat yksi objekti (`new EsimsListPackagesQuery { CountryCode = "JP" }`); asettamattomia ominaisuuksia ei lähetetä. Kutsukohtaiset asetukset tulevat viimeisenä.
+
+## Pika-aloitus [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+Katso [Näin myyt eSIMejä sovelluksessasi](/guides/sell-esims-in-your-app).
+
+## Virheet [#errors]
+
+Epäonnistumiset heittävät `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`). Nimetyt aliluokat: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Peruutus omalla `CancellationToken`-tokenilla heittää yhä `OperationCanceledException`. Katso [SDK-virheet](/sdks/overview#errors).
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhookit [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+Lue raaka runko ennen JSON:in jäsennystä. Katso [Webhookien varmennus](/webhooks/verification).

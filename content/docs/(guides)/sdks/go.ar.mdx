@@ -1,0 +1,91 @@
+---
+title: "حزمة SDK لـ Go"
+sidebarTitle: "Go"
+description: "ثبّت وحدة Go من Roamify، وأنشئ عميلًا، وقدّم طلب eSIM، وطابق الأخطاء المسماة، وتحقق من توقيعات خطافات الويب. Go 1.21+، المكتبة القياسية فقط."
+---
+
+عميل Go لـ Roamify partner API. Go 1.21 أو أحدث، بلا اعتماديات خارج المكتبة القياسية. آمن للاستخدام المتزامن: أنشئ عميلًا واحدًا وشاركه. الوحدة: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). المصدر: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+الموارد والتوابع PascalCase (`client.Esims.ListPackages`). قائمة التوابع الكاملة في [نظرة عامة على حزم SDK](/sdks/overview#calls). الوحدة في مجلد فرعي من roamify-sdks، لذا تُوسوم الإصدارات `sdks/go/vX.Y.Z`.
+
+## التثبيت [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## العميل [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+الوسيط الأول لكل استدعاء هو `context.Context`. معاملات الاستعلام بنية بأسلوب `*EsimsListPackagesParams`؛ لا يُرسل حقل nil. استخدم `roamify.PtrString` و`roamify.PtrInt32` و`roamify.PtrFloat64` و`roamify.PtrBool` لتعيين واحد. خيارات كل استدعاء في النهاية: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## بداية سريعة [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+راجع [بيع شرائح eSIM في تطبيقك](/guides/sell-esims-in-your-app).
+
+## الأخطاء [#errors]
+
+تعيد الاستدعاءات الفاشلة `*roamify.Error`. ليس لـ Go فئات فرعية: اختبر بـ `errors.Is` وخطأ مسمّى (`ErrNotFound` و`ErrRateLimit` و`ErrAuthentication` و`ErrConnection` و`ErrTimeout` و...). يطابق انتهاء المهلة أيضًا `ErrConnection`. راجع [أخطاء حزم SDK](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## خطافات الويب [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+تحقق من البايتات الخام قبل تحليل JSON. راجع [التحقق من خطافات الويب](/webhooks/verification).

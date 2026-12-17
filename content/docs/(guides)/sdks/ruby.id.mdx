@@ -1,0 +1,83 @@
+---
+title: "SDK Ruby"
+sidebarTitle: "Ruby"
+description: "Instal gem roamify, buat Roamify::Client, pesan eSIM, rescue error bernama, dan verifikasi tanda tangan webhook di Ruby 3.0+."
+---
+
+Klien Ruby untuk Roamify partner API. Ruby 3.0 atau lebih baru, tanpa dependensi runtime (permintaan lewat `Net::HTTP`). Gem: [`roamify`](https://rubygems.org/gems/roamify). Sumber: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+Titik masuk adalah `Roamify::Client` (Ruby sudah memakai `Roamify` sebagai modul). Nama metode dan query snake_case (`list_packages`, `country_code:` dikirim sebagai `countryCode`). Hash body permintaan mempertahankan nama field API, atau Anda dapat mengirim model yang digenerate. Daftar metode lengkap ada di [Ikhtisar SDK](/sdks/overview#calls).
+
+## Instal [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+Atau `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## Klien [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+Tanpa `api_key:` klien membaca `ROAMIFY_API_KEY` dan memunculkan `ArgumentError` jika belum di-set. Parameter path adalah argumen posisi pertama. Parameter query adalah argumen kata kunci snake_case; nama API sendiri juga diterima. Opsi per panggilan: `request_options: { timeout: 120 }`. Atribut model snake_case (`package_id`); `to_hash` mengembalikan JSON API.
+
+## Mulai cepat [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+esims = client.esims.provision(referenceId: "my-order-1001").data
+usage = client.esims.get_usage(iccid: esims.first["iccid"])
+puts order.data.id, usage.data.remaining_data
+```
+
+Lihat [Menjual eSIM di aplikasi Anda](/guides/sell-esims-in-your-app).
+
+## Error [#errors]
+
+Panggilan gagal memunculkan `Roamify::Error` (`status`, `message`, `code`, `body`, `headers`). Subclass bernama: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError`. Argumen tidak valid memunculkan `ArgumentError` sebelum permintaan dikirim. Lihat [Error SDK](/sdks/overview#errors).
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhook [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+Verifikasi body mentah sebelum parsing. Lihat [Verifikasi webhook](/webhooks/verification).

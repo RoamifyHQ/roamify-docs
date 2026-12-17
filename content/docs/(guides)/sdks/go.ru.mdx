@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "Установите модуль Roamify для Go, создайте клиент, оформите заказ eSIM, сопоставьте именованные ошибки и проверьте подписи вебхуков. Go 1.21+, только стандартная библиотека."
+---
+
+Клиент Go для партнёрского API Roamify. Go 1.21 или новее, без зависимостей вне стандартной библиотеки. Безопасен при параллельном использовании: создайте один клиент и используйте его совместно. Модуль: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Исходный код: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+Ресурсы и методы — PascalCase (`client.Esims.ListPackages`). Полный список методов — на странице [обзора SDK](/sdks/overview#calls). Модуль живёт в подпапке roamify-sdks, поэтому релизы помечаются как `sdks/go/vX.Y.Z`.
+
+## Установка [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## Клиент [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+Первый аргумент каждого вызова — `context.Context`. Параметры запроса — одна структура в стиле `*EsimsListPackagesParams`; поле nil не отправляется. Используйте `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` и `roamify.PtrBool`, чтобы задать значение. Параметры вызова идут последними: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Быстрый старт [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+См. [Продажа eSIM в вашем приложении](/guides/sell-esims-in-your-app).
+
+## Ошибки [#errors]
+
+Неудачные вызовы возвращают `*roamify.Error`. В Go нет подклассов: проверяйте через `errors.Is` и именованную ошибку (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). Тайм-аут также совпадает с `ErrConnection`. См. [Ошибки SDK](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Вебхуки [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+Проверяйте сырые байты до разбора JSON. См. [Проверка вебхуков](/webhooks/verification).

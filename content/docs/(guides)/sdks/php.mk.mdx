@@ -1,0 +1,91 @@
+---
+title: "PHP SDK"
+sidebarTitle: "PHP"
+description: "Инсталирајте roamify/sdk со Composer, конструирајте Roamify клиент, направете нарачка за eSIM, фатете именувани исклучоци и верификувајте потписи на webhook во PHP 8.1+."
+---
+
+Официјален PHP клиент за партнерскиот API на Roamify. PHP 8.1+, Guzzle 7, namespace `Roamify`. Пакет: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Пакетот се објавува од одвоениот репозиториум [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); issue-и отворајте во [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Извор: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Имињата на методите се camelCase (`$roamify->esims->listPackages`). Целиот список е на [прегледот на SDK](/sdks/overview#calls).
+
+## Инсталација [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Клиент [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Параметарот на патеката е првиот аргумент, параметрите на барањето се една низа со имињата на API, а телото на барањето е генериран модел или обична низа. Опциите по повик (`['timeout' => 120]`) доаѓаат на крај.
+
+## Брз почеток [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Видете [Продавајте eSIM во вашата апликација](/guides/sell-esims-in-your-app).
+
+## Грешки [#errors]
+
+Неуспесите фрлаат `Roamify\RoamifyException`. Читајте `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` и `getHeaders()`. Именувани подкласи: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Видете [Грешки на SDK](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Невалидни аргументи (недостасувачки клуч, непозната опција) фрлаат `InvalidArgumentException`.
+
+## Webhooks [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Верификувајте го суровото тело пред декодирање. Видете [Верификација на webhook](/webhooks/verification).

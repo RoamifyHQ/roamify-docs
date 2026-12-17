@@ -1,0 +1,90 @@
+---
+title: "Python SDK"
+sidebarTitle: "Python"
+description: "roamify パッケージをインストールし、Roamify クライアントを構築し、eSIM を注文し、名前付きエラーを処理し、Python 3.9+ で Webhook の署名を検証します。"
+---
+
+Roamify パートナー API の公式クライアントです。Python 3.9 以上、型付き（pydantic v2 モデル）、urllib3 ベース。パッケージ: [`roamify`](https://pypi.org/project/roamify/)。ソース: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python)。
+
+メソッド名とクエリ名は snake_case です（`list_packages`、`country_code=` は `countryCode` として送信されます）。リクエスト本文の dict は API のフィールド名（`packageId`、`referenceId`）を保持します。メソッドの一覧は [SDK の概要](/sdks/overview#calls)にあります。
+
+## インストール [#install]
+
+```bash
+pip install roamify
+```
+
+## クライアント [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` はコンテキストマネージャーでもあり（`with Roamify() as roamify:`）、コネクションプールを解放します。すべてのメソッドは最後のキーワードとして `timeout=` を取ります。
+
+## クイックスタート [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` は 1 回の呼び出しで注文とフルフィルメントを行います（`esims.provision` は不要）。タイムアウトは余裕を持って設定してください。[アプリで eSIM を販売する](/guides/sell-esims-in-your-app)を参照してください。
+
+## エラー [#errors]
+
+失敗は `RoamifyError`（`status`、`message`、`code`、`body`、`headers`）を送出します。名前付きサブクラス: `BadRequestError`、`AuthenticationError`、`PermissionDeniedError`、`NotFoundError`、`ConflictError`、`UnprocessableEntityError`、`RateLimitError`、`InternalServerError`、`APIConnectionError`、`APITimeoutError`。[SDK のエラー](/sdks/overview#errors)を参照してください。
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get("voucher-id")
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Webhook [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+JSON を解析する前に生の本文を検証してください。[Webhook の検証](/webhooks/verification)を参照してください。

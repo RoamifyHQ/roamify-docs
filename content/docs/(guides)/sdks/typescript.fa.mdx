@@ -1,0 +1,97 @@
+---
+title: "SDK مربوط به TypeScript و JavaScript"
+sidebarTitle: "TypeScript"
+description: "در Node.js بسته @roamify/sdk را نصب کنید، یک کلاینت Roamify بسازید، سفارش eSIM ثبت کنید، خطاهای نام‌دار را مدیریت کنید و امضاهای webhook را تأیید کنید."
+---
+
+کلاینت رسمی API شریک Roamify. Node.js 18+، بدون وابستگی زمان اجرا (از `fetch` سراسری استفاده می‌کند)، ESM و CommonJS، اعلامیه‌های نوع کامل. بسته: [`@roamify/sdk`](https://www.npmjs.com/package/@roamify/sdk). منبع: [sdks/typescript](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/typescript).
+
+نام متدها camelCase است. فهرست کامل در [نمای کلی SDK](/sdks/overview#calls) است.
+
+## نصب [#install]
+
+```bash
+npm install @roamify/sdk
+```
+
+## کلاینت [#client]
+
+```ts
+import { Roamify } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY, // the default
+  environment: 'development',          // default: 'production'
+  // baseUrl: 'http://localhost:4010', // optional override, wins over environment
+  // maxRetries: 2,                    // default 0: no retries
+  // timeout: 60_000,                  // per request, in ms (default 60 s)
+});
+```
+
+هر متد گزینه‌هایش را آخر می‌گیرد: `roamify.orders.createInstant(body, { timeout: 120_000, signal })`.
+
+## شروع سریع [#quick-start]
+
+```ts
+import { Roamify, RoamifyError } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY,
+  environment: 'development',
+});
+
+const catalog = await roamify.esims.listPackages({ countryCode: 'JP' });
+const pkg = catalog.data?.packages?.[0]?.packages?.[0];
+
+const order = await roamify.orders.create({
+  items: [{ packageId: pkg!.packageId!, quantity: 1 }],
+  referenceId: 'my-order-1001',
+});
+
+const applied = await roamify.esims.provision({ referenceId: 'my-order-1001' });
+const esims = applied.data as Array<{ iccid: string }>;
+const usage = await roamify.esims.getUsage({ iccid: esims[0].iccid });
+console.log(order.data?.id, usage.data?.remainingData);
+```
+
+`orders.createInstant` در یک فراخوانی سفارش می‌دهد و تحویل می‌کند (بدون `esims.provision`). مهلت زمانی سخاوتمندانه بدهید. [فروش eSIM در اپلیکیشن شما](/guides/sell-esims-in-your-app) را ببینید.
+
+## خطاها [#errors]
+
+شکست‌ها با `RoamifyError` (`status`، `message`، `code`، `body`، `headers`) رد می‌شوند. زیرکلاس‌های نام‌دار: `BadRequestError`، `AuthenticationError`، `PermissionDeniedError`، `NotFoundError`، `ConflictError`، `UnprocessableEntityError`، `RateLimitError`، `InternalServerError`، `APIConnectionError`، `APITimeoutError`. [خطاهای SDK](/sdks/overview#errors) را ببینید.
+
+```ts
+import { NotFoundError, RateLimitError } from '@roamify/sdk';
+
+try {
+  await roamify.vouchers.get(voucherId);
+} catch (err) {
+  if (err instanceof NotFoundError) {
+    // no such voucher
+  } else if (err instanceof RateLimitError) {
+    // slow down: err.headers?.['retry-after']
+  } else {
+    throw err;
+  }
+}
+```
+
+## Webhookها [#webhooks]
+
+```ts
+import express from 'express';
+import { Webhooks, WEBHOOK_SIGNATURE_HEADER } from '@roamify/sdk';
+
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const ok = Webhooks.verifySignature(
+    req.body,
+    req.get(WEBHOOK_SIGNATURE_HEADER),
+    process.env.ROAMIFY_WEBHOOK_SECRET,
+  );
+  if (!ok) return res.sendStatus(401);
+  const event = JSON.parse(req.body.toString('utf8'));
+  res.sendStatus(200);
+});
+```
+
+بدنه خام را قبل از تجزیه JSON تأیید کنید. [تأیید webhook](/webhooks/verification) را ببینید.

@@ -1,0 +1,97 @@
+---
+title: "TypeScript ಮತ್ತು JavaScript SDK"
+sidebarTitle: "TypeScript"
+description: "@roamify/sdk ಸ್ಥಾಪಿಸಿ, Roamify ಕ್ಲೈಂಟ್ ನಿರ್ಮಿಸಿ, eSIM ಆರ್ಡರ್ ಮಾಡಿ, ಹೆಸರಿಸಲಾದ ದೋಷಗಳನ್ನು ನಿರ್ವಹಿಸಿ ಮತ್ತು Node.js ನಲ್ಲಿ ವೆಬ್‌ಹುಕ್ ಸಹಿ ಪರಿಶೀಲಿಸಿ."
+---
+
+Roamify partner API ಗಾಗಿ ಅಧಿಕೃತ ಕ್ಲೈಂಟ್. Node.js 18+, ರನ್‌ಟೈಮ್ ಅವಲಂಬನೆಗಳಿಲ್ಲ (ಜಾಗತಿಕ `fetch` ಬಳಸುತ್ತದೆ), ESM ಮತ್ತು CommonJS, ಪೂರ್ಣ ಟೈಪ್ ಘೋಷಣೆಗಳು. ಪ್ಯಾಕೇಜ್: [`@roamify/sdk`](https://www.npmjs.com/package/@roamify/sdk). ಮೂಲ: [sdks/typescript](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/typescript).
+
+ವಿಧಾನ ಹೆಸರುಗಳು camelCase. ಪೂರ್ಣ ಪಟ್ಟಿ [SDK ಅವಲೋಕನ](/sdks/overview#calls) ನಲ್ಲಿದೆ.
+
+## ಸ್ಥಾಪಿಸಿ [#install]
+
+```bash
+npm install @roamify/sdk
+```
+
+## ಕ್ಲೈಂಟ್ [#client]
+
+```ts
+import { Roamify } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY, // the default
+  environment: 'development',          // default: 'production'
+  // baseUrl: 'http://localhost:4010', // optional override, wins over environment
+  // maxRetries: 2,                    // default 0: no retries
+  // timeout: 60_000,                  // per request, in ms (default 60 s)
+});
+```
+
+ಪ್ರತಿ ವಿಧಾನವು ಆಯ್ಕೆಗಳನ್ನು ಕೊನೆಯಲ್ಲಿ ತೆಗೆದುಕೊಳ್ಳುತ್ತದೆ: `roamify.orders.createInstant(body, { timeout: 120_000, signal })`.
+
+## ತ್ವರಿತ ಆರಂಭ [#quick-start]
+
+```ts
+import { Roamify, RoamifyError } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY,
+  environment: 'development',
+});
+
+const catalog = await roamify.esims.listPackages({ countryCode: 'JP' });
+const pkg = catalog.data?.packages?.[0]?.packages?.[0];
+
+const order = await roamify.orders.create({
+  items: [{ packageId: pkg!.packageId!, quantity: 1 }],
+  referenceId: 'my-order-1001',
+});
+
+const applied = await roamify.esims.provision({ referenceId: 'my-order-1001' });
+const esims = applied.data as Array<{ iccid: string }>;
+const usage = await roamify.esims.getUsage({ iccid: esims[0].iccid });
+console.log(order.data?.id, usage.data?.remainingData);
+```
+
+`orders.createInstant` ಒಂದೇ ಕರೆಯಲ್ಲಿ ಆರ್ಡರ್ ಮಾಡಿ ಪೂರೈಸುತ್ತದೆ (`esims.provision` ಇಲ್ಲ). ಉದಾರ ಟೈಮ್‌ಔಟ್ ನೀಡಿ. [ನಿಮ್ಮ ಆ್ಯಪ್‌ನಲ್ಲಿ eSIMಗಳನ್ನು ಮಾರಾಟ ಮಾಡಿ](/guides/sell-esims-in-your-app) ನೋಡಿ.
+
+## ದೋಷಗಳು [#errors]
+
+ವೈಫಲ್ಯಗಳು `RoamifyError` (`status`, `message`, `code`, `body`, `headers`) ನೊಂದಿಗೆ reject ಆಗುತ್ತವೆ. ಹೆಸರಿಸಲಾದ ಉಪವರ್ಗಗಳು: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. [SDK ದೋಷಗಳು](/sdks/overview#errors) ನೋಡಿ.
+
+```ts
+import { NotFoundError, RateLimitError } from '@roamify/sdk';
+
+try {
+  await roamify.vouchers.get(voucherId);
+} catch (err) {
+  if (err instanceof NotFoundError) {
+    // no such voucher
+  } else if (err instanceof RateLimitError) {
+    // slow down: err.headers?.['retry-after']
+  } else {
+    throw err;
+  }
+}
+```
+
+## ವೆಬ್‌ಹುಕ್‌ಗಳು [#webhooks]
+
+```ts
+import express from 'express';
+import { Webhooks, WEBHOOK_SIGNATURE_HEADER } from '@roamify/sdk';
+
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const ok = Webhooks.verifySignature(
+    req.body,
+    req.get(WEBHOOK_SIGNATURE_HEADER),
+    process.env.ROAMIFY_WEBHOOK_SECRET,
+  );
+  if (!ok) return res.sendStatus(401);
+  const event = JSON.parse(req.body.toString('utf8'));
+  res.sendStatus(200);
+});
+```
+
+JSON ಪಾರ್ಸ್ ಮಾಡುವ ಮೊದಲು ಕಚ್ಚಾ ಬಾಡಿ ಪರಿಶೀಲಿಸಿ. [ವೆಬ್‌ಹುಕ್ ಪರಿಶೀಲನೆ](/webhooks/verification) ನೋಡಿ.

@@ -1,0 +1,91 @@
+---
+title: "Go SDK"
+sidebarTitle: "Go"
+description: "安裝 Roamify Go 模組，建構用戶端，下 eSIM 訂單，比對具名錯誤，並驗證 Webhook 簽章。Go 1.21+，僅使用標準函式庫。"
+---
+
+Roamify 合作夥伴 API 的 Go 用戶端。Go 1.21 以上，標準函式庫之外無相依套件。可安全並行使用：建立一個用戶端並共享它。模組：[`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go)。原始碼：[sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go)。
+
+資源和方法使用 PascalCase（`client.Esims.ListPackages`）。完整方法清單見 [SDK 概覽](/sdks/overview#calls)。該模組位於 roamify-sdks 的子資料夾中，因此其發布以 `sdks/go/vX.Y.Z` 加上標籤。
+
+## 安裝 [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## 用戶端 [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+每次呼叫的第一個參數是 `context.Context`。查詢參數是一個 `*EsimsListPackagesParams` 風格的結構體；nil 欄位不會傳送。使用 `roamify.PtrString`、`roamify.PtrInt32`、`roamify.PtrFloat64` 和 `roamify.PtrBool` 來設定值。每次呼叫的選項放在最後：`roamify.WithRequestTimeout(2*time.Minute)`。
+
+## 快速入門 [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+請參閱[在您的 App 中銷售 eSIM](/guides/sell-esims-in-your-app)。
+
+## 錯誤 [#errors]
+
+失敗的呼叫會傳回 `*roamify.Error`。Go 沒有子類：使用 `errors.Is` 和具名錯誤（`ErrNotFound`、`ErrRateLimit`、`ErrAuthentication`、`ErrConnection`、`ErrTimeout` 等）進行測試。逾時也會匹配 `ErrConnection`。請參閱 [SDK 錯誤](/sdks/overview#errors)。
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhook [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+請在剖析 JSON 之前驗證原始位元組。請參閱 [Webhook 驗證](/webhooks/verification)。

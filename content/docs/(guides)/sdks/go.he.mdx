@@ -1,0 +1,91 @@
+---
+title: "SDK של Go"
+sidebarTitle: "Go"
+description: "התקינו את מודול Go של Roamify, בנו לקוח, בצעו הזמנת eSIM, התאימו שגיאות בעלות שם ואמתו חתימות webhook. Go 1.21+, ספרייה סטנדרטית בלבד."
+---
+
+לקוח Go ל-API השותפים של Roamify. Go 1.21 ואילך, בלי תלויות מחוץ לספרייה הסטנדרטית. בטוח לשימוש מקבילי: צרו לקוח אחד ושתפו אותו. מודול: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). מקור: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+משאבים ושיטות הם PascalCase (`client.Esims.ListPackages`). רשימת השיטות המלאה בדף [סקירת ה-SDK](/sdks/overview#calls). המודול נמצא בתת-תיקייה של roamify-sdks, לכן מהדורותיו מסומנות `sdks/go/vX.Y.Z`.
+
+## התקנה [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## לקוח [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+הארגומנט הראשון של כל קריאה הוא `context.Context`. פרמטרי שאילתה הם struct אחד בסגנון `*EsimsListPackagesParams`; שדה nil לא נשלח. השתמשו ב-`roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` ו-`roamify.PtrBool` כדי להגדיר אחד. אפשרויות לקריאה מגיעות בסוף: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## התחלה מהירה [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+ראו [מכירת eSIM באפליקציה שלכם](/guides/sell-esims-in-your-app).
+
+## שגיאות [#errors]
+
+קריאות שנכשלו מחזירות `*roamify.Error`. ב-Go אין תת-מחלקות: בדקו עם `errors.Is` ושגיאה בעלת שם (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). פסק זמן גם תואם ל-`ErrConnection`. ראו [שגיאות SDK](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhooks [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+אמתו את הבתים הגולמיים לפני פענוח JSON. ראו [אימות webhook](/webhooks/verification).

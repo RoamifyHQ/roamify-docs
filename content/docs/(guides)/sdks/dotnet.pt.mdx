@@ -1,0 +1,97 @@
+---
+title: "SDK de .NET"
+sidebarTitle: ".NET"
+description: "Instale o pacote NuGet Roamify, construa um RoamifyClient, faça um pedido de eSIM, capture exceções nomeadas e verifique assinaturas de webhook em net8.0."
+---
+
+Biblioteca cliente da API de parceiros da Roamify. Pacote NuGet [`Roamify`](https://www.nuget.org/packages/Roamify), namespace `Roamify` (modelos em `Roamify.Model`), alvo `net8.0`. Código-fonte: [sdks/dotnet](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/dotnet). Crie um cliente e reutilize-o; ele é thread-safe.
+
+Os recursos são propriedades PascalCase; os métodos são PascalCase com `Async` (`roamify.Esims.ListPackagesAsync`). A lista completa de métodos está na [visão geral dos SDKs](/sdks/overview#calls).
+
+## Instalar [#install]
+
+```bash
+dotnet add package Roamify --version 0.2.0
+```
+
+## Cliente [#client]
+
+```csharp
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"), // the default when ApiKey is not set
+    Environment = RoamifyEnvironment.Development,                  // default: Production
+    // BaseUrl = "http://localhost:4010",
+    MaxRetries = 2,                                                 // default: 0
+    Timeout = TimeSpan.FromSeconds(60),                             // default: 60 s
+});
+```
+
+Ao fazer dispose do cliente, o `HttpClient` que ele criou é liberado. Um handler ou `HttpClient` que você passar não sofre dispose. Um parâmetro de caminho é o primeiro argumento; os parâmetros de consulta são um objeto (`new EsimsListPackagesQuery { CountryCode = "JP" }`); propriedades não definidas não são enviadas. As opções por chamada vêm por último.
+
+## Início rápido [#quick-start]
+
+```csharp
+using Roamify;
+using Roamify.Model;
+
+using var roamify = new RoamifyClient(new RoamifyOptions
+{
+    ApiKey = Environment.GetEnvironmentVariable("ROAMIFY_API_KEY"),
+    Environment = RoamifyEnvironment.Development,
+});
+
+var catalog = await roamify.Esims.ListPackagesAsync(new EsimsListPackagesQuery { CountryCode = "JP" });
+var package = catalog.Data!.Packages![0].Packages![0];
+
+var order = await roamify.Orders.CreateAsync(
+    new CreateEsimOrderRequest(new List<OrderItemInput> { new(package.PackageId!, quantity: 1) })
+    {
+        ReferenceId = "order-2026-0001",
+    });
+var esimId = order.Data!.Items![0].EsimId!;
+
+var esim = await roamify.Esims.GetAsync(new EsimsGetQuery { EsimId = esimId });
+var usage = await roamify.Esims.GetUsageAsync(new EsimsGetUsageQuery { Iccid = esim.Data!.Iccid! });
+Console.WriteLine($"{order.Data.Id}: {usage.Data!.RemainingData} of {usage.Data.AllowedData} left");
+```
+
+Consulte [Venda eSIMs no seu app](/guides/sell-esims-in-your-app).
+
+## Erros [#errors]
+
+As falhas lançam `RoamifyException` (`Status`, `Message`, `ErrorCode`, `Body`, `Headers`). Subclasses nomeadas: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Cancelar com o seu próprio `CancellationToken` ainda lança `OperationCanceledException`. Consulte [Erros do SDK](/sdks/overview#errors).
+
+```csharp
+try
+{
+    var order = await roamify.Orders.GetAsync(new OrdersGetQuery { ReferenceId = "my-ref-1" });
+}
+catch (NotFoundException)
+{
+    // no order with that referenceId yet: safe to place it
+}
+catch (RateLimitException e)
+{
+    Console.WriteLine($"Rate limited: {e.Message}");
+}
+catch (ApiTimeoutException)
+{
+    // no answer in time; the request may still have reached the API
+}
+```
+
+## Webhooks [#webhooks]
+
+```csharp
+using var reader = new StreamReader(Request.Body);
+string rawBody = await reader.ReadToEndAsync();
+string? signature = Request.Headers[Webhooks.SignatureHeader]; // X-Roamify-Signature
+
+if (!Webhooks.VerifySignature(rawBody, signature, webhookSecret))
+{
+    return Unauthorized();
+}
+```
+
+Leia o corpo bruto antes de qualquer análise JSON. Consulte [Verificação de webhooks](/webhooks/verification).

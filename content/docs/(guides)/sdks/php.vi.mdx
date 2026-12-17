@@ -1,0 +1,91 @@
+---
+title: "PHP SDK"
+sidebarTitle: "PHP"
+description: "Cài đặt roamify/sdk bằng Composer, khởi tạo client Roamify, đặt đơn eSIM, bắt exception có tên và xác minh chữ ký webhook trong PHP 8.1+."
+---
+
+Client PHP chính thức cho Roamify partner API. PHP 8.1+, Guzzle 7, namespace `Roamify`. Gói: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Gói được xuất bản từ kho tách [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php); mở issue trong [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks). Nguồn: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Tên phương thức là camelCase (`$roamify->esims->listPackages`). Danh sách đầy đủ nằm trên [Tổng quan SDK](/sdks/overview#calls).
+
+## Cài đặt [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Client [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Tham số path là đối số đầu, query parameter là một mảng với tên của API, và request body là model được sinh hoặc mảng thường. Options mỗi lời gọi (`['timeout' => 120]`) ở cuối.
+
+## Bắt đầu nhanh [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+Xem [Bán eSIM trong ứng dụng của bạn](/guides/sell-esims-in-your-app).
+
+## Lỗi [#errors]
+
+Thất bại ném `Roamify\RoamifyException`. Đọc `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` và `getHeaders()`. Subclass có tên: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Xem [Lỗi SDK](/sdks/overview#errors).
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Đối số không hợp lệ (thiếu khóa, option lạ) ném `InvalidArgumentException`.
+
+## Webhook [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Xác minh thân thô trước khi giải mã. Xem [Xác minh webhook](/webhooks/verification).

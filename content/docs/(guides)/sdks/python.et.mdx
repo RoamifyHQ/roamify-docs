@@ -1,0 +1,90 @@
+---
+title: "Pythoni SDK"
+sidebarTitle: "Python"
+description: "Paigaldage roamify pakett, looge Roamify klient, tehke eSIM-tellimus, käsitlege nimega vigu ja kontrollige webhooki allkirju Python 3.9+."
+---
+
+Ametlik klient Roamify partneri API-le. Python 3.9+, tüübistatud (pydantic v2 mudelid), urllib3 peal. Pakett: [`roamify`](https://pypi.org/project/roamify/). Allikas: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+Meetodite ja päringu nimed on snake_case (`list_packages`, `country_code=` saadetakse kui `countryCode`). Päringu keha dictid hoiavad API väljanimesid (`packageId`, `referenceId`). Täielik meetodite loend on [SDK ülevaates](/sdks/overview#calls).
+
+## Paigaldus [#install]
+
+```bash
+pip install roamify
+```
+
+## Klient [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` on ka kontekstohaldur (`with Roamify() as roamify:`), mis vabastab ühenduste bassein. Iga meetod võtab viimase võtmesõnana `timeout=`.
+
+## Kiirstart [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` tellib ja täidab ühe kutsega (ilma `esims.provision`). Andke helde ajalõpp. Vt [eSIM-ide müümine oma rakenduses](/guides/sell-esims-in-your-app).
+
+## Vead [#errors]
+
+Tõrked viskavad `RoamifyError` (`status`, `message`, `code`, `body`, `headers`). Nimega alamklassid: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. Vt [SDK vead](/sdks/overview#errors).
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get("voucher-id")
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Webhookid [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+Kontrollige toorest keha enne JSON-i parsimist. Vt [Webhookide kontrollimine](/webhooks/verification).

@@ -1,0 +1,178 @@
+---
+title: "MCP sunucusu"
+sidebarTitle: "MCP"
+description: "Claude, Cursor veya VS Code'u Roamify MCP sunucusuna bağlayın: OAuth veya Bearer token, kapsamlar, onay ve partner API için 49 araç."
+---
+
+Roamify partner API için bir [Model Context Protocol](https://modelcontextprotocol.io) sunucusu. Claude, Cursor ve VS Code gibi yapay zeka asistanlarının kendi erişim token'ınızla eSIM paketlerine bakmasına, sipariş vermesine ve yönetmesine, kullanımı kontrol etmesine, döviz kurlarına bakmasına ve kupon, iade ve seyahat sigortasını işlemesine olanak tanır.
+
+Barındırılan sunucu **`https://mcp.roamify.io/mcp`**. Streamable HTTP taşımasını kullanır ve oturum durumu tutmaz. Kaynak: [RoamifyHQ/roamify-mcp](https://github.com/RoamifyHQ/roamify-mcp).
+
+Bu, `https://docs.getroamify.com/api/mcp/` adresindeki [docs MCP](/api-reference#use-the-docs-from-your-ai-tools) değildir. Docs MCP yalnızca bu sayfaları arar ve okur. Bu sayfadaki sunucu sizin adınıza **Roamify API'yi çağırır**.
+
+<Callout type="warn">
+Sipariş, kupon ve sigorta araçları partner bakiyenizi düşer. Önce Geliştirme token'ı ile bağlanın (`https://mcp.roamify.io/mcp/dev` veya oturum açma sayfasında Geliştirme'yi seçin).
+</Callout>
+
+## 1. Bağlanın [#1-connect]
+
+Erişim token'ınızı [Partner Portal](https://partner.getroamify.com/sign-in) içindeki **API Keys** bölümünden kopyalayın. Partner Portal buna API Key der.
+
+### Claude (claude.ai ve Claude Desktop) [#claude-claudeai-and-claude-desktop]
+
+**Settings**, **Connectors**, **Add custom connector** açın ve `https://mcp.roamify.io/mcp` yapıştırın. Claude, token'ınızı yapıştıracağınız, Production veya Development seçeceğiniz ve Claude'un neler yapabileceğini belirleyeceğiniz bir Roamify oturum açma sayfası açar.
+
+### Claude Code [#claude-code]
+
+```bash
+claude mcp add --transport http roamify https://mcp.roamify.io/mcp
+```
+
+Ardından Claude Code'da `/mcp` çalıştırın ve istediğinde oturum açın.
+
+### Cursor, VS Code ve OAuth kullanan diğer istemciler [#cursor-vs-code-and-other-clients-with-oauth]
+
+`https://mcp.roamify.io/mcp` adresini HTTP MCP sunucusu olarak ekleyin. İstemci aynı oturum açma sayfasını açar.
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp"
+    }
+  }
+}
+```
+
+### OAuth'suz istemciler, betikler ve CI [#clients-without-oauth-scripts-and-ci]
+
+Token'ı başlıkta gönderin ve oturum açmayı atlayın:
+
+```json
+{
+  "mcpServers": {
+    "roamify": {
+      "url": "https://mcp.roamify.io/mcp",
+      "headers": { "Authorization": "Bearer YOUR_ROAMIFY_API_KEY" }
+    }
+  }
+}
+```
+
+Başlık token'ı ile Geliştirme'yi `https://mcp.roamify.io/mcp/dev`, `X-Roamify-Environment: development` başlığı veya `?environment=development` ile seçin. İstemcinin neler yapabileceğini `X-Roamify-Scopes: roamify:read roamify:order` ile sınırlayın (atlanırsa tüm kapsamlar).
+
+## Oturum açma nasıl çalışır [#how-sign-in-works]
+
+Sunucu kendi OAuth 2.1 yetkilendirme sunucusudur. İstemciler kendilerini kaydeder, sonra sizi `/authorize` adresine gönderir. O sayfada Roamify token'ınızı yapıştırır, ortamı seçer ve kapsamları işaretlersiniz. Sunucu bir şey vermeden önce token'ı `GET /api/balance` ile kontrol eder.
+
+İstemci ardından kendi erişim ve yenileme token'larını alır, asla sizin Roamify token'ınızı değil. Roamify token'ınız grant ile şifreli tutulur. Grant'ı istemcide oturumu kapatarak iptal edin veya Partner Portal'da API anahtarını döndürün.
+
+Başlık token'ı ile sunucu her çağrıda onu Roamify API'ye iletir ve hiçbir şey saklamaz.
+
+## Kapsamlar [#scopes]
+
+| Kapsam | Ne izin verir |
+| --- | --- |
+| `roamify:read` | Paketleri, siparişleri, eSIM'leri, kullanımı, bakiyeyi, kuponları, iadeleri, sigortayı ve döviz kurlarını sorgulayın. Her zaman açık. |
+| `roamify:order` | eSIM, anlık, yükleme, kupon ve sigorta siparişleri verin. Bunlar Roamify bakiyenizi düşer. |
+| `roamify:manage` | eSIM ve sigorta profillerini uygulayın, kurulum bağlantıları oluşturun, kurulum SMS'i gönderin ve iade talepleri oluşturun veya iptal edin.  |
+| `roamify:destructive` | Kuponları iptal edin. Bu geri alınamaz. |
+
+Verilen kapsamların dışındaki araçlar istemciden gizlenir.
+
+## Güvenlik [#safety]
+
+- **Çağrı anında onay.** `roamify:read` dışındaki her araç bir `confirm` bayrağı alır. `confirm: true` olmadan sunucu hiçbir şeyi değiştirmez ve asistanın size göstereceği bir özet döndürür.
+- **Çift sipariş yok.** Sipariş araçları bir `referenceId` ister. Roamify tekrarlanan `referenceId`'yi `409 Conflict` ile reddeder. Araç açıklaması asistanın yeni bir kimlikle yeniden denemek yerine siparişi aramasını söyler. Bkz. [Yeniden denemeler ve idempotency](/guides/retries-and-idempotency).
+- **Bakiye kontrolü.** Sipariş özetleri mevcut bakiyenizi ve eSIM ile yükleme siparişlerinde tahmini tutarı karşılayıp karşılamadığını gösterir.
+
+## Araçlar [#tools]
+
+49 araç: [API referansındaki](/api-reference) her işlem için bir tane, artı çağrıları birleştiren yedi araç. API araçlarındaki girdiler, açıklamalar ve belge bağlantıları OpenAPI spesifikasyonundan gelir.
+
+Sonuçlar 60.000 karakterin altında tutulur. Daha büyük olanlar en uzun listeler kırpılarak kısaltılır, JSON kesilmez ve `_truncated` notu neyin çıkarıldığını söyler.
+
+### Birleşik araçlar [#combined-tools]
+
+Ürün soruları için bunları tercih edin. `search_docs` token olmadan çalışır.
+
+| Araç | Kapsam | Ne yapar |
+| --- | --- | --- |
+| `find_esim_plans` | read | Bir gezi için tarifeleri sıralar: ülkeler, günler, veri, hotspot, fiyat tavanı. Birden fazla ülkede yalnızca hepsini kapsayan tarifeler. |
+| `get_esim_plan` | read | Bir tarifenin tam ayrıntıları: ülke başına kapsama ve şebekeler, APN, kısıtlama, seyahat tarihi şartı. |
+| `check_device` | read | Bir telefon, tablet veya saatin eSIM uyumlu listede olup olmadığı, "galaxy s21+" gibi gevşek yazılmış bir addan. |
+| `find_top_ups` | read | Bir eSIM'in kullanımı ve alabileceği yüklemeler, filtrelenmiş ve en ucuzu önce. |
+| `check_usage` | read | Tek çağrıda 10 eSIM'e kadar veri kullanımı. |
+| `diagnose_esim` | read | Destek soruları için tek çağrıda eSIM ayrıntıları, son olaylar, kullanım ve paket geçmişi. |
+| `search_docs` | none | Bu belgeleri arar ve bağlantılarla eşleşen bölümleri döndürür. Token gerekmez. |
+
+### API araçları [#api-tools]
+
+Tablolarda "bakiyenizi düşer" `roamify:order`, iptalde "geri alınamaz" `roamify:destructive` demektir ve diğer her yazma `roamify:manage` ister.
+
+**Sağlık ve katalog**
+
+| Araç | API çağrısı | Notlar |
+| --- | --- | --- |
+| `get_health` | `GET /api/health` | herkese açık |
+| `get_esim_countries` | `GET /api/esim/countries` | herkese açık |
+| `get_esim_packages` | `GET /api/esim/packages` | varsayılan kompakt görünüm; ham yanıt için `view: full` |
+| `get_compatible_devices` | `GET /api/compatible-devices` | |
+
+**Siparişler ve eSIM'ler**
+
+| Araç | API çağrısı | Notlar |
+| --- | --- | --- |
+| `get_esim_order` | `GET /api/esim/order` | |
+| `create_esim_order` | `POST /api/esim/order` | bakiyenizi düşer |
+| `create_top_up_order` | `POST /api/esim/order/topup` | bakiyenizi düşer |
+| `create_instant_esim_order` | `POST /api/esim/order/instant` | bakiyenizi düşer |
+| `list_esim_orders` | `GET /api/esim/orders` | |
+| `apply_esim_profile` | `POST /api/esim/apply` | geri alınamaz |
+| `get_esim_usage` | `GET /api/esim/usage` | |
+| `get_esim_usage_details` | `GET /api/esim/usage/details` | |
+| `get_compatible_top_up_packages` | `GET /api/esim/topup/packages` | |
+| `get_esim_packages_history` | `GET /api/esim/history` | |
+| `get_esim` | `GET /api/esim` | |
+| `list_esims` | `GET /api/esims` | |
+| `send_esim_sms` | `POST /api/esim/sms` | geri alınamaz |
+| `create_esim_link` | `POST /api/esim/link` | |
+| `get_esim_events` | `GET /api/esim/events` | |
+
+**Bakiye, kuponlar ve iadeler**
+
+| Araç | API çağrısı | Notlar |
+| --- | --- | --- |
+| `get_balance` | `GET /api/balance` | |
+| `list_vouchers` | `GET /api/esim/vouchers` | |
+| `create_vouchers` | `POST /api/esim/vouchers` | bakiyenizi düşer |
+| `get_voucher` | `GET /api/esim/voucher/{voucherId}` | |
+| `get_voucher_by_code` | `GET /api/esim/voucher/code/{code}` | |
+| `revoke_voucher` | `PUT /api/esim/voucher/{voucherId}/revoke` | geri alınamaz |
+| `get_refund_request` | `GET /api/refund` | |
+| `create_refund_request` | `POST /api/refund` | |
+| `create_bulk_refund_requests` | `POST /api/refund/bulk` | |
+| `list_refund_requests` | `GET /api/refunds` | |
+| `cancel_refund_request` | `PUT /api/refund/{refundId}/cancel` | |
+
+**Sigorta, kurlar ve affiliate**
+
+| Araç | API çağrısı | Notlar |
+| --- | --- | --- |
+| `get_insurance_countries` | `GET /api/insurance/countries` | herkese açık |
+| `get_insurance_packages` | `GET /api/insurance/packages` | |
+| `get_insurance_package` | `GET /api/insurance/package` | |
+| `get_insurance_order` | `GET /api/insurance/order` | |
+| `create_insurance_order` | `POST /api/insurance/order` | bakiyenizi düşer |
+| `list_insurance_orders` | `GET /api/insurance/orders` | |
+| `apply_insurance` | `POST /api/insurance/apply` | geri alınamaz |
+| `get_insurance_policy` | `GET /api/insurance/policy` | |
+| `list_insurance_policies` | `GET /api/insurance/policies` | |
+| `get_currencies` | `GET /api/currencies` | |
+| `get_exchange_rates` | `GET /api/rates` | |
+| `get_affiliate_packages` | `GET /api/esim/{partnerSlug}/packages` | |
+
+## Sonraki adımlar [#next-steps]
+
+- Aynı 42 işlem için ürün kodunuzda bir [SDK](/sdks/overview) kullanın.
+- Asistanı sipariş-sonra-uygula akışı için [Uygulamanızda eSIM nasıl satılır](/guides/sell-esims-in-your-app) sayfasına yönlendirin.

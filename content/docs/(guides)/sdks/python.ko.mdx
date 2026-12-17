@@ -1,0 +1,90 @@
+---
+title: "Python SDK"
+sidebarTitle: "Python"
+description: "roamify 패키지를 설치하고, Roamify 클라이언트를 만들고, eSIM을 주문하고, 이름 있는 오류를 처리하고, Python 3.9+에서 웹훅 서명을 검증합니다."
+---
+
+Roamify 파트너 API의 공식 클라이언트입니다. Python 3.9+, 타입이 지정됨(pydantic v2 모델), urllib3 기반. 패키지: [`roamify`](https://pypi.org/project/roamify/). 소스: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+메서드와 쿼리 이름은 snake_case입니다(`list_packages`, `country_code=`는 `countryCode`로 전송됨). 요청 본문 dict는 API 필드 이름(`packageId`, `referenceId`)을 유지합니다. 전체 메서드 목록은 [SDK 개요](/sdks/overview#calls)에 있습니다.
+
+## 설치 [#install]
+
+```bash
+pip install roamify
+```
+
+## 클라이언트 [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify`는 컨텍스트 매니저이기도 하며(`with Roamify() as roamify:`), 연결 풀을 해제합니다. 모든 메서드는 마지막 키워드로 `timeout=`을 받습니다.
+
+## 빠른 시작 [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant`는 한 번의 호출로 주문과 이행을 합니다(`esims.provision` 불필요). 타임아웃을 여유 있게 설정하세요. [앱에서 eSIM 판매하기](/guides/sell-esims-in-your-app)를 참고하세요.
+
+## 오류 [#errors]
+
+실패는 `RoamifyError`(`status`, `message`, `code`, `body`, `headers`)를 발생시킵니다. 이름 있는 서브클래스: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. [SDK 오류](/sdks/overview#errors)를 참고하세요.
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get("voucher-id")
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## 웹훅 [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+JSON을 파싱하기 전에 원본 본문을 검증하세요. [웹훅 검증](/webhooks/verification)을 참고하세요.

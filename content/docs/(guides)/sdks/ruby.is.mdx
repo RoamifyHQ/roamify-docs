@@ -1,0 +1,83 @@
+---
+title: "Ruby SDK"
+sidebarTitle: "Ruby"
+description: "Settu upp roamify gem, búðu til Roamify::Client, pantaðu eSIM, rescue nefndar villur og staðfestu webhook-undirskriftir í Ruby 3.0+."
+---
+
+Ruby-biðlari fyrir Roamify samstarfs-API. Ruby 3.0 eða nýrra, engar keyrsluávísanir (beiðnir fara um `Net::HTTP`). Gem: [`roamify`](https://rubygems.org/gems/roamify). Uppruni: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+Inngangspunkturinn er `Roamify::Client` (Ruby notar þegar `Roamify` sem einingu). Aðferða- og fyrirspurnarheiti eru snake_case (`list_packages`, `country_code:` er sent sem `countryCode`). Beiðnihluta-hash halda reitanöfnum API, eða þú getur sent myndað líkan. Heildarlisti aðferða er á [SDK-yfirlitinu](/sdks/overview#calls).
+
+## Uppsetning [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+Eða `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## Biðlari [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+Án `api_key:` les biðlarinn `ROAMIFY_API_KEY` og virkjar `ArgumentError` þegar hann er ekki settur. Slóðarbreytan er fyrsta stöðurökin. Fyrirspurnarbreytur eru snake_case lykilorðarök; eigin nöfn API eru einnig samþykkt. Valkostir kalls: `request_options: { timeout: 120 }`. Eiginleikar líkans eru snake_case (`package_id`); `to_hash` skilar JSON API.
+
+## Fljótleg byrjun [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+esims = client.esims.provision(referenceId: "my-order-1001").data
+usage = client.esims.get_usage(iccid: esims.first["iccid"])
+puts order.data.id, usage.data.remaining_data
+```
+
+Sjá [Seldu eSIM í appinu þínu](/guides/sell-esims-in-your-app).
+
+## Villur [#errors]
+
+Misheppnuð köll virkja `Roamify::Error` (`status`, `message`, `code`, `body`, `headers`). Nefndir undirflokkar: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError`. Ógild rök virkja `ArgumentError` áður en beiðni er send. Sjá [SDK-villur](/sdks/overview#errors).
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhooks [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+Staðfestu hráa bolinn áður en þáttun. Sjá [Staðfesting webhooks](/webhooks/verification).

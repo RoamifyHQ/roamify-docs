@@ -1,0 +1,91 @@
+---
+title: "PHP SDK"
+sidebarTitle: "PHP"
+description: "Composer арқылы roamify/sdk орнатыңыз, Roamify клиентін құрыңыз, eSIM тапсырысын беріңіз, аталған ерекше жағдайларды ұстаңыз және PHP 8.1+-те вебхук қолтаңбаларын тексеріңіз."
+---
+
+Roamify серіктес API үшін ресми PHP клиенті. PHP 8.1+, Guzzle 7, namespace `Roamify`. Пакет: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). Пакет бөлек [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php) репозиторийінен жарияланады; issue-ларды [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) ішінде ашыңыз. Бастапқы код: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+Әдіс атаулары camelCase (`$roamify->esims->listPackages`). Толық тізім [SDK шолуында](/sdks/overview#calls).
+
+## Орнату [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## Клиент [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+Жол параметрі — бірінші аргумент, сұрау параметрлері — API атаулары бар бір массив, сұраныс денесі — генерацияланған модель немесе қарапайым массив. Шақыру параметрлері (`['timeout' => 120]`) соңында келеді.
+
+## Жылдам бастау [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+[Қолданбаңызда eSIM сату](/guides/sell-esims-in-your-app) бетін қараңыз.
+
+## Қателер [#errors]
+
+Сәтсіздіктер `Roamify\RoamifyException` шығарады. `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` және `getHeaders()` оқыңыз. Аталған ішкі сыныптар: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. [SDK қателері](/sdks/overview#errors) бетін қараңыз.
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+Жарамсыз аргументтер (жоқ кілт, белгісіз параметр) `InvalidArgumentException` шығарады.
+
+## Вебхуктар [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+Декодтаудан бұрын шикі денені тексеріңіз. [Вебхукты тексеру](/webhooks/verification) бетін қараңыз.

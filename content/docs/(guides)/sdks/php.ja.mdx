@@ -1,0 +1,91 @@
+---
+title: "PHP SDK"
+sidebarTitle: "PHP"
+description: "Composer で roamify/sdk をインストールし、Roamify クライアントを構築し、eSIM を注文し、名前付き例外を捕捉し、PHP 8.1+ で Webhook の署名を検証します。"
+---
+
+Roamify パートナー API の公式 PHP クライアントです。PHP 8.1 以上、Guzzle 7、名前空間 `Roamify`。パッケージ: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk)。パッケージは分割リポジトリ [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php) から公開されています。Issue は [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) で開いてください。ソース: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php)。
+
+メソッド名は camelCase です（`$roamify->esims->listPackages`）。一覧は [SDK の概要](/sdks/overview#calls)にあります。
+
+## インストール [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## クライアント [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+パスパラメータは第 1 引数、クエリパラメータは API の名前を持つ 1 つの配列、リクエスト本文は生成されたモデルまたはプレーンな配列です。呼び出しごとのオプション（`['timeout' => 120]`）は最後に付けます。
+
+## クイックスタート [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+[アプリで eSIM を販売する](/guides/sell-esims-in-your-app)を参照してください。
+
+## エラー [#errors]
+
+失敗は `Roamify\RoamifyException` をスローします。`getStatus()`、`getMessage()`、`getErrorCode()`、`getBody()`、`getHeaders()` を読んでください。名前付きサブクラス: `BadRequestException`、`AuthenticationException`、`PermissionDeniedException`、`NotFoundException`、`ConflictException`、`UnprocessableEntityException`、`RateLimitException`、`InternalServerException`、`ApiConnectionException`、`ApiTimeoutException`。[SDK のエラー](/sdks/overview#errors)を参照してください。
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+無効な引数（キーの欠落、未知のオプション）は `InvalidArgumentException` をスローします。
+
+## Webhook [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+デコードする前に生の本文を検証してください。[Webhook の検証](/webhooks/verification)を参照してください。

@@ -1,0 +1,91 @@
+---
+title: "Go-SDK"
+sidebarTitle: "Go"
+description: "Asenna Roamify-Go-moduuli, luo asiakas, tee eSIM-tilaus, vertaa nimettyjä virheitä ja varmenna webhook-allekirjoitukset. Go 1.21+, vain standardikirjasto."
+---
+
+Go-asiakas Roamify partner-API:lle. Go 1.21 tai uudempi, ei riippuvuuksia standardikirjaston ulkopuolella. Turvallinen rinnakkaiseen käyttöön: luo yksi asiakas ja jaa se. Moduuli: [`github.com/RoamifyHQ/roamify-sdks/sdks/go`](https://pkg.go.dev/github.com/RoamifyHQ/roamify-sdks/sdks/go). Lähde: [sdks/go](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/go).
+
+Resurssit ja metodit ovat PascalCase (`client.Esims.ListPackages`). Täysi metodilista on [SDK:n yleiskatsauksessa](/sdks/overview#calls). Moduuli sijaitsee roamify-sdks-repositorion alikansiossa, joten sen julkaisut on merkitty tunnisteilla `sdks/go/vX.Y.Z`.
+
+## Asennus [#install]
+
+```sh
+go get github.com/RoamifyHQ/roamify-sdks/sdks/go@v0.2.0
+```
+
+```go
+import roamify "github.com/RoamifyHQ/roamify-sdks/sdks/go"
+```
+
+## Asiakas [#client]
+
+```go
+client, err := roamify.New("", // empty: read ROAMIFY_API_KEY
+	roamify.WithEnvironment(roamify.Development),
+	roamify.WithTimeout(30*time.Second), // per request; default 60 s
+	roamify.WithMaxRetries(2),           // default 0
+)
+```
+
+Jokaisen kutsun ensimmäinen argumentti on `context.Context`. Kyselyparametrit ovat yksi `*EsimsListPackagesParams`-tyylinen struct; nil-kenttää ei lähetetä. Aseta kenttä funktioilla `roamify.PtrString`, `roamify.PtrInt32`, `roamify.PtrFloat64` ja `roamify.PtrBool`. Kutsukohtaiset asetukset tulevat viimeisenä: `roamify.WithRequestTimeout(2*time.Minute)`.
+
+## Pika-aloitus [#quick-start]
+
+```go
+ctx := context.Background()
+client, err := roamify.New("")
+if err != nil {
+	log.Fatal(err)
+}
+
+packages, err := client.Esims.ListPackages(ctx, &roamify.EsimsListPackagesParams{
+	CountryCode: roamify.PtrString("JP"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+pkg := packages.GetData().Packages[0].Packages[0]
+
+order, err := client.Orders.Create(ctx, roamify.CreateEsimOrderRequest{
+	Items:       []roamify.OrderItemInput{{PackageId: pkg.GetPackageId(), Quantity: 1}},
+	ReferenceId: roamify.PtrString("my-order-1001"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(order.Data.GetId(), order.Data.GetStatus())
+```
+
+Katso [Näin myyt eSIMejä sovelluksessasi](/guides/sell-esims-in-your-app).
+
+## Virheet [#errors]
+
+Epäonnistuneet kutsut palauttavat `*roamify.Error`. Gossa ei ole aliluokkia: testaa `errors.Is`-funktiolla ja nimetty virhe (`ErrNotFound`, `ErrRateLimit`, `ErrAuthentication`, `ErrConnection`, `ErrTimeout`, ...). Aikakatkaisu täsmää myös `ErrConnection`-virheeseen. Katso [SDK-virheet](/sdks/overview#errors).
+
+```go
+_, err := client.Vouchers.Get(ctx, "voucher-id")
+switch {
+case errors.Is(err, roamify.ErrNotFound):
+	// no such voucher
+case errors.Is(err, roamify.ErrRateLimit):
+	// slow down, or turn on WithMaxRetries
+case errors.Is(err, roamify.ErrConnection):
+	// no answer arrived; errors.Is(err, roamify.ErrTimeout) when it timed out
+}
+```
+
+## Webhookit [#webhooks]
+
+```go
+func handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	if !roamify.Webhooks.VerifySignature(body, r.Header.Get(roamify.WebhookSignatureHeader), os.Getenv("ROAMIFY_WEBHOOK_SECRET")) {
+		http.Error(w, "invalid signature", http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+Varmista raa'at tavut ennen JSON:in jäsennystä. Katso [Webhookien varmennus](/webhooks/verification).

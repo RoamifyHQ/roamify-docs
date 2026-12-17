@@ -1,0 +1,90 @@
+---
+title: "SDK Python"
+sidebarTitle: "Python"
+description: "Apetraho ny fonosana roamify, mamoròa mpanjifa Roamify, mandidia eSIM, tantano ny hadisoana voatonona ary hamarino ny sonian'ny webhook ao amin'ny Python 3.9+."
+---
+
+Mpanjifa ofisialy ho an'ny Roamify partner API. Python 3.9+, voamarika karazana (modely pydantic v2), naorina amin'ny urllib3. Fonosana: [`roamify`](https://pypi.org/project/roamify/). Loharano: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+Ny anaran'ny fomba sy fanontaniana dia snake_case (`list_packages`, `country_code=` alefa ho `countryCode`). Ny dict vatana fangatahana dia mitazona ny anaran'ny saha API (`packageId`, `referenceId`). Ny lisitra feno amin'ny fomba dia ao amin'ny [topimaso SDK](/sdks/overview#calls).
+
+## Fametrahana [#install]
+
+```bash
+pip install roamify
+```
+
+## Mpanjifa [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` dia mpitantana tontolo ihany koa (`with Roamify() as roamify:`) izay manakatona ny dobo fifandraisana. Ny fomba tsirairay dia mandray `timeout=` ho teny-fanalahidy farany.
+
+## Fanombohana haingana [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+`orders.create_instant` dia mandidy sy manome amin'ny antso iray (tsy misy `esims.provision`). Omeo fotoana malalaka. Jereo ny [Mivarota eSIM ao amin'ny fampiharanao](/guides/sell-esims-in-your-app).
+
+## Hadisoana [#errors]
+
+Ny tsy fahombiazana dia manipy `RoamifyError` (`status`, `message`, `code`, `body`, `headers`). Kilasy zanaka voatonona: `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`. Jereo ny [hadisoana SDK](/sdks/overview#errors).
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get("voucher-id")
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## Webhook [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+Hamarino ny vatana manta alohan'ny hizarazara JSON. Jereo ny [Fanamarinana webhook](/webhooks/verification).

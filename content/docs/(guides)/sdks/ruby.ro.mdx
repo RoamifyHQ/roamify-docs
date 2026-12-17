@@ -1,0 +1,83 @@
+---
+title: "SDK Ruby"
+sidebarTitle: "Ruby"
+description: "Instalați gemul roamify, construiți un Roamify::Client, plasați o comandă eSIM, salvați erori denumite și verificați semnăturile webhook în Ruby 3.0+."
+---
+
+Client Ruby pentru Roamify partner API. Ruby 3.0 sau ulterior, fără dependențe de runtime (cererile trec prin `Net::HTTP`). Gem: [`roamify`](https://rubygems.org/gems/roamify). Sursă: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+Punctul de intrare este `Roamify::Client` (Ruby folosește deja `Roamify` ca modul). Numele metodelor și interogărilor sunt snake_case (`list_packages`, `country_code:` este trimis ca `countryCode`). Hash-urile din corpul cererii păstrează numele de câmp ale API-ului sau puteți transmite un model generat. Lista completă de metode este în [prezentarea generală SDK](/sdks/overview#calls).
+
+## Instalare [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+Sau `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## Client [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+Fără `api_key:` clientul citește `ROAMIFY_API_KEY` și aruncă `ArgumentError` când nu este setat. Un parametru de cale este primul argument pozițional. Parametrii de interogare sunt argumente cuvânt cheie în snake_case; sunt acceptate și numele proprii ale API-ului. Opțiuni per apel: `request_options: { timeout: 120 }`. Atributele modelului sunt snake_case (`package_id`); `to_hash` returnează JSON-ul API-ului.
+
+## Start rapid [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+esims = client.esims.provision(referenceId: "my-order-1001").data
+usage = client.esims.get_usage(iccid: esims.first["iccid"])
+puts order.data.id, usage.data.remaining_data
+```
+
+Consultați [Cum vindeți eSIM-uri în aplicația dvs.](/guides/sell-esims-in-your-app).
+
+## Erori [#errors]
+
+Apelurile eșuate aruncă `Roamify::Error` (`status`, `message`, `code`, `body`, `headers`). Subclase denumite: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError`. Argumentele invalide aruncă `ArgumentError` înainte de a se trimite vreo cerere. Consultați [Erori SDK](/sdks/overview#errors).
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## Webhookuri [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+Verificați corpul brut înainte de parsare. Consultați [Verificarea webhookurilor](/webhooks/verification).

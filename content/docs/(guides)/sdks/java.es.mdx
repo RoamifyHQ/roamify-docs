@@ -1,0 +1,102 @@
+---
+title: "SDK de Java"
+sidebarTitle: "Java"
+description: "Compile com.getroamify:roamify-sdk, construya un cliente Roamify, realice un pedido de eSIM, capture excepciones con nombre y verifique firmas de webhook en Java 11+."
+---
+
+Cliente Java oficial de la API de partners de Roamify. Java 11+, `java.net.http` y Jackson, paquete `com.getroamify.sdk`. Artefacto: `com.getroamify:roamify-sdk`. Código fuente: [sdks/java](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/java). El cliente es seguro para hilos; comparta una instancia.
+
+Los nombres de método son camelCase (`roamify.esims().listPackages`). Los parámetros de consulta son un objeto de parámetros pequeño por llamada (`EsimsListPackagesParams`). La lista completa de métodos está en la [descripción general de los SDK](/sdks/overview#calls).
+
+<Callout type="warn">
+El artefacto aún no está en Maven Central. Hasta que lo esté, compilelo desde [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) e instálelo en su repositorio Maven local.
+</Callout>
+
+## Instalar [#install]
+
+```bash
+cd sdks/java && mvn -q install -DskipTests
+```
+
+```xml
+<dependency>
+  <groupId>com.getroamify</groupId>
+  <artifactId>roamify-sdk</artifactId>
+  <version>0.2.0</version>
+</dependency>
+```
+
+## Cliente [#client]
+
+```java
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT) // PRODUCTION is the default
+    .maxRetries(2)                               // default 0
+    .timeout(Duration.ofSeconds(60))
+    .build();
+```
+
+Un parámetro de ruta es el primer argumento. Un cuerpo de solicitud es un modelo generado o un `Map`. `RequestOptions` va al final (`new RequestOptions().timeout(Duration.ofSeconds(120))`).
+
+## Inicio rápido [#quick-start]
+
+```java
+import com.getroamify.sdk.Roamify;
+import com.getroamify.sdk.model.*;
+import com.getroamify.sdk.params.EsimsGetUsageParams;
+import com.getroamify.sdk.params.EsimsListPackagesParams;
+import java.util.List;
+import java.util.Map;
+
+Roamify roamify = Roamify.builder()
+    .apiKey(System.getenv("ROAMIFY_API_KEY"))
+    .environment(Roamify.Environment.DEVELOPMENT)
+    .build();
+
+EsimPackagesResponse found = roamify.esims().listPackages(new EsimsListPackagesParams().countryCode("JP"));
+EsimPackage pkg = found.getData().getPackages().get(0).getPackages().get(0);
+
+EsimOrderResponse order = roamify.orders().create(new CreateEsimOrderRequest()
+    .referenceId("order-1001")
+    .addItemsItem(new OrderItemInput().packageId(pkg.getPackageId()).quantity(1)));
+
+List<?> esims = (List<?>) roamify.esims().provision(new ApplyEsimProfileRequest().referenceId("order-1001")).getData();
+String iccid = (String) ((Map<?, ?>) esims.get(0)).get("iccid");
+EsimUsageResponse usage = roamify.esims().getUsage(new EsimsGetUsageParams().iccid(iccid));
+System.out.println(order.getData().getId() + " " + usage.getData().getRemainingData());
+```
+
+Consulte [Vender eSIM en su aplicación](/guides/sell-esims-in-your-app).
+
+## Errores [#errors]
+
+Los fallos lanzan `com.getroamify.sdk.RoamifyException`. Lea `getStatus()`, `getMessage()`, `getErrorCode()`, `getBody()` y `getHeaders()`. Subclases con nombre: `BadRequestException`, `AuthenticationException`, `PermissionDeniedException`, `NotFoundException`, `ConflictException`, `UnprocessableEntityException`, `RateLimitException`, `InternalServerException`, `ApiConnectionException`, `ApiTimeoutException`. Consulte [Errores del SDK](/sdks/overview#errors).
+
+```java
+try {
+  roamify.orders().get(new OrdersGetParams().referenceId("order-1001"));
+} catch (NotFoundException e) {
+  // no order with this referenceId
+} catch (RateLimitException e) {
+  // wait, then try again; Retry-After is in e.getHeaders()
+} catch (RoamifyException e) {
+  System.err.println(e.getStatus() + " " + e.getMessage());
+}
+```
+
+Los argumentos no válidos lanzan `IllegalArgumentException`.
+
+## Webhooks [#webhooks]
+
+```java
+import com.getroamify.sdk.Webhooks;
+
+String signature = request.getHeader(Webhooks.WEBHOOK_SIGNATURE_HEADER);
+if (!Webhooks.verifySignature(rawBody, signature, System.getenv("ROAMIFY_WEBHOOK_SECRET"))) {
+  response.setStatus(401);
+  return;
+}
+```
+
+`rawBody` puede ser un `String` o `byte[]`. Verifíquelo antes de decodificar el JSON. Consulte [Verificación de webhooks](/webhooks/verification).

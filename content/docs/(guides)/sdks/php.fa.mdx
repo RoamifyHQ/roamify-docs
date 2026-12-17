@@ -1,0 +1,91 @@
+---
+title: "SDK مربوط به PHP"
+sidebarTitle: "PHP"
+description: "roamify/sdk را با Composer نصب کنید، یک کلاینت Roamify بسازید، سفارش eSIM ثبت کنید، استثناهای نام‌دار را بگیرید و امضاهای webhook را در PHP 8.1+ تأیید کنید."
+---
+
+کلاینت رسمی PHP برای API شریک Roamify. PHP 8.1+، Guzzle 7، namespace `Roamify`. بسته: [`roamify/sdk`](https://packagist.org/packages/roamify/sdk). بسته از مخزن جداشده [RoamifyHQ/roamify-php](https://github.com/RoamifyHQ/roamify-php) منتشر می‌شود؛ issueها را در [roamify-sdks](https://github.com/RoamifyHQ/roamify-sdks) باز کنید. منبع: [sdks/php](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/php).
+
+نام متدها camelCase است (`$roamify->esims->listPackages`). فهرست کامل در [نمای کلی SDK](/sdks/overview#calls) است.
+
+## نصب [#install]
+
+```sh
+composer require roamify/sdk
+```
+
+## کلاینت [#client]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify([
+    'apiKey' => getenv('ROAMIFY_API_KEY'), // the default
+    'environment' => 'development',        // 'production' (default) or 'development'
+    // 'baseUrl' => null,
+    // 'maxRetries' => 2,                  // default 0
+    // 'timeout' => 60,                    // seconds per request (default 60)
+]);
+```
+
+پارامتر مسیر اولین آرگومان است، پارامترهای کوئری یک آرایه با نام‌های API هستند و بدنه درخواست یک مدل تولیدشده یا یک آرایه ساده است. گزینه‌های هر فراخوانی (`['timeout' => 120]`) آخر می‌آیند.
+
+## شروع سریع [#quick-start]
+
+```php
+use Roamify\Roamify;
+
+$roamify = new Roamify(['apiKey' => getenv('ROAMIFY_API_KEY'), 'environment' => 'development']);
+
+$found = $roamify->esims->listPackages(['countryCode' => 'JP']);
+$package = $found->getData()->getPackages()[0]->getPackages()[0];
+
+$order = $roamify->orders->create([
+    'items' => [['packageId' => $package->getPackageId(), 'quantity' => 1]],
+    'referenceId' => 'order-1001',
+]);
+
+$esims = $roamify->esims->provision(['referenceId' => 'order-1001'])->getData();
+$usage = $roamify->esims->getUsage(['iccid' => $esims[0]['iccid']]);
+echo $order->getData()->getId(), ' ', $usage->getData()->getRemainingData(), PHP_EOL;
+```
+
+[فروش eSIM در اپلیکیشن شما](/guides/sell-esims-in-your-app) را ببینید.
+
+## خطاها [#errors]
+
+شکست‌ها `Roamify\RoamifyException` پرتاب می‌کنند. `getStatus()`، `getMessage()`، `getErrorCode()`، `getBody()` و `getHeaders()` را بخوانید. زیرکلاس‌های نام‌دار: `BadRequestException`، `AuthenticationException`، `PermissionDeniedException`، `NotFoundException`، `ConflictException`، `UnprocessableEntityException`، `RateLimitException`، `InternalServerException`، `ApiConnectionException`، `ApiTimeoutException`. [خطاهای SDK](/sdks/overview#errors) را ببینید.
+
+```php
+use Roamify\NotFoundException;
+use Roamify\RateLimitException;
+use Roamify\RoamifyException;
+
+try {
+    $order = $roamify->orders->get(['referenceId' => 'order-1001']);
+} catch (NotFoundException $error) {
+    // no order with this referenceId
+} catch (RateLimitException $error) {
+    $wait = $error->getHeaders()['Retry-After'][0] ?? '1';
+} catch (RoamifyException $error) {
+    error_log($error->getStatus() . ' ' . $error->getMessage());
+}
+```
+
+آرگومان‌های نامعتبر (کلید گمشده، گزینه ناشناخته) `InvalidArgumentException` پرتاب می‌کنند.
+
+## Webhookها [#webhooks]
+
+```php
+use Roamify\Webhooks;
+
+$raw = file_get_contents('php://input');
+$signature = $_SERVER['HTTP_X_ROAMIFY_SIGNATURE'] ?? null;
+if (!Webhooks::verifySignature($raw, $signature, getenv('ROAMIFY_WEBHOOK_SECRET'))) {
+    http_response_code(401);
+    exit;
+}
+$event = json_decode($raw, true);
+```
+
+بدنه خام را قبل از decode تأیید کنید. [تأیید webhook](/webhooks/verification) را ببینید.

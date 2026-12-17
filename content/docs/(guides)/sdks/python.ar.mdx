@@ -1,0 +1,90 @@
+---
+title: "حزمة SDK لـ Python"
+sidebarTitle: "Python"
+description: "ثبّت حزمة roamify، وأنشئ عميل Roamify، وقدّم طلب eSIM، وعالج الأخطاء المسماة، وتحقق من توقيعات خطافات الويب في Python 3.9+."
+---
+
+عميل رسمي لـ Roamify partner API. Python 3.9+، مكتوب الأنواع (نماذج pydantic v2)، مبني على urllib3. الحزمة: [`roamify`](https://pypi.org/project/roamify/). المصدر: [sdks/python](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/python).
+
+أسماء التوابع والاستعلام snake_case (`list_packages`، ويُرسل `country_code=` باسم `countryCode`). تحتفظ قواميس جسم الطلب بأسماء حقول الـ API (`packageId` و`referenceId`). قائمة التوابع الكاملة في [نظرة عامة على حزم SDK](/sdks/overview#calls).
+
+## التثبيت [#install]
+
+```bash
+pip install roamify
+```
+
+## العميل [#client]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(
+    environment="development",  # api_key defaults to ROAMIFY_API_KEY; production is the default
+    # base_url="http://localhost:4010",
+    # max_retries=2,            # default 0: no retries
+    # timeout=60,               # seconds per request (default 60)
+)
+```
+
+`Roamify` أيضًا مدير سياق (`with Roamify() as roamify:`) يحرّر مجمع الاتصالات. يأخذ كل تابع `timeout=` كلمةً مفتاحية أخيرة.
+
+## بداية سريعة [#quick-start]
+
+```python
+from roamify import Roamify
+
+roamify = Roamify(environment="development")
+
+catalog = roamify.esims.list_packages(country_code="JP")
+package = catalog.data.packages[0].packages[0]
+
+order = roamify.orders.create(
+    {"items": [{"packageId": package.package_id, "quantity": 1}], "referenceId": "my-order-1001"}
+)
+
+applied = roamify.esims.provision({"referenceId": "my-order-1001"})
+esims = applied.data  # plain JSON: one eSIM for esimId, a list for referenceId
+usage = roamify.esims.get_usage(iccid=esims[0]["iccid"])
+print(order.data.id, usage.data.remaining_data)
+```
+
+يطلب `orders.create_instant` ويُنفّذ في استدعاء واحد (بدون `esims.provision`). أعطه مهلة سخية. راجع [بيع شرائح eSIM في تطبيقك](/guides/sell-esims-in-your-app).
+
+## الأخطاء [#errors]
+
+تطرح الإخفاقات `RoamifyError` (`status` و`message` و`code` و`body` و`headers`). الفئات الفرعية المسماة: `BadRequestError` و`AuthenticationError` و`PermissionDeniedError` و`NotFoundError` و`ConflictError` و`UnprocessableEntityError` و`RateLimitError` و`InternalServerError` و`APIConnectionError` و`APITimeoutError`. راجع [أخطاء حزم SDK](/sdks/overview#errors).
+
+```python
+from roamify import NotFoundError, RateLimitError
+
+try:
+    roamify.vouchers.get("voucher-id")
+except NotFoundError:
+    ...  # no such voucher
+except RateLimitError as error:
+    ...  # slow down: error.headers.get("retry-after")
+```
+
+## خطافات الويب [#webhooks]
+
+```python
+import os
+from flask import Flask, abort, request
+from roamify import WEBHOOK_SIGNATURE_HEADER, Webhooks
+
+app = Flask(__name__)
+
+@app.post("/webhooks/roamify")
+def roamify_webhook():
+    if not Webhooks.verify_signature(
+        request.get_data(),
+        request.headers.get(WEBHOOK_SIGNATURE_HEADER),
+        os.environ["ROAMIFY_WEBHOOK_SECRET"],
+    ):
+        abort(401)
+    event = request.get_json()
+    return "", 200
+```
+
+تحقق من الجسم الخام قبل تحليل JSON. راجع [التحقق من خطافات الويب](/webhooks/verification).

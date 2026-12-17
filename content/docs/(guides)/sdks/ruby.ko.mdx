@@ -1,0 +1,83 @@
+---
+title: "Ruby SDK"
+sidebarTitle: "Ruby"
+description: "roamify gem을 설치하고, Roamify::Client를 만들고, eSIM을 주문하고, 이름 있는 오류를 잡고, Ruby 3.0+에서 웹훅 서명을 검증합니다."
+---
+
+Roamify 파트너 API의 Ruby 클라이언트입니다. Ruby 3.0 이상, 런타임 의존성 없음(요청은 `Net::HTTP`를 거침). Gem: [`roamify`](https://rubygems.org/gems/roamify). 소스: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+진입점은 `Roamify::Client`입니다(Ruby는 이미 `Roamify`를 모듈로 사용함). 메서드와 쿼리 이름은 snake_case입니다(`list_packages`, `country_code:`는 `countryCode`로 전송됨). 요청 본문 해시는 API 필드 이름을 유지하거나, 생성된 모델을 넘길 수 있습니다. 전체 메서드 목록은 [SDK 개요](/sdks/overview#calls)에 있습니다.
+
+## 설치 [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+또는 `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## 클라이언트 [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+`api_key:`가 없으면 클라이언트는 `ROAMIFY_API_KEY`를 읽고, 설정되어 있지 않으면 `ArgumentError`를 발생시킵니다. 경로 매개변수는 첫 번째 위치 인자입니다. 쿼리 매개변수는 snake_case 키워드 인자입니다. API 원래 이름도 받습니다. 호출별 옵션: `request_options: { timeout: 120 }`. 모델 속성은 snake_case(`package_id`)입니다. `to_hash`는 API JSON을 돌려줍니다.
+
+## 빠른 시작 [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+esims = client.esims.provision(referenceId: "my-order-1001").data
+usage = client.esims.get_usage(iccid: esims.first["iccid"])
+puts order.data.id, usage.data.remaining_data
+```
+
+[앱에서 eSIM 판매하기](/guides/sell-esims-in-your-app)를 참고하세요.
+
+## 오류 [#errors]
+
+실패한 호출은 `Roamify::Error`(`status`, `message`, `code`, `body`, `headers`)를 발생시킵니다. 이름 있는 서브클래스: `Roamify::BadRequestError`, `Roamify::AuthenticationError`, `Roamify::PermissionDeniedError`, `Roamify::NotFoundError`, `Roamify::ConflictError`, `Roamify::UnprocessableEntityError`, `Roamify::RateLimitError`, `Roamify::InternalServerError`, `Roamify::APIConnectionError`, `Roamify::APITimeoutError`. 잘못된 인자는 요청을 보내기 전에 `ArgumentError`를 발생시킵니다. [SDK 오류](/sdks/overview#errors)를 참고하세요.
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## 웹훅 [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+파싱하기 전에 원본 본문을 검증하세요. [웹훅 검증](/webhooks/verification)을 참고하세요.

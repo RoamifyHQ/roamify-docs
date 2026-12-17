@@ -1,0 +1,97 @@
+---
+title: "TypeScript և JavaScript SDK"
+sidebarTitle: "TypeScript"
+description: "Տեղադրեք @roamify/sdk, կառուցեք Roamify հաճախորդ, պատվիրեք eSIM, մշակեք անվանված սխալներ և ստուգեք webhook ստորագրությունները Node.js-ում։"
+---
+
+Roamify գործընկերային API-ի պաշտոնական հաճախորդ։ Node.js 18+, առանց runtime կախվածությունների (օգտագործում է գլոբալ `fetch`), ESM և CommonJS, լրիվ տիպերի հայտարարություններ։ Փաթեթ՝ [`@roamify/sdk`](https://www.npmjs.com/package/@roamify/sdk)։ Աղբյուր՝ [sdks/typescript](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/typescript)։
+
+Մեթոդների անունները camelCase են։ Ամբողջական ցուցակը [SDK ակնարկում](/sdks/overview#calls) է։
+
+## Տեղադրում [#install]
+
+```bash
+npm install @roamify/sdk
+```
+
+## Հաճախորդ [#client]
+
+```ts
+import { Roamify } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY, // the default
+  environment: 'development',          // default: 'production'
+  // baseUrl: 'http://localhost:4010', // optional override, wins over environment
+  // maxRetries: 2,                    // default 0: no retries
+  // timeout: 60_000,                  // per request, in ms (default 60 s)
+});
+```
+
+Յուրաքանչյուր մեթոդ ընտրանքները վերցնում է վերջում՝ `roamify.orders.createInstant(body, { timeout: 120_000, signal })`։
+
+## Արագ սկիզբ [#quick-start]
+
+```ts
+import { Roamify, RoamifyError } from '@roamify/sdk';
+
+const roamify = new Roamify({
+  apiKey: process.env.ROAMIFY_API_KEY,
+  environment: 'development',
+});
+
+const catalog = await roamify.esims.listPackages({ countryCode: 'JP' });
+const pkg = catalog.data?.packages?.[0]?.packages?.[0];
+
+const order = await roamify.orders.create({
+  items: [{ packageId: pkg!.packageId!, quantity: 1 }],
+  referenceId: 'my-order-1001',
+});
+
+const applied = await roamify.esims.provision({ referenceId: 'my-order-1001' });
+const esims = applied.data as Array<{ iccid: string }>;
+const usage = await roamify.esims.getUsage({ iccid: esims[0].iccid });
+console.log(order.data?.id, usage.data?.remainingData);
+```
+
+`orders.createInstant`-ը պատվիրում և կատարում է մեկ կանչով (`esims.provision` չկա)։ Տվեք առատ ժամանակի սահման։ Տե՛ս [Ինչպես վաճառել eSIM-ներ ձեր հավելվածում](/guides/sell-esims-in-your-app)։
+
+## Սխալներ [#errors]
+
+Ձախողումները մերժվում են `RoamifyError`-ով (`status`, `message`, `code`, `body`, `headers`)։ Անվանված ենթադասեր՝ `BadRequestError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`, `UnprocessableEntityError`, `RateLimitError`, `InternalServerError`, `APIConnectionError`, `APITimeoutError`։ Տե՛ս [SDK սխալներ](/sdks/overview#errors)։
+
+```ts
+import { NotFoundError, RateLimitError } from '@roamify/sdk';
+
+try {
+  await roamify.vouchers.get(voucherId);
+} catch (err) {
+  if (err instanceof NotFoundError) {
+    // no such voucher
+  } else if (err instanceof RateLimitError) {
+    // slow down: err.headers?.['retry-after']
+  } else {
+    throw err;
+  }
+}
+```
+
+## Webhook-ներ [#webhooks]
+
+```ts
+import express from 'express';
+import { Webhooks, WEBHOOK_SIGNATURE_HEADER } from '@roamify/sdk';
+
+app.post('/webhooks/roamify', express.raw({ type: 'application/json' }), (req, res) => {
+  const ok = Webhooks.verifySignature(
+    req.body,
+    req.get(WEBHOOK_SIGNATURE_HEADER),
+    process.env.ROAMIFY_WEBHOOK_SECRET,
+  );
+  if (!ok) return res.sendStatus(401);
+  const event = JSON.parse(req.body.toString('utf8'));
+  res.sendStatus(200);
+});
+```
+
+Ստուգեք հում մարմինը JSON վերլուծելուց առաջ։ Տե՛ս [Webhook-ների ստուգում](/webhooks/verification)։

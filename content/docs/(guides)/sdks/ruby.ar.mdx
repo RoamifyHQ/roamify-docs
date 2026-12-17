@@ -1,0 +1,83 @@
+---
+title: "حزمة SDK لـ Ruby"
+sidebarTitle: "Ruby"
+description: "ثبّت جوهرة roamify، وأنشئ Roamify::Client، وقدّم طلب eSIM، وأنقذ الأخطاء المسماة، وتحقق من توقيعات خطافات الويب في Ruby 3.0+."
+---
+
+عميل Ruby لـ Roamify partner API. Ruby 3.0 أو أحدث، بلا اعتماديات وقت تشغيل (تمر الطلبات عبر `Net::HTTP`). الجوهرة: [`roamify`](https://rubygems.org/gems/roamify). المصدر: [sdks/ruby](https://github.com/RoamifyHQ/roamify-sdks/tree/main/sdks/ruby).
+
+نقطة الدخول هي `Roamify::Client` (تستخدم Ruby أصلًا `Roamify` وحدةً). أسماء التوابع والاستعلام snake_case (`list_packages`، ويُرسل `country_code:` باسم `countryCode`). تحتفظ تجزئات جسم الطلب بأسماء حقول الـ API، أو يمكنك تمرير نموذج مولَّد. قائمة التوابع الكاملة في [نظرة عامة على حزم SDK](/sdks/overview#calls).
+
+## التثبيت [#install]
+
+```ruby
+# Gemfile
+gem "roamify", "~> 0.2"
+```
+
+أو `gem install roamify`.
+
+```ruby
+require "roamify"
+```
+
+## العميل [#client]
+
+```ruby
+client = Roamify::Client.new(
+  api_key: ENV["ROAMIFY_API_KEY"], # the default
+  environment: :development,       # default: :production
+  timeout: 30,                     # seconds per request; default 60
+  max_retries: 2,                  # default 0
+)
+```
+
+بدون `api_key:` يقرأ العميل `ROAMIFY_API_KEY` ويطرح `ArgumentError` إن لم يُعيَّن. معامل المسار هو الوسيط الموضعي الأول. معاملات الاستعلام وسائط كلمات مفتاحية بـ snake_case؛ تُقبل أيضًا أسماء الـ API نفسها. خيارات كل استدعاء: `request_options: { timeout: 120 }`. سمات النموذج snake_case (`package_id`)؛ يعيد `to_hash` JSON الخاص بالـ API.
+
+## بداية سريعة [#quick-start]
+
+```ruby
+client = Roamify::Client.new # reads ROAMIFY_API_KEY
+
+packages = client.esims.list_packages(country_code: "JP")
+package = packages.data.packages.first.packages.first
+
+order = client.orders.create(
+  items: [{ packageId: package.package_id, quantity: 1 }],
+  referenceId: "my-order-1001"
+)
+
+esims = client.esims.provision(referenceId: "my-order-1001").data
+usage = client.esims.get_usage(iccid: esims.first["iccid"])
+puts order.data.id, usage.data.remaining_data
+```
+
+راجع [بيع شرائح eSIM في تطبيقك](/guides/sell-esims-in-your-app).
+
+## الأخطاء [#errors]
+
+تطرح الاستدعاءات الفاشلة `Roamify::Error` (`status` و`message` و`code` و`body` و`headers`). الفئات الفرعية المسماة: `Roamify::BadRequestError` و`Roamify::AuthenticationError` و`Roamify::PermissionDeniedError` و`Roamify::NotFoundError` و`Roamify::ConflictError` و`Roamify::UnprocessableEntityError` و`Roamify::RateLimitError` و`Roamify::InternalServerError` و`Roamify::APIConnectionError` و`Roamify::APITimeoutError`. تطرح الوسائط غير الصالحة `ArgumentError` قبل إرسال الطلب. راجع [أخطاء حزم SDK](/sdks/overview#errors).
+
+```ruby
+begin
+  client.vouchers.get("voucher-id")
+rescue Roamify::NotFoundError
+  # no such voucher
+rescue Roamify::RateLimitError
+  # slow down, or pass max_retries:
+rescue Roamify::APIConnectionError => e
+  # no answer arrived; e.is_a?(Roamify::APITimeoutError) when it timed out
+end
+```
+
+## خطافات الويب [#webhooks]
+
+```ruby
+# Rails
+raw = request.raw_post
+signature = request.headers[Roamify::Webhooks::WEBHOOK_SIGNATURE_HEADER]
+head :unauthorized and return unless Roamify::Webhooks.verify_signature(raw, signature, ENV["ROAMIFY_WEBHOOK_SECRET"])
+event = JSON.parse(raw)
+```
+
+تحقق من الجسم الخام قبل التحليل. راجع [التحقق من خطافات الويب](/webhooks/verification).
