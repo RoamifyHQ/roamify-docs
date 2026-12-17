@@ -35,7 +35,12 @@ export function dirOf(lang: string): 'rtl' | 'ltr' {
   return rtl.has(lang) ? 'rtl' : 'ltr';
 }
 
-/** The BCP 47 tag for `<html lang>` and hreflang: `en-US` as before for English. */
+/**
+ * BCP 47 tag for `<html lang>` and for hreflang. English stays `en-US`. Every other code is the
+ * locale id used by the Roamify store, including `fil`, `no`, `zh` and `zh-Hant`. Next.js writes
+ * the tag as `hreflang` in the document head and in sitemap `xhtml:link` elements. The codes are
+ * left as the store sends them: renaming one would change every translated URL.
+ */
 export function htmlLangOf(lang: string): string {
   return lang === defaultLanguage ? 'en-US' : lang;
 }
@@ -49,13 +54,15 @@ export function localePath(lang: string, path: string): string {
 
 /**
  * A link in a page of `lang`: a docs page link (`/esims/orders/#top`) gets the language prefix, so a
- * reader stays in their language. Files (`/openapi.json`, `/esims/orders.md`), API and machine routes
- * and links that already name a language are left alone.
+ * reader stays in their language. Files (`/openapi.json`, `/esims/orders.md`), API and machine routes,
+ * the English API reference, and links that already name a language are left alone.
  */
 export function localizeHref(lang: string, href: string | undefined): string | undefined {
   if (!href || lang === defaultLanguage) return href;
   if (!href.startsWith('/') || href.startsWith('//')) return href;
   const path = href.replace(/[?#].*$/, '');
+  const bare = path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
+  if (bare === '/api-reference' || bare.startsWith('/api-reference/')) return href;
   const first = path.split('/')[1] ?? '';
   if (isLanguage(first)) return href;
   if (/^\/(api|og|llms\.mdx|md-accept|\.well-known)(\/|$)/.test(path)) return href;

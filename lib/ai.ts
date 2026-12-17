@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Folder, Node } from 'fumadocs-core/page-tree';
 import { site } from '../site.config.mjs';
+import { apiReferenceDescription } from './api-descriptions';
 import { describe, extractFaq, mdxToMarkdown } from './markdown';
 import { renderOperationMarkdown } from './openapi-markdown';
 import { canonicalUrl, markdownPath, markdownUrl, routeOf, siteUrl } from './shared';
@@ -86,14 +87,6 @@ export function pageLastmod(file: string): string | null {
   return null;
 }
 
-/** The first sentence of a description, on one line, for API reference pages. */
-function shortDescription(description: unknown): string {
-  if (typeof description !== 'string') return '';
-  const line = description.split(/\n\s*\n/)[0]?.replace(/\s+/g, ' ').trim() ?? '';
-  const sentence = /^.*?[.!?](?=\s|$)/.exec(line)?.[0] ?? line;
-  return sentence.length > 200 ? `${sentence.slice(0, 197)}...` : sentence;
-}
-
 export interface Breadcrumb {
   name: string;
   url: string;
@@ -149,7 +142,7 @@ async function build(): Promise<AiPage[]> {
           : mdxToMarkdown(await page.data.getText('raw'));
       const description =
         page.type === 'openapi'
-          ? shortDescription(page.data.description) || describe(content, title, site.name)
+          ? apiReferenceDescription(route)
           : page.data.description || describe(content, title, site.name);
       const lastmod =
         page.type === 'openapi' ? specLastmod : pageLastmod(`content/docs/${page.path}`);

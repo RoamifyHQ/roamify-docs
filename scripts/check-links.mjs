@@ -9,6 +9,7 @@
 // public URL (https://docs.getroamify.com/...) count as internal and are checked against the base URL.
 
 import { site } from '../site.config.mjs';
+import { readSitemaps } from './sitemap-locs.mjs';
 
 const base = (process.argv[2] ?? process.env.ROAMIFY_DOCS_CHECK_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 const publicOrigin = new URL(site.url).origin;
@@ -27,11 +28,8 @@ function fetchPage(pathname) {
   return pages.get(pathname);
 }
 
-const sitemap = await fetch(`${base}/sitemap.xml`).then((response) => {
-  if (!response.ok) throw new Error(`${base}/sitemap.xml answered ${response.status}. Is the site running?`);
-  return response.text();
-});
-const sources = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => new URL(match[1]).pathname);
+const { pages: sources } = await readSitemaps(base);
+if (!sources.length) throw new Error(`${base}/sitemap.xml listed no pages. Is the site running?`);
 // The Markdown copies hold the same links in Markdown form. They are English only: a translated page,
 // under its /<lang>/ prefix, has no .md copy.
 const languagePrefix = /^\/([a-z]{2,3}(?:-[A-Za-z]+)?)\//;

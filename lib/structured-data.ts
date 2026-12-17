@@ -1,6 +1,15 @@
 import { site } from '../site.config.mjs';
 import type { AiPage } from './ai';
 
+export type StructuredView = {
+  inLanguage?: string;
+  url?: string;
+  title?: string;
+  description?: string;
+  breadcrumbs?: { name: string; url: string }[];
+  faq?: { question: string; answer: string }[];
+};
+
 const organization = {
   '@type': 'Organization',
   '@id': `${site.organization.url}/#organization`,
@@ -22,25 +31,31 @@ const webSite = {
   publisher: { '@id': organization['@id'] },
 };
 
-/** JSON-LD for a page, from the same data as llms.txt, ai.txt and the Markdown copies. */
-export function structuredData(page: AiPage): string {
+/** JSON-LD for a page. `view` carries the localized title, description, URL and language when set. */
+export function structuredData(page: AiPage, view: StructuredView = {}): string {
+  const inLanguage = view.inLanguage ?? site.language;
+  const url = view.url ?? page.url;
+  const title = view.title ?? page.title;
+  const description = view.description ?? page.description;
+  const breadcrumbs = view.breadcrumbs ?? page.breadcrumbs;
+  const faq = view.faq ?? page.faq;
   const graph: Record<string, unknown>[] = [];
   if (page.route === '') graph.push(organization, webSite);
   graph.push({
     '@type': 'TechArticle',
-    headline: page.title,
-    description: page.description,
-    url: page.url,
-    inLanguage: site.language,
+    headline: title,
+    description,
+    url,
+    inLanguage,
     ...(page.lastmod ? { dateModified: page.lastmod } : {}),
     isPartOf: { '@id': webSite['@id'] },
     publisher: { '@id': organization['@id'] },
-    ...(page.route === '' ? {} : { mainEntityOfPage: page.url }),
+    ...(page.route === '' ? {} : { mainEntityOfPage: url }),
   });
-  if (page.breadcrumbs.length > 1) {
+  if (breadcrumbs.length > 1) {
     graph.push({
       '@type': 'BreadcrumbList',
-      itemListElement: page.breadcrumbs.map((b, i) => ({
+      itemListElement: breadcrumbs.map((b, i) => ({
         '@type': 'ListItem',
         position: i + 1,
         name: b.name,
@@ -48,10 +63,10 @@ export function structuredData(page: AiPage): string {
       })),
     });
   }
-  if (page.faq?.length) {
+  if (faq?.length) {
     graph.push({
       '@type': 'FAQPage',
-      mainEntity: page.faq.map((f) => ({
+      mainEntity: faq.map((f) => ({
         '@type': 'Question',
         name: f.question,
         acceptedAnswer: { '@type': 'Answer', text: f.answer },
