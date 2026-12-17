@@ -1,3 +1,4 @@
+import type { Folder, Item, Node, Root } from 'fumadocs-core/page-tree';
 import { loader, type LoaderPlugin } from 'fumadocs-core/source';
 import { lucideIconsPlugin } from 'fumadocs-core/source/lucide-icons';
 import { remarkMdxMermaid, remarkSteps } from 'fumadocs-core/mdx-plugins';
@@ -109,4 +110,47 @@ export function translationsOf(slugs: string[]): string[] {
     const page = source.getPage(slugs, lang);
     return page !== undefined && isTranslated(page);
   });
+}
+
+function rewriteApiUrl(lang: string, url: string): string {
+  const prefix = `/${lang}`;
+  if (url === `${prefix}/api-reference` || url.startsWith(`${prefix}/api-reference/`)) return url.slice(prefix.length);
+  return url;
+}
+
+function rewriteItem(lang: string, item: Item): Item {
+  const url = rewriteApiUrl(lang, item.url);
+  return url === item.url ? item : { ...item, url };
+}
+
+function rewriteNode(lang: string, node: Node): Node {
+  switch (node.type) {
+    case 'page':
+      return rewriteItem(lang, node);
+    case 'folder':
+      return rewriteFolder(lang, node);
+    case 'separator':
+      return node;
+    default: {
+      const unreachable: never = node;
+      return unreachable;
+    }
+  }
+}
+
+function rewriteFolder(lang: string, folder: Folder): Folder {
+  const index = folder.index ? rewriteItem(lang, folder.index) : folder.index;
+  const children = folder.children.map((child) => rewriteNode(lang, child));
+  if (index === folder.index && children.every((child, i) => child === folder.children[i])) return folder;
+  return { ...folder, ...(index ? { index } : {}), children };
+}
+
+/**
+ * Sidebar tree for `lang`. The API reference is English only, so non-English trees point at
+ * `/api-reference/...` instead of `/<lang>/api-reference/...`. The tree returned by the loader is copied, not edited.
+ */
+export function pageTree(lang: string): Root {
+  const tree = source.getPageTree(lang);
+  if (lang === defaultLanguage) return tree;
+  return { ...tree, children: tree.children.map((child) => rewriteNode(lang, child)) };
 }

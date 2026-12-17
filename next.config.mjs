@@ -9,6 +9,12 @@ const describedBy = discoveryLinkHeader({ openapi: true });
 const cache = { key: 'Cache-Control', value: 'public, s-maxage=3600, stale-while-revalidate=86400' };
 const cors = { key: 'Access-Control-Allow-Origin', value: '*' };
 
+// IndexNow key file. Present only when INDEXNOW_KEY is set at build time. The key is not committed.
+const indexNowKey = process.env.INDEXNOW_KEY ?? '';
+const indexNowRewrites = /^[A-Za-z0-9-]{8,128}$/.test(indexNowKey)
+  ? [{ source: `/${indexNowKey}.txt`, destination: '/api/indexnow-key' }]
+  : [];
+
 /** @type {import('next').NextConfig} */
 const config = {
   reactStrictMode: true,
@@ -37,6 +43,7 @@ const config = {
   },
   async rewrites() {
     return {
+      beforeFiles: indexNowRewrites,
       // `/esims/orders.md` is the Markdown copy of `/esims/orders/`. After files and app routes, so
       // /.well-known/agent-skills/<name>/SKILL.md keeps its own route. The Markdown routes themselves
       // are left alone, or a rewrite to them would be rewritten a second time.

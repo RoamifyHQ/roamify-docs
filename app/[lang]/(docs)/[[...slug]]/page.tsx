@@ -13,12 +13,15 @@ import { Callout } from 'fumadocs-ui/components/callout';
 import { createRelativeLink } from 'fumadocs-ui/mdx';
 import { OpenAPIPage } from '@/components/api-page';
 import { getMDXComponents } from '@/components/mdx';
-import { getAiPage } from '@/lib/ai';
+import { getAiPage, type AiPage } from '@/lib/ai';
+import { breadcrumbsFor } from '@/lib/breadcrumbs';
 import { defaultLanguage, htmlLangOf, localePath } from '@/lib/i18n';
 import { uiOf } from '@/lib/i18n/ui';
-import { appName, gitConfig, getPageImageUrl, siteUrl } from '@/lib/shared';
-import { isTranslated, source, translationsOf } from '@/lib/source';
-import { structuredData } from '@/lib/structured-data';
+import { extractFaq, mdxToMarkdown } from '@/lib/markdown';
+import { documentTitle, tightenMetaDescription } from '@/lib/meta-description';
+import { appName, gitConfig, getPageImageUrl, routeOf, siteUrl } from '@/lib/shared';
+import { isTranslated, source, translationsOf, type DocsPage as SourcePage } from '@/lib/source';
+import { structuredData, type StructuredView } from '@/lib/structured-data';
 
 /** The heading id GitHub (and Nextra before) gives a heading: lowercase, punctuation dropped, spaces to dashes. */
 function headingId(text: string): string {
@@ -36,17 +39,41 @@ function pageUrl(lang: string, slugs: string[]): string {
   return `${siteUrl}${localePath(lang, route === '' ? '/' : `/${route}/`)}`;
 }
 
+async function jsonLdView(lang: string, page: SourcePage, ai: AiPage, description?: string): Promise<StructuredView> {
+  const translated = lang === defaultLanguage || isTranslated(page);
+  const route = routeOf(page.slugs);
+  let faq: StructuredView['faq'];
+  if ((route === 'faq' || route === 'affiliate/faq') && page.type !== 'openapi') {
+    const items = extractFaq(mdxToMarkdown(await page.data.getText('raw')));
+    if (items.length) faq = items;
+  }
+  return {
+    inLanguage: htmlLangOf(translated ? lang : defaultLanguage),
+    url: translated ? pageUrl(lang, page.slugs) : ai.url,
+    title: page.data.title,
+    description: description ?? ai.description,
+    breadcrumbs: translated ? breadcrumbsFor(lang, page.slugs, page.data.title) : ai.breadcrumbs,
+    ...(faq ? { faq } : {}),
+  };
+}
+
+function metaDescription(page: SourcePage, ai: AiPage | undefined): string | undefined {
+  const raw = page.type === 'openapi' ? ai?.description : (page.data.description ?? ai?.description);
+  return raw ? tightenMetaDescription(raw) : undefined;
+}
+
 export default async function Page(props: Props) {
   const { lang, slug } = await props.params;
   const page = source.getPage(slug, lang);
   if (!page) notFound();
   const english = lang === defaultLanguage;
-  // The Markdown copy, JSON-LD and dates are of the English page (lib/ai.ts).
+  // The Markdown copy and dates come from the English page (lib/ai.ts). JSON-LD uses this page's language.
   const ai = await getAiPage(page.slugs);
+  const description = metaDescription(page, ai);
   const markdownUrl = `/${ai?.mdPath ?? 'index.md'}`;
-  const jsonLd = ai && english && (
-    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData(ai) }} />
-  );
+  const jsonLd = ai ? (
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData(ai, await jsonLdView(lang, page, ai, description)) }} />
+  ) : null;
 
   if (page.type === 'openapi') {
     // Generated from public/openapi.json. No right rail: the reference needs the full width for its
@@ -105,24 +132,25 @@ export default async function Page(props: Props) {
   );
 }
 
-// Built ahead: every English page and every real translation. A page with no translation in a language
-// is rendered on its first visit, then cached.
+// Built ahead: every real translation, plus English stand-ins for guides that are not translated yet.
+// Localized API reference URLs are not built. proxy.ts redirects them to the English reference.
+// Unknown paths 404 here instead of rendering on demand, which used to read docs files the
+// serverless bundle does not include.
 export async function generateStaticParams({ params }: { params: { lang: string } }) {
   return source
     .getPages(params.lang)
-    .filter(isTranslated)
+    .filter((page) => isTranslated(page) || page.type !== 'openapi')
     .map((page) => ({ slug: page.slugs }));
 }
 
-export const dynamicParams = true;
+export const dynamicParams = false;
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
   const { lang, slug } = await props.params;
   const page = source.getPage(slug, lang);
   if (!page) notFound();
   const ai = await getAiPage(page.slugs);
-  // API reference descriptions can run to paragraphs: use the short one from lib/ai.ts there.
-  const description = page.type === 'openapi' ? ai?.description : (page.data.description ?? ai?.description);
+  const description = metaDescription(page, ai);
   // A translation is its own page; an English stand-in points search engines at the English page.
   const translated = lang === defaultLanguage || isTranslated(page);
   const url = translated ? pageUrl(lang, page.slugs) : ai?.url;
@@ -135,8 +163,9 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
         }
       : undefined;
 
+  const title = documentTitle(page.data.title);
   return {
-    title: page.data.title,
+    title,
     description,
     alternates: {
       canonical: url,
@@ -151,7 +180,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
       type: 'website',
       url,
       siteName: appName,
-      title: page.data.title,
+      title: typeof title === 'string' ? page.data.title : title.absolute,
       description,
       images: getPageImageUrl(page).url,
     },

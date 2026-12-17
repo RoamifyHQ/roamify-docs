@@ -12,6 +12,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { footerMarkdownPages, site } from '../site.config.mjs';
+import { readSitemaps } from './sitemap-locs.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const base = (process.argv[2] ?? process.env.ROAMIFY_DOCS_CHECK_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
@@ -85,7 +86,7 @@ for (const route of footerMarkdownPages) {
 
 const llms = (await get('/llms.txt')).text;
 const full = (await get('/llms-full.txt')).text;
-const sitemap = (await get('/sitemap.xml')).text;
+const { xml: sitemap } = await readSitemaps(base);
 const robots = (await get('/robots.txt')).text;
 
 for (const route of routes) {
