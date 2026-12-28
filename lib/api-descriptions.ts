@@ -85,7 +85,7 @@ export const apiDescriptions: Record<string, string> = {
   'api-reference/exchange-rates/get-exchange-rates':
     'Convert between two currencies. source and target are required. Omit time filters to use the latest rate. Do not mix datetime with from, to or interval.',
   'api-reference/affiliate/get-affiliate-packages':
-    'List eSIM packages with your affiliate referral link on each one. The link carries your partner slug, so a purchase made through it is tracked to you.',
+    'List eSIM packages with your affiliate referral link on each one. Call GET /api/esim/affiliate/packages; a purchase through the link is tracked to you.',
   'api-reference/webhooks/esim-status':
     'Sent when an eSIM status changes, including activation or suspension. Roamify POSTs it to your webhook URL. Verify X-Roamify-Signature before processing.',
   'api-reference/webhooks/esim-usage':
